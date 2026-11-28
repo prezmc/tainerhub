@@ -478,3 +478,73 @@ func TestCheckTarRefusesDevicesAndOutsideLinks(t *testing.T) {
 		}
 	}
 }
+
+// sparseTar is a PAX (GNU 1.0) sparse archive: a few blocks on the wire
+// that the tar reader expands to a 1 GiB file of zeros. tar.Writer won't
+// write GNU.sparse records, so the PAX header entry is written as a regular
+// file and its type byte patched to 'x'.
+func sparseTar(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var records string
+	for _, kv := range [][2]string{
+		{"GNU.sparse.major", "1"}, {"GNU.sparse.minor", "0"},
+		{"GNU.sparse.name", "th-data/big"}, {"GNU.sparse.realsize", "1073741824"},
+	} {
+		rec := " " + kv[0] + "=" + kv[1] + "\n"
+		n := len(rec)
+		for len(fmt.Sprint(n))+len(rec) != n {
+			n = len(fmt.Sprint(n)) + len(rec)
+		}
+		records += fmt.Sprint(n) + rec
+	}
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	write := func(h *tar.Header, data []byte) {
+		if err := tw.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(data); err != nil {
+			t.Fatal(err)
+		}
+		if err := tw.Flush(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(&tar.Header{Name: "PaxHeaders/big", Typeflag: tar.TypeReg, Size: int64(len(records)), Format: tar.FormatUSTAR}, []byte(records))
+	sparseMap := make([]byte, 512)
+	copy(sparseMap, "1\n0\n0\n") // one empty data region; the rest is a hole
+	write(&tar.Header{Name: "th-data/big", Typeflag: tar.TypeReg, Size: int64(len(sparseMap)), Mode: 0o644, Format: tar.FormatUSTAR}, sparseMap)
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b := buf.Bytes()
+	b[156] = tar.TypeXHeader
+	copy(b[148:156], "        ")
+	sum := 0
+	for _, c := range b[:512] {
+		sum += int(c)
+	}
+	copy(b[148:156], fmt.Sprintf("%06o\x00 ", sum))
+	return &buf
+}
+
+func TestCheckTarRefusesSparseFiles(t *testing.T) {
+	// The archive really is sparse: Go's reader reports the expanded size.
+	h, err := tar.NewReader(sparseTar(t)).Next()
+	if err != nil || h.Size != 1<<30 {
+		t.Fatalf("test archive: size %v, err %v", h, err)
+	}
+	if _, err := checkTar(sparseTar(t), io.Discard); err == nil || !strings.Contains(err.Error(), "sparse") {
+		t.Errorf("checkTar: %v, want a sparse-file error", err)
+	}
+	if _, err := filterTar(sparseTar(t), io.Discard, nil); err == nil {
+		t.Error("filterTar accepted a sparse file")
+	}
+	dir := t.TempDir()
+	if err := untarDir(dir, sparseTar(t)); err == nil || !strings.Contains(err.Error(), "sparse") {
+		t.Errorf("untarDir: %v, want a sparse-file error", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "big")); !os.IsNotExist(err) {
+		t.Errorf("untarDir wrote the file: %v", err)
+	}
+}

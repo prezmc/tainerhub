@@ -209,6 +209,9 @@ func untarDir(root string, r io.Reader) error {
 		if err != nil {
 			return err
 		}
+		if err := notSparse(h); err != nil {
+			return err
+		}
 		rel := strings.TrimPrefix(strings.TrimPrefix(name, wire.TransferRoot), "/")
 		if rel == "" {
 			rel = "."

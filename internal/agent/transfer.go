@@ -358,6 +358,22 @@ func entryName(name string) (string, error) {
 	return clean, nil
 }
 
+// notSparse refuses sparse entries. The tar reader fills a sparse file's
+// holes with zeros, so a few KB on the wire could declare a file of any size
+// and fill the receiving host's disk, getting past the byte limit (which
+// counts the stream). Neither tarDir nor Docker writes sparse entries.
+func notSparse(h *tar.Header) error {
+	if h.Typeflag == tar.TypeGNUSparse {
+		return fmt.Errorf("sparse file in archive: %q", h.Name)
+	}
+	for k := range h.PAXRecords {
+		if strings.HasPrefix(k, "GNU.sparse.") {
+			return fmt.Errorf("sparse file in archive: %q", h.Name)
+		}
+	}
+	return nil
+}
+
 // checkTar copies a tar stream from r to w, refusing entries outside
 // th-data/, hard links that point outside it, and device files. It returns
 // the number of entries. Docker unpacks inside the helper container, which
@@ -410,6 +426,9 @@ func copyTar(r io.Reader, w io.Writer, keep func(*tar.Header) (bool, error)) (in
 			return n, fmt.Errorf("read archive: %w", err)
 		}
 		if h.Name, err = entryName(h.Name); err != nil {
+			return n, err
+		}
+		if err := notSparse(h); err != nil {
 			return n, err
 		}
 		if h.Typeflag == tar.TypeDir {
