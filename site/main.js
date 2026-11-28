@@ -43,6 +43,49 @@
     });
   });
 
+  var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  // Reveal sections as they scroll into view
+  if ("IntersectionObserver" in window && !reduce) {
+    var groups = [".section-head", ".stats li", ".card", ".carousel", ".phone-row", ".arch", ".how", ".sec", ".needs", ".steps li", ".doc", ".final .wrap > *"];
+    var ro = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) { if (en.isIntersecting) { en.target.classList.add("in"); ro.unobserve(en.target); } });
+    }, { rootMargin: "0px 0px -8% 0px", threshold: 0.08 });
+    groups.forEach(function (sel) {
+      document.querySelectorAll(sel).forEach(function (el, i) {
+        el.classList.add("reveal");
+        el.style.setProperty("--d", (Math.min(i, 5) * 0.06) + "s");
+        ro.observe(el);
+      });
+    });
+  } else {
+    document.documentElement.classList.remove("js");
+  }
+
+  // Feature cards: spotlight follows the cursor
+  document.querySelectorAll(".card").forEach(function (card) {
+    card.addEventListener("pointermove", function (e) {
+      var r = card.getBoundingClientRect();
+      card.style.setProperty("--mx", (e.clientX - r.left) + "px");
+      card.style.setProperty("--my", (e.clientY - r.top) + "px");
+    });
+  });
+
+  // Nav: mark the section in view
+  if ("IntersectionObserver" in window) {
+    var navLinks = {};
+    document.querySelectorAll('.nav-links a[href^="#"]').forEach(function (a) { navLinks[a.getAttribute("href").slice(1)] = a; });
+    var so = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) {
+        if (!en.isIntersecting) return;
+        Object.keys(navLinks).forEach(function (k) { navLinks[k].classList.remove("active"); });
+        var a = navLinks[en.target.id];
+        if (a) a.classList.add("active");
+      });
+    }, { rootMargin: "-45% 0px -50% 0px" });
+    document.querySelectorAll("main > section").forEach(function (el) { so.observe(el); });
+  }
+
   // Carousel
   var root = document.querySelector("[data-carousel]");
   if (!root) return;
@@ -51,7 +94,7 @@
   var tabs = root.querySelector(".carousel-tabs");
   var dots = root.querySelector(".carousel-dots");
   var viewport = root.querySelector(".carousel-viewport");
-  var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var frameTitle = root.querySelector(".carousel-frame span");
   var index = 0;
   var timer = null;
   var DELAY = 5500;
@@ -86,6 +129,7 @@
       }
     });
     Array.prototype.forEach.call(dots.children, function (d, j) { d.classList.toggle("on", j === index); });
+    if (frameTitle) frameTitle.textContent = "tainerhub · " + slides[index].getAttribute("data-tab");
   }
   function start() { if (!reduce && !timer) timer = setInterval(function () { go(index + 1); }, DELAY); }
   function stop() { clearInterval(timer); timer = null; }

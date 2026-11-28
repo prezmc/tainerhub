@@ -18,6 +18,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Outfit:wght@300..700&family=Space+Grotesk:wght@500..700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
+  <script>document.documentElement.classList.add("js")</script>
   <script src="main.js" defer></script>
 </head>
 <body>
@@ -65,8 +66,8 @@
           </div>
 
           <div class="cta">
-            <a class="btn btn-primary" href="#start">Get started</a>
-            <a class="btn btn-ghost" href="#tour">Take the tour</a>
+            <a class="btn btn-primary btn-lg" href="#start">Get started</a>
+            <a class="btn btn-ghost btn-lg" href="#tour">Take the tour</a>
           </div>
         </div>
 
@@ -139,12 +140,13 @@
         <header class="section-head">
           <p class="kicker">Tour</p>
           <h2>Take a look around</h2>
-          <p>From a demo homelab with a main server and a NAS.</p>
+          <p>From a demo homelab with a main server, a NAS and a Raspberry Pi.</p>
         </header>
 
         <div class="carousel" data-carousel aria-roledescription="carousel" aria-label="TainerHub screenshots">
           <div class="carousel-tabs" role="tablist" aria-label="Choose a screen"></div>
           <div class="carousel-stage">
+            <div class="carousel-frame" aria-hidden="true"><i></i><i></i><i></i><span>tainerhub · Overview</span></div>
             <button class="carousel-btn prev" type="button" aria-label="Previous screenshot">‹</button>
             <div class="carousel-viewport">
               <ul class="carousel-track">
@@ -154,7 +156,8 @@
                 <li class="slide" data-tab="Logs"><img src="images/logs.png" alt="Live container logs" loading="lazy"><p><strong>Logs.</strong> Follow a container's output live in the browser.</p></li>
                 <li class="slide" data-tab="Terminal"><img src="images/terminal.png" alt="A terminal into a container" loading="lazy"><p><strong>Terminal.</strong> A shell in any container, right in the browser.</p></li>
                 <li class="slide" data-tab="Stacks"><img src="images/stack-deploy.png" alt="A stack's redeploy output streaming live" loading="lazy"><p><strong>Stacks.</strong> Deploy a compose file and watch the output stream.</p></li>
-                <li class="slide" data-tab="Hosts"><img src="images/hosts.png" alt="The Hosts page with the update card" loading="lazy"><p><strong>Hosts.</strong> Add servers, and update TainerHub and Docker from one card.</p></li>
+                <li class="slide" data-tab="Hosts"><img src="images/hosts-cards.png" alt="Host cards for nas, pi and server-1 with CPU, memory and disk use" loading="lazy"><p><strong>Hosts.</strong> Live CPU, memory and disk for every server, plus the ports in use.</p></li>
+                <li class="slide" data-tab="Updates"><img src="images/hosts.png" alt="The update card on the Hosts page" loading="lazy"><p><strong>Updates.</strong> Update TainerHub, Docker and the OS from one card.</p></li>
                 <li class="slide" data-tab="Users"><img src="images/users.png" alt="The Users page with roles" loading="lazy"><p><strong>Users.</strong> Roles, one-time invites and per-host access.</p></li>
               </ul>
             </div>
@@ -317,6 +320,24 @@
           <a class="doc" href="https://github.com/prezmc/tainerhub/blob/main/docs/api.md"><b>API</b><span>Tokens, curl examples, every endpoint.</span></a>
           <a class="doc" href="https://github.com/prezmc/tainerhub/blob/main/docs/troubleshooting.md"><b>Troubleshooting</b><span>Fixes for common problems.</span></a>
           <a class="doc doc-gh" href="https://github.com/prezmc/tainerhub"><b>Source on GitHub</b><span>Code and issues.</span></a>
+        </div>
+      </div>
+    </section>
+    <!-- Closing call to action -->
+    <section class="final">
+      <div class="wrap">
+        <h2>Your whole homelab, <span class="grad">one page away.</span></h2>
+        <p>Install the hub on one server, add the others from the browser, and stop SSH-ing around to see what's running.</p>
+        <div class="install" data-copy-group>
+          <div class="install-head">
+            <span>Install on any Linux server with Docker</span>
+            <button class="copy" type="button" data-copy="curl -fsSL https://raw.githubusercontent.com/prezmc/tainerhub/main/install.sh | sh">Copy</button>
+          </div>
+          <pre><code><span class="prompt">$</span> curl -fsSL https://raw.githubusercontent.com/prezmc/tainerhub/main/install.sh | sh</code></pre>
+        </div>
+        <div class="cta">
+          <a class="btn btn-primary btn-lg" href="https://github.com/prezmc/tainerhub/blob/main/docs/getting-started.md">Read the install guide</a>
+          <a class="btn btn-ghost btn-lg" href="https://github.com/prezmc/tainerhub">View on GitHub</a>
         </div>
       </div>
     </section>

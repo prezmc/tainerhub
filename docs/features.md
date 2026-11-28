@@ -581,6 +581,8 @@ One card per server, with the [update card](#update-card) above them for admins.
 - bars for CPU and memory use (averaged over the last 15 minutes) and the disk where stacks are kept,
 - **Stacks unavailable** with the reason, if the agent can't run stacks.
 
+<img src="images/hosts-cards.png" width="900" alt="Host cards for nas, pi and server-1, each with running and stopped counts, ports in use, cores, memory, Docker version and bars for CPU, memory and disk use">
+
 An offline host says **Agent offline. Check docker logs tainerhub-agent on this host.**
 
 Admins with every host have **Add host** (see [Getting started](getting-started.md#4-add-your-other-servers)) and a `…` menu on each card:
