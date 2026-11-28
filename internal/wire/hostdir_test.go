@@ -51,3 +51,16 @@ func TestValidTransferHostDir(t *testing.T) {
 		t.Error("clearing / accepted")
 	}
 }
+
+func TestNetworkFS(t *testing.T) {
+	for _, n := range []string{"cifs", "smb3", "nfs", "nfs4", "NFS4", "fuse.sshfs", "fuse.rclone", "ceph", "glusterfs", "fuse.glusterfs"} {
+		if !NetworkFS(n) {
+			t.Errorf("%s: not network", n)
+		}
+	}
+	for _, n := range []string{"ext4", "xfs", "btrfs", "zfs", "overlay", "tmpfs", "fuse.mergerfs", ""} {
+		if NetworkFS(n) {
+			t.Errorf("%s: network", n)
+		}
+	}
+}

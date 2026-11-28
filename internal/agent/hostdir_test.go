@@ -239,3 +239,69 @@ func TestDirHelper(t *testing.T) {
 		}
 	}
 }
+
+const sampleMountInfo = `22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw
+40 22 0:50 / /th-data rw,relatime - ext4 /dev/sda1 rw
+41 40 0:51 / /th-data/media rw,relatime shared:9 master:3 - cifs //nas/media rw,vers=3.0
+42 40 0:52 / /th-data/my\040disk rw - xfs /dev/sdb1 rw
+43 40 0:53 / /th-data/media rw - nfs4 nas:/export rw
+44 22 0:54 / /th-dataX rw - nfs nas:/x rw
+`
+
+func TestMountInfo(t *testing.T) {
+	ms := parseMountInfo(sampleMountInfo)
+	if len(ms) != 6 || ms[3].point != "/th-data/my disk" || ms[2].fstype != "cifs" {
+		t.Fatalf("%+v", ms)
+	}
+	f := filepath.Join(t.TempDir(), "mountinfo")
+	if err := os.WriteFile(f, []byte(sampleMountInfo), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := mountInfoPath
+	mountInfoPath = f
+	t.Cleanup(func() { mountInfoPath = old })
+	if got := rootFS("/th-data"); got != "ext4" {
+		t.Errorf("rootFS = %q", got)
+	}
+	got := innerMounts("/th-data")
+	want := []wire.InnerMount{{Path: "media", Type: "nfs4", Network: true}, {Path: "my disk", Type: "xfs"}}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("inner mounts %+v, want %+v", got, want)
+	}
+}
+
+// A folder on a network share isn't measured or copied, and nothing is
+// written into a share on the receiving side.
+func TestNetworkFolder(t *testing.T) {
+	src := newFakeHostDirs(t)
+	writeTree(t, src.on("/mnt/media"), map[string]string{"film.mkv": "x"})
+	f := filepath.Join(t.TempDir(), "mountinfo")
+	if err := os.WriteFile(f, []byte("41 40 0:51 / "+src.on("/mnt/media")+" rw - cifs //nas/media rw\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := mountInfoPath
+	mountInfoPath = f
+	t.Cleanup(func() { mountInfoPath = old })
+
+	var out bytes.Buffer
+	if err := dirHelper(src.on("/mnt/media"), []string{"du", "60"}, nil, &out); err != nil {
+		t.Fatal(err)
+	}
+	var r duResult
+	_ = json.Unmarshal(out.Bytes(), &r)
+	if r.Network != "cifs" || r.Bytes != 0 {
+		t.Errorf("du: %+v", r)
+	}
+
+	hub := &memHub{}
+	_, err := (&transferRunner{docker: src, hub: hub}).run(context.Background(), wire.TransferCommand{ID: strings.Repeat("9a", 16), Role: wire.TransferSend,
+		Item: wire.TransferItem{Kind: wire.TransferHostDir, Name: "/mnt/media"}, MaxBytes: 1 << 20})
+	if err == nil || !strings.Contains(err.Error(), "network share (cifs)") {
+		t.Errorf("send: %v", err)
+	}
+	_, err = (&transferRunner{docker: src, hub: hub}).run(context.Background(), wire.TransferCommand{ID: strings.Repeat("9b", 16), Role: wire.TransferReceive,
+		Item: wire.TransferItem{Kind: wire.TransferHostDir, Name: "/mnt/media"}, MaxBytes: 1 << 20})
+	if err == nil || !strings.Contains(err.Error(), "write into it") {
+		t.Errorf("receive: %v", err)
+	}
+}

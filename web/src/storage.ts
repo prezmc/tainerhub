@@ -21,6 +21,10 @@ export interface FolderSize {
   partial?: boolean
   /** Unix seconds of the measurement. */
   at?: number
+  /** Filesystem type when the folder is on a network share (cifs, nfs4…): then it isn't measured. */
+  network?: string
+  /** Filesystems mounted inside it (a share, another disk), not counted. */
+  mounts?: { path: string; type: string; network?: boolean }[]
 }
 
 /** Bytes in the host folders measured so far. */
@@ -35,7 +39,7 @@ export function storageOf(c: { size?: ContainerSize }): number | undefined {
 
 /** The total is a lower bound: a folder isn't measured yet, or only partly. */
 export function storageIsPartial(s: ContainerSize): boolean {
-  return (s.folders ?? []).some((f) => f.bytes === undefined || f.partial)
+  return (s.folders ?? []).some((f) => (f.bytes === undefined && !f.network) || f.partial)
 }
 
 /** Biggest first; containers without a figure last, then by name. */
@@ -63,8 +67,20 @@ export function storageDetail(s: ContainerSize): string {
   return parts.join(', ')
 }
 
-/** A host folder's size as shown: "38 GB", "at least 12 GB", or "not measured yet". */
+/** A host folder's size as shown: "38 GB", "at least 12 GB", "network share (cifs)" or "not measured yet". */
 export function folderText(f: FolderSize): string {
+  if (f.network) return `network share (${f.network})`
   if (f.bytes === undefined) return 'not measured yet'
   return `${f.partial ? 'at least ' : ''}${bytes(f.bytes)}`
+}
+
+/**
+ * Notes on what a folder's size leaves out: the folder itself being a
+ * network share, and filesystems mounted inside it.
+ */
+export function folderNotes(f: FolderSize): string[] {
+  if (f.network) return [`On a network share, not this host's disk: not counted.`]
+  return (f.mounts ?? []).map((m) =>
+    m.network ? `A network share (${m.type}) is mounted at ${m.path}: not counted.` : `Another disk (${m.type}) is mounted at ${m.path}: not counted.`,
+  )
 }

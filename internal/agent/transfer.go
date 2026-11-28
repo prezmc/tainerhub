@@ -90,6 +90,9 @@ func (t *transferRunner) send(ctx context.Context, c wire.TransferCommand) (wire
 		if !st.Exists || !st.Dir {
 			return wire.TransferResult{}, fmt.Errorf("the folder %s doesn't exist on this host", c.Item.Name)
 		}
+		if st.Network != "" {
+			return wire.TransferResult{}, fmt.Errorf("%s is on a network share (%s), not this host's disk: it isn't copied", c.Item.Name, st.Network)
+		}
 		if src, err = hd.ReadHostDir(ctx, c.Item.Name, c.Item.Exclude); err != nil {
 			return wire.TransferResult{}, fmt.Errorf("read the data: %w", err)
 		}
@@ -200,6 +203,8 @@ func (t *transferRunner) receive(ctx context.Context, c wire.TransferCommand) (r
 			return res, err
 		}
 		switch {
+		case st.Network != "":
+			return res, fmt.Errorf("%s is a network share (%s) on this host: copying would write into it", p, st.Network)
 		case st.Exists && !st.Dir:
 			return res, fmt.Errorf("%s already exists on this host and isn't a folder", p)
 		case st.Exists && !st.Empty:

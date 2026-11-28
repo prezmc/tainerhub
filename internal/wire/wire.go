@@ -214,6 +214,13 @@ type FolderSize struct {
 	// be read, so Bytes is a lower bound.
 	Partial bool  `json:"partial,omitempty"`
 	At      int64 `json:"at,omitempty"` // unix seconds of the measurement
+	// Network is the filesystem type when the folder itself is on a network
+	// share: then it isn't measured (Bytes stays nil), since its files
+	// aren't on this host's disk.
+	Network string `json:"network,omitempty"`
+	// Mounts are filesystems mounted inside it (a share, another disk),
+	// which aren't counted.
+	Mounts []InnerMount `json:"mounts,omitempty"`
 }
 
 // PortBinding is one published port: host address and port to the
@@ -429,6 +436,30 @@ type HostDirStat struct {
 	Dir    bool `json:"dir"`
 	// Empty: it holds no files, only (empty) folders, if any.
 	Empty bool `json:"empty"`
+	// Network is the filesystem type when the folder is on a network
+	// share (cifs, nfs, …) rather than the host's own disk. Empty from
+	// older agents.
+	Network string `json:"network,omitempty"`
+}
+
+// InnerMount is a filesystem mounted inside a host folder: a network share
+// or another disk. Its files aren't counted or copied with the folder.
+type InnerMount struct {
+	Path    string `json:"path"` // relative to the folder
+	Type    string `json:"type"` // filesystem type, e.g. cifs, nfs4, ext4
+	Network bool   `json:"network,omitempty"`
+}
+
+// NetworkFS says whether a filesystem type keeps its files on another
+// machine.
+func NetworkFS(fstype string) bool {
+	switch strings.ToLower(fstype) {
+	case "cifs", "smb3", "smbfs", "nfs", "nfs4", "ceph", "glusterfs", "afs", "9p", "lustre", "gpfs", "ocfs2", "beegfs", "davfs", "sshfs":
+		return true
+	}
+	t := strings.ToLower(fstype)
+	return strings.HasPrefix(t, "fuse.") && NetworkFS(strings.TrimPrefix(t, "fuse.")) ||
+		t == "fuse.rclone" || t == "fuse.davfs2" || t == "fuse.s3fs" || t == "fuse.juicefs"
 }
 
 // TransferResult is what each side saw of the tar stream.

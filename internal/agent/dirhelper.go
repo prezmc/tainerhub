@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -24,7 +25,7 @@ import (
 // API can't be used for them: it reads and writes through the host's path,
 // so it would copy a share mounted inside the folder, or write into it.
 
-// DirHelper is `tainerhub-agent dir-helper <stat|tar [exclude...]|untar|du seconds>`.
+// DirHelper is `tainerhub-agent dir-helper <stat|tar [exclude...]|untar|du seconds|mounts>`.
 func DirHelper(args []string, stdin io.Reader, stdout io.Writer) error {
 	return dirHelper("/"+wire.TransferRoot, args, stdin, stdout)
 }
@@ -39,7 +40,11 @@ func dirHelper(root string, args []string, stdin io.Reader, stdout io.Writer) er
 		if err != nil {
 			return err
 		}
-		return json.NewEncoder(stdout).Encode(wire.HostDirStat{Exists: true, Dir: dir, Empty: empty})
+		st := wire.HostDirStat{Exists: true, Dir: dir, Empty: empty}
+		if t := rootFS(root); wire.NetworkFS(t) {
+			st.Network = t
+		}
+		return json.NewEncoder(stdout).Encode(st)
 	case "tar":
 		return tarDir(root, args[1:], stdout)
 	case "untar":
@@ -51,7 +56,16 @@ func dirHelper(root string, args []string, stdin io.Reader, stdout io.Writer) er
 				limit = time.Duration(s) * time.Second
 			}
 		}
+		if t := rootFS(root); wire.NetworkFS(t) {
+			// Its files are on another machine: walking them would be slow
+			// and say nothing about this host's disk.
+			return json.NewEncoder(stdout).Encode(duResult{Network: t})
+		}
 		return json.NewEncoder(stdout).Encode(duDir(root, limit))
+	case "mounts":
+		// Run with the folder bind-mounted recursively, so the filesystems
+		// mounted inside it show up in this container's mount table.
+		return json.NewEncoder(stdout).Encode(innerMounts(root))
 	}
 	return fmt.Errorf("dir-helper: unknown command %q", args[0])
 }
@@ -278,8 +292,9 @@ func ownAndTime(rt *os.Root, rel string, h *tar.Header) error {
 
 // duResult is what `dir-helper du` reports.
 type duResult struct {
-	Bytes   int64 `json:"bytes"`
-	Partial bool  `json:"partial,omitempty"`
+	Bytes   int64  `json:"bytes"`
+	Partial bool   `json:"partial,omitempty"`
+	Network string `json:"network,omitempty"` // not measured: on a network share of this type
 }
 
 // duDir adds up the disk space used under root, like du: allocated blocks,
@@ -328,4 +343,85 @@ func duDir(root string, limit time.Duration) duResult {
 		res.Partial = true
 	}
 	return res
+}
+
+// mountEntry is one line of /proc/self/mountinfo.
+type mountEntry struct{ point, fstype string }
+
+// mountInfoPath is read for the mount table (a variable for tests).
+var mountInfoPath = "/proc/self/mountinfo"
+
+// readMounts parses the mount table, or returns nil where there's none.
+func readMounts() []mountEntry {
+	b, err := os.ReadFile(mountInfoPath)
+	if err != nil {
+		return nil
+	}
+	return parseMountInfo(string(b))
+}
+
+// parseMountInfo reads mountinfo lines: "id parent maj:min root point opts
+// [optional fields] - fstype source superopts". Spaces and other bytes in
+// paths are written as octal escapes (\040).
+func parseMountInfo(s string) []mountEntry {
+	var out []mountEntry
+	for _, line := range strings.Split(s, "\n") {
+		f := strings.Fields(line)
+		sep := slices.Index(f, "-")
+		if len(f) < 5 || sep < 0 || sep+1 >= len(f) {
+			continue
+		}
+		out = append(out, mountEntry{point: unescapeMount(f[4]), fstype: f[sep+1]})
+	}
+	return out
+}
+
+func unescapeMount(s string) string {
+	if !strings.Contains(s, "\\") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+3 < len(s) {
+			if n, err := strconv.ParseUint(s[i+1:i+4], 8, 8); err == nil {
+				b.WriteByte(byte(n))
+				i += 3
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// rootFS is the filesystem type of root's own mount (the last one mounted
+// there wins), or "" if unknown.
+func rootFS(root string) string {
+	t := ""
+	for _, m := range readMounts() {
+		if m.point == root {
+			t = m.fstype
+		}
+	}
+	return t
+}
+
+// innerMounts lists the filesystems mounted below root, relative to it.
+func innerMounts(root string) []wire.InnerMount {
+	out := []wire.InnerMount{}
+	seen := map[string]int{}
+	for _, m := range readMounts() {
+		rel, ok := strings.CutPrefix(m.point, root+"/")
+		if !ok || rel == "" {
+			continue
+		}
+		im := wire.InnerMount{Path: rel, Type: m.fstype, Network: wire.NetworkFS(m.fstype)}
+		if i, dup := seen[rel]; dup {
+			out[i] = im // mounted over: the last one is what's seen
+			continue
+		}
+		seen[rel] = len(out)
+		out = append(out, im)
+	}
+	return out
 }

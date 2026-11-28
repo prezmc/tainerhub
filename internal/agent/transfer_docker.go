@@ -228,6 +228,11 @@ var errNoFolder = errors.New("no such folder")
 // container that mounts host folder p at /th-data (see dirhelper.go),
 // feeding it stdin if not nil and copying its output to stdout.
 func (d *SocketDocker) runDirHelper(ctx context.Context, p string, stdin io.Reader, stdout io.Writer, args ...string) error {
+	return d.runDirHelperWith(ctx, hostDirMount(p), stdin, stdout, args...)
+}
+
+// runDirHelperWith is runDirHelper with the given mount at /th-data.
+func (d *SocketDocker) runDirHelperWith(ctx context.Context, mt helperMount, stdin io.Reader, stdout io.Writer, args ...string) error {
 	image, err := d.HelperImage(ctx)
 	if err != nil {
 		return err
@@ -240,7 +245,7 @@ func (d *SocketDocker) runDirHelper(ctx context.Context, p string, stdin io.Read
 		"AttachStdin":     stdin != nil, "OpenStdin": stdin != nil, "StdinOnce": stdin != nil,
 		"AttachStdout": true, "AttachStderr": true,
 		"HostConfig": map[string]any{
-			"Mounts":      []helperMount{hostDirMount(p)},
+			"Mounts":      []helperMount{mt},
 			"NetworkMode": "none",
 			"SecurityOpt": []string{"no-new-privileges:true"},
 			"CpuShares":   2, // the lowest: apps come first when the CPU is busy
@@ -413,4 +418,18 @@ func (d *SocketDocker) MakeHostDir(ctx context.Context, p string) error {
 // ClearHostDir deletes everything inside a host folder (see RunCleanup).
 func (d *SocketDocker) ClearHostDir(ctx context.Context, p string) error {
 	return d.RunCleanup(ctx, p)
+}
+
+// InnerMounts lists the filesystems mounted inside a host folder (a share,
+// another disk). The helper mounts the folder recursively for this, but
+// only reads its own mount table: nothing inside is walked.
+func (d *SocketDocker) InnerMounts(ctx context.Context, p string) ([]wire.InnerMount, error) {
+	var out strings.Builder
+	mt := helperMount{Type: "bind", Source: p, Target: "/" + wire.TransferRoot, ReadOnly: true}
+	if err := d.runDirHelperWith(ctx, mt, nil, &out, "mounts"); err != nil {
+		return nil, err
+	}
+	var ms []wire.InnerMount
+	err := json.Unmarshal([]byte(out.String()), &ms)
+	return ms, err
 }

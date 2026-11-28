@@ -13,7 +13,7 @@ import { Badge, Button, ErrorNote, IconButton, StatusDot, cx, toneOf, useLayer, 
 import { useMe } from './AppLayout'
 import { ContainerMoveNotes, MoveContainerDialog, movable } from './MoveContainer'
 import { ContainerAutoUpdate } from '../autoupdatesui'
-import { bytes, folderText, storageDetail, storageIsPartial, storageOf } from '../storage'
+import { bytes, folderNotes, folderText, storageDetail, storageIsPartial, storageOf } from '../storage'
 
 /** Slide-over with everything Docker knows about one container. */
 export function DetailsPanel({ container, onClose }: { container: Container; onClose: () => void }) {
@@ -214,6 +214,7 @@ export function DetailsPanel({ container, onClose }: { container: Container; onC
                     <li key={i} className="rounded-[3px] bg-black/30 p-3 text-xs ring-1 ring-white/[0.07]">
                       <div className="flex items-center gap-2">
                         <Badge tone={m.type === 'volume' ? 'accent' : 'info'}>{m.type}</Badge>
+                        {m.type === 'bind' && container.size?.folders?.find((f) => f.path === m.source)?.network && <Badge tone="info">network share</Badge>}
                         {!m.rw && <Badge tone="warn">read-only</Badge>}
                         <span className="mono ml-auto truncate text-white">{m.destination}</span>
                       </div>
@@ -406,12 +407,17 @@ function FolderSizes({ c, operator }: { c: Container; operator: boolean }) {
               {f.path}
             </span>
             <span className="mono text-white">{folderText(f)}</span>
-            {f.at ? <span className="w-full text-right text-ink-100/40 sm:w-auto">measured {agoUnix(f.at)}</span> : null}
+            {f.at ? <span className="w-full text-right text-ink-100/40 sm:w-auto">{f.network ? 'checked' : 'measured'} {agoUnix(f.at)}</span> : null}
+            {folderNotes(f).map((n) => (
+              <span key={n} className="w-full text-ink-100/50">
+                {n}
+              </span>
+            ))}
           </li>
         ))}
       </ul>
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-ink-100/40">
-        <span>Host folders are measured every 6 hours; shares mounted inside them aren't counted.</span>
+        <span>Host folders are measured every 6 hours. Only this host's own disk counts, not network shares.</span>
         {operator && (
           <button
             onClick={() => measure.mutate()}
@@ -432,8 +438,8 @@ function BindSize({ c, path }: { c: Container; path: string }) {
   const f = c.size?.folders?.find((x) => x.path === path)
   if (!f) return null
   return (
-    <span className="mono shrink-0 text-ink-100/80" title={f.at ? `Measured ${agoUnix(f.at)}` : undefined}>
-      {folderText(f)}
+    <span className="mono shrink-0 text-ink-100/80" title={[f.at ? `Measured ${agoUnix(f.at)}` : '', ...folderNotes(f)].filter(Boolean).join(' ')}>
+      {f.network ? 'not counted' : folderText(f)}
     </span>
   )
 }

@@ -71,6 +71,8 @@ type moveFolder struct {
 	// Ready: the target already has the folder (empty, or holding only
 	// empty folders such as mount points).
 	Ready bool `json:"ready,omitempty"`
+	// Network is the filesystem type when it's on a network share.
+	Network string `json:"network,omitempty"`
 }
 
 // hostDirStat asks an agent about a host folder.
@@ -107,11 +109,17 @@ func checkFolder(ctx context.Context, env ctrMoveEnv, rep *ctrMoveReport, canCop
 	case !src.Dir:
 		f.Reason = "It's a file, not a folder: copy it by hand."
 		return f
+	case src.Network != "":
+		f.Reason = fmt.Sprintf("It's on a network share (%s), not %s's disk: mount the same share on %s instead.", src.Network, rep.FromName, rep.ToName)
+		f.Network = src.Network
+		return f
 	}
 	dst, err := hostDirStat(ctx, env, rep.To, p)
 	switch {
 	case err != nil:
 		f.Reason = fmt.Sprintf("Couldn't look at it on %s: %v", rep.ToName, err)
+	case dst.Network != "":
+		f.Reason = fmt.Sprintf("It's a network share (%s) on %s: copying would write into the share.", dst.Network, rep.ToName)
 	case dst.Exists && !dst.Dir:
 		f.Reason = fmt.Sprintf("%s has a file at this path.", rep.ToName)
 	case dst.Exists && !dst.Empty:

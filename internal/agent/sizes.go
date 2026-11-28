@@ -192,7 +192,16 @@ func (d *SocketDocker) measureFolder(ctx context.Context, p string) error {
 	if err := json.Unmarshal([]byte(out.String()), &r); err != nil {
 		return fmt.Errorf("measure %s: %w", p, err)
 	}
-	d.folders.put(wire.FolderSize{Path: p, Bytes: &r.Bytes, Partial: r.Partial, At: time.Now().Unix()})
+	fs := wire.FolderSize{Path: p, At: time.Now().Unix(), Network: r.Network}
+	if r.Network == "" {
+		fs.Bytes, fs.Partial = &r.Bytes, r.Partial
+		// What's mounted inside isn't counted: say so. Not knowing is no
+		// reason to drop the size.
+		if ms, err := d.InnerMounts(ctx, p); err == nil {
+			fs.Mounts = ms
+		}
+	}
+	d.folders.put(fs)
 	return nil
 }
 

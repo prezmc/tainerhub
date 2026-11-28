@@ -83,7 +83,7 @@ Details:
 
 - **Unnamed volumes** (from the image's `VOLUME` lines, or `-v /path`) are copied too. On the new host they keep their name and the container mounts them by it, so the data comes along.
 - **Host folders** (`-v /srv/app:/app`) are listed with a box to tick to **copy** each one to the new host, after the volumes, with owners and permissions. Under a ticked folder, **Leave out** takes subfolders to skip, separated by commas (`cache, logs/old`): handy for an app's cache, which it rebuilds. The rest are up to you: tick that the new host has its own copy at the same paths.
-  - Only the folder's own disk is copied: a share mounted inside it (SMB, NFS) arrives as an empty folder, so mount it on the new host too.
+  - Only the folder's own disk is copied: a share mounted inside it (SMB, NFS) arrives as an empty folder, so mount it on the new host too. A folder that is itself on a network share can't be ticked: mount the same share on the new host instead. Nor can a path that is a network share on the new host, since copying would write into the share.
   - The new host must not have files at that path yet. A missing folder is created (owned by root); one that holds only empty folders, such as mount points you made ready, is fine. A folder with files, a file, or a system path (`/etc`, `/var/lib/docker`, the Docker socket) can't be copied, and the dialog says why.
   - The old folder stays on the old host as a backup; delete it there yourself when you no longer need it. If the move fails, what reached the new host is deleted again.
   - Sizes aren't measured beforehand, so the room check doesn't count folders. Both hosts need an agent from this version or later; with an older one, folders are listed but can't be ticked.
@@ -159,7 +159,11 @@ Click a container's name, or **More actions → Details**, to open the details p
 - **Storage**: the disk space the container uses, for example **38 GB** with "16 KB written by the container, 165 MB in volumes, 38 GB in host folders". The parts are:
   - the container's own writable layer (what it wrote outside its volumes and folders, not the image),
   - the Docker volumes it mounts (network share volumes aren't counted),
-  - the host folders it bind-mounts (`-v /opt/app:/data`), listed one by one with their size and **when each was last measured**. Only the folder's own disk counts: a share mounted inside it (SMB, NFS) doesn't. The host's own plumbing (the Docker socket, `/etc/localtime` and other system paths) isn't listed. The same sizes show beside each bind mount under **Mounts**.
+  - the host folders it bind-mounts (`-v /opt/app:/data`), listed one by one with their size and **when each was last measured**. Only this host's own disk counts:
+    - a folder that is itself on a network share (SMB/CIFS, NFS, SSHFS and the like) shows **network share (cifs)** and isn't measured, and its bind mount under **Mounts** gets a **network share** badge;
+    - a share or another disk mounted inside a folder is named under it ("A network share (nfs4) is mounted at media: not counted").
+
+    The host's own plumbing (the Docker socket, `/etc/localtime` and other system paths) isn't listed. The same sizes show beside each bind mount under **Mounts**.
 
   A volume or folder shared by several containers counts for each. Measuring makes Docker (or, for folders, a short-lived helper container with the lowest CPU priority) read file sizes, never their contents, so it runs on its own timer, never with the live stats: the writable layer and volumes a minute after the agent connects and then every half hour, host folders at the same time and then every 6 hours. A folder that takes over 2 minutes stops there and shows **at least** what it counted. Operators can click **Measure now** to measure a container's folders straight away. Until the first measurement, and on hosts with an older agent, it says **Not measured yet**: update the agent on the Hosts page.
 - **Overview**: image and image ID, created and started (or exited) times, restart policy (a warning badge if it's `no`), the command, and resource limits or the privileged flag when set.

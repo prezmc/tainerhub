@@ -25,16 +25,19 @@ func newDirEnv() *dirEnv {
 	for _, h := range e.hellos {
 		h.HostDirTransfer = true
 	}
-	e.exp.Binds = []string{"/etc/localtime", "/srv/full", "/srv/ready", "/srv/web/conf"}
+	e.exp.Binds = []string{"/etc/localtime", "/mnt/media", "/srv/full", "/srv/nas-here", "/srv/ready", "/srv/web/conf"}
 	e.dirs = map[string]map[string]wire.HostDirStat{
 		hostA: {
 			"/srv/web/conf": {Exists: true, Dir: true},
 			"/srv/full":     {Exists: true, Dir: true},
 			"/srv/ready":    {Exists: true, Dir: true},
+			"/mnt/media":    {Exists: true, Dir: true, Network: "cifs"},
+			"/srv/nas-here": {Exists: true, Dir: true},
 		},
 		hostB: {
-			"/srv/full":  {Exists: true, Dir: true},              // has files
-			"/srv/ready": {Exists: true, Dir: true, Empty: true}, // a mount point made ready
+			"/srv/full":     {Exists: true, Dir: true},              // has files
+			"/srv/ready":    {Exists: true, Dir: true, Empty: true}, // a mount point made ready
+			"/srv/nas-here": {Exists: true, Dir: true, Empty: true, Network: "nfs4"},
 		},
 	}
 	return e
@@ -79,6 +82,12 @@ func TestCheckContainerMoveFolders(t *testing.T) {
 	if f := folderByPath(rep, "/etc/localtime"); f.Copyable || !strings.Contains(f.Reason, "system") {
 		t.Errorf("system path: %+v", f)
 	}
+	if f := folderByPath(rep, "/mnt/media"); f.Copyable || f.Network != "cifs" || !strings.Contains(f.Reason, "mount the same share on beta") {
+		t.Errorf("network share on the source: %+v", f)
+	}
+	if f := folderByPath(rep, "/srv/nas-here"); f.Copyable || !strings.Contains(f.Reason, "write into the share") {
+		t.Errorf("network share on the target: %+v", f)
+	}
 
 	// Older agents: nothing is copyable, and nobody is asked about it.
 	old := newDirEnv()
@@ -98,8 +107,8 @@ func TestChosenFolders(t *testing.T) {
 		t.Errorf("got %+v, %q", got, msg)
 	}
 	for _, bad := range [][]folderCopy{
-		{{Path: "/srv/full"}},                 // has files on the target
-		{{Path: "/srv/other"}},                // not one of its folders
+		{{Path: "/srv/full"}},  // has files on the target
+		{{Path: "/srv/other"}}, // not one of its folders
 		{{Path: "/srv/web/conf"}, {Path: "/srv/web/conf"}},
 		{{Path: "/srv/web/conf", Exclude: []string{"../x"}}},
 	} {

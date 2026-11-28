@@ -1,7 +1,7 @@
 // Tests for src/storage.ts (container disk use). Run with `npm test`.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { byStorage, bytes, folderText, storageDetail, storageIsPartial, storageOf } from '../src/storage.ts'
+import { byStorage, bytes, folderNotes, folderText, storageDetail, storageIsPartial, storageOf } from '../src/storage.ts'
 
 test('formatting sizes', () => {
   assert.equal(bytes(undefined), '–')
@@ -51,4 +51,21 @@ test('host folders', () => {
   // A big host folder sorts first.
   const cs = [{ name: 'db', size: { rw: 0, volumes: 165_000_000, at: 1 } }, { name: 'kivo', size: s }]
   assert.deepEqual(cs.sort(byStorage).map((c) => c.name), ['kivo', 'db'])
+})
+
+test('network shares', () => {
+  const s = {
+    rw: 0,
+    at: 1,
+    folders: [
+      { path: '/mnt/media', network: 'cifs', at: 1 },
+      { path: '/opt/kivo', bytes: 5_000_000, at: 1, mounts: [{ path: 'media', type: 'nfs4', network: true }, { path: 'big', type: 'xfs' }] },
+    ],
+  }
+  // A network folder isn't counted, and doesn't make the total a lower bound.
+  assert.equal(storageOf({ size: s }), 5_000_000)
+  assert.equal(storageIsPartial(s), false)
+  assert.equal(folderText(s.folders[0]), 'network share (cifs)')
+  assert.deepEqual(folderNotes(s.folders[0]), ["On a network share, not this host's disk: not counted."])
+  assert.deepEqual(folderNotes(s.folders[1]), ['A network share (nfs4) is mounted at media: not counted.', 'Another disk (xfs) is mounted at big: not counted.'])
 })
