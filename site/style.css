@@ -131,7 +131,7 @@ h1 { font-size: clamp(38px, 5.2vw, 62px); margin: 22px 0 20px; }
 .window-bar i:nth-child(2) { background: var(--amber); }
 .window-bar i:nth-child(3) { background: var(--lime); }
 .window-bar span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-left: 10px; font: 12px var(--font-mono); color: var(--ink-400); }
-.window video { width: 100%; aspect-ratio: 1000 / 680; object-fit: contain; background: var(--canvas); }
+.window video { width: 100%; aspect-ratio: 1000 / 564; object-fit: contain; background: var(--canvas); }
 .hero-shot figcaption { text-align: center; font-size: 13px; color: var(--ink-400); margin-top: 12px; }
 
 .stats { list-style: none; padding: 0; margin: 64px 0 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
@@ -187,7 +187,7 @@ h1 { font-size: clamp(38px, 5.2vw, 62px); margin: 22px 0 20px; }
 .carousel-track { list-style: none; margin: 0; padding: 0; display: flex; transition: transform .5s cubic-bezier(.2, .7, .2, 1); }
 @media (prefers-reduced-motion: reduce) { .carousel-track { transition: none; } }
 .slide { flex: 0 0 100%; min-width: 0; }
-.slide img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; object-position: top left; background: var(--canvas); }
+.slide img { width: 100%; aspect-ratio: 2160 / 1220; object-fit: cover; object-position: top left; background: var(--canvas); }
 .slide p { padding: 16px 22px; font-size: 16px; color: var(--ink-300); border-top: 1px solid var(--line); }
 .slide strong { color: var(--ink-50); }
 .carousel-btn {
