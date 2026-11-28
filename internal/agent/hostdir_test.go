@@ -1,12 +1,17 @@
 package agent
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/prezmc/tainerhub/internal/wire"
 )
@@ -25,29 +30,31 @@ func newFakeHostDirs(t *testing.T) *fakeHostDirs {
 
 func (f *fakeHostDirs) on(p string) string { return filepath.Join(f.root, p) }
 
-func (f *fakeHostDirs) CreateHelper(ctx context.Context, image string, m HelperMount) (string, error) {
-	if m.HostDir != "" {
-		if _, err := os.Stat(f.on(m.HostDir)); err != nil {
-			return "", errors.New("invalid mount config for type \"bind\": bind source path does not exist")
-		}
-		m = HelperMount{Bind: f.on(m.HostDir)}
-	}
-	return f.fakeTransferer.CreateHelper(ctx, image, m)
-}
-
+// The fake runs the helper's own code on disk, as the helper container would.
 func (f *fakeHostDirs) StatHostDir(_ context.Context, p string) (wire.HostDirStat, error) {
-	fi, err := os.Stat(f.on(p))
-	if err != nil {
+	var out bytes.Buffer
+	if _, err := os.Stat(f.on(p)); err != nil {
 		return wire.HostDirStat{}, nil
 	}
-	st := wire.HostDirStat{Exists: true, Dir: fi.IsDir(), Empty: fi.IsDir()}
-	_ = filepath.Walk(f.on(p), func(_ string, fi os.FileInfo, _ error) error {
-		if fi != nil && !fi.IsDir() {
-			st.Empty = false
-		}
-		return nil
-	})
-	return st, nil
+	if err := dirHelper(f.on(p), []string{"stat"}, nil, &out); err != nil {
+		return wire.HostDirStat{}, err
+	}
+	var st wire.HostDirStat
+	err := json.Unmarshal(out.Bytes(), &st)
+	return st, err
+}
+
+func (f *fakeHostDirs) ReadHostDir(_ context.Context, p string, exclude []string) (io.ReadCloser, error) {
+	pr, pw := io.Pipe()
+	go func() { _ = pw.CloseWithError(dirHelper(f.on(p), append([]string{"tar"}, exclude...), nil, pw)) }()
+	return pr, nil
+}
+
+func (f *fakeHostDirs) WriteHostDir(_ context.Context, p string, r io.Reader) error {
+	if err := dirHelper(f.on(p), []string{"untar"}, r, io.Discard); err != nil {
+		return err
+	}
+	return f.putErr
 }
 
 func (f *fakeHostDirs) MakeHostDir(_ context.Context, p string) error {
@@ -168,21 +175,67 @@ func TestHostDirClearOnlyReceived(t *testing.T) {
 	}
 }
 
-func TestScanTar(t *testing.T) {
-	src := newFakeHostDirs(t)
-	writeTree(t, src.on("/a"), map[string]string{"f": "x"})
-	if err := os.MkdirAll(src.on("/b/mnt/media"), 0o755); err != nil {
+func TestDirHelper(t *testing.T) {
+	src, dst := t.TempDir(), t.TempDir()
+	writeTree(t, src, map[string]string{"config/settings.json": "{}", "cache/x": "big", "notes.txt": "hi"})
+	if err := os.Chmod(filepath.Join(src, "config"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for p, want := range map[string][2]bool{"/a": {true, false}, "/b": {true, true}} {
-		id, err := src.CreateHelper(context.Background(), "sha256:agent", HelperMount{HostDir: p})
-		if err != nil {
+	if err := os.Symlink("notes.txt", filepath.Join(src, "latest")); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Date(2024, 5, 1, 12, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(filepath.Join(src, "notes.txt"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	var tarball bytes.Buffer
+	if err := dirHelper(src, []string{"tar", "cache"}, nil, &tarball); err != nil {
+		t.Fatal(err)
+	}
+	if err := dirHelper(dst, []string{"untar"}, &tarball, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dst, "config/settings.json")); err != nil || string(b) != "{}" {
+		t.Errorf("settings: %q %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(dst, "cache")); !os.IsNotExist(err) {
+		t.Errorf("cache was copied: %v", err)
+	}
+	if fi, err := os.Stat(filepath.Join(dst, "config")); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("config mode: %v %v", fi.Mode(), err)
+	}
+	if l, err := os.Readlink(filepath.Join(dst, "latest")); err != nil || l != "notes.txt" {
+		t.Errorf("symlink: %q %v", l, err)
+	}
+	if fi, err := os.Stat(filepath.Join(dst, "notes.txt")); err != nil || !fi.ModTime().Equal(old) {
+		t.Errorf("time not kept: %v %v", fi.ModTime(), err)
+	}
+
+	// An archive can't write outside the folder, even through a symlink.
+	var evil bytes.Buffer
+	tw := tar.NewWriter(&evil)
+	_ = tw.WriteHeader(&tar.Header{Name: "th-data/out", Typeflag: tar.TypeSymlink, Linkname: "/tmp"})
+	_ = tw.WriteHeader(&tar.Header{Name: "th-data/out/pwned", Typeflag: tar.TypeReg, Size: 1, Mode: 0o644})
+	_, _ = tw.Write([]byte("x"))
+	_ = tw.Close()
+	if err := dirHelper(t.TempDir(), []string{"untar"}, &evil, io.Discard); err == nil {
+		t.Error("writing through a symlink out of the folder should fail")
+	}
+
+	// stat: only empty folders count as empty.
+	empty := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(empty, "media/films"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for dir, want := range map[string]bool{empty: true, dst: false} {
+		var out bytes.Buffer
+		if err := dirHelper(dir, []string{"stat"}, nil, &out); err != nil {
 			t.Fatal(err)
 		}
-		r, _ := src.ArchiveGet(context.Background(), id, "/"+wire.TransferRoot)
-		dir, empty, err := scanTar(r)
-		if err != nil || dir != want[0] || empty != want[1] {
-			t.Errorf("%s: dir=%v empty=%v err=%v, want %v", p, dir, empty, err, want)
+		var st wire.HostDirStat
+		_ = json.Unmarshal(out.Bytes(), &st)
+		if !st.Dir || st.Empty != want {
+			t.Errorf("%s: %+v, want empty=%v", dir, st, want)
 		}
 	}
 }

@@ -79,25 +79,29 @@ func (t *transferRunner) send(ctx context.Context, c wire.TransferCommand) (wire
 			return wire.TransferResult{}, fmt.Errorf("the stack folder %s doesn't exist on this host", dir)
 		}
 		m.Bind = dir
-	case wire.TransferHostDir:
-		st, err := t.docker.(HostDirs).StatHostDir(ctx, c.Item.Name)
+	}
+	var src io.ReadCloser
+	if c.Item.Kind == wire.TransferHostDir {
+		hd := t.docker.(HostDirs)
+		st, err := hd.StatHostDir(ctx, c.Item.Name)
 		if err != nil {
 			return wire.TransferResult{}, err
 		}
 		if !st.Exists || !st.Dir {
 			return wire.TransferResult{}, fmt.Errorf("the folder %s doesn't exist on this host", c.Item.Name)
 		}
-		m.HostDir = c.Item.Name
-	}
-	helper, cleanup, err := t.helper(ctx, m)
-	if err != nil {
-		return wire.TransferResult{}, err
-	}
-	defer cleanup()
-
-	src, err := t.docker.ArchiveGet(ctx, helper, "/"+wire.TransferRoot)
-	if err != nil {
-		return wire.TransferResult{}, fmt.Errorf("read the data: %w", err)
+		if src, err = hd.ReadHostDir(ctx, c.Item.Name, c.Item.Exclude); err != nil {
+			return wire.TransferResult{}, fmt.Errorf("read the data: %w", err)
+		}
+	} else {
+		helper, cleanup, err := t.helper(ctx, m)
+		if err != nil {
+			return wire.TransferResult{}, err
+		}
+		defer cleanup()
+		if src, err = t.docker.ArchiveGet(ctx, helper, "/"+wire.TransferRoot); err != nil {
+			return wire.TransferResult{}, fmt.Errorf("read the data: %w", err)
+		}
 	}
 	defer src.Close()
 
@@ -118,7 +122,7 @@ func (t *transferRunner) send(ctx context.Context, c wire.TransferCommand) (wire
 		_ = pw.CloseWithError(err)
 	}()
 	out := newMeter(pr, c.MaxBytes)
-	err = t.hub.Upload(ctx, c.ID, out)
+	err := t.hub.Upload(ctx, c.ID, out)
 	_ = pr.CloseWithError(errors.New("upload ended"))
 	n := <-files
 	if err != nil {
@@ -206,7 +210,6 @@ func (t *transferRunner) receive(ctx context.Context, c wire.TransferCommand) (r
 			}
 		}
 		received.add(p) // the hub may ask to clear it if the move fails later
-		m.HostDir = p
 		undo = func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 			defer cancel()
@@ -221,11 +224,17 @@ func (t *transferRunner) receive(ctx context.Context, c wire.TransferCommand) (r
 		}
 	}()
 
-	helper, cleanup, err := t.helper(ctx, m)
-	if err != nil {
-		return res, err
+	var put func(io.Reader) error
+	if c.Item.Kind == wire.TransferHostDir {
+		put = func(r io.Reader) error { return t.docker.(HostDirs).WriteHostDir(ctx, c.Item.Name, r) }
+	} else {
+		helper, cleanup, err := t.helper(ctx, m)
+		if err != nil {
+			return res, err
+		}
+		defer cleanup()
+		put = func(r io.Reader) error { return t.docker.ArchivePut(ctx, helper, "/", r) }
 	}
-	defer cleanup()
 
 	body, err := t.hub.Download(ctx, c.ID)
 	if err != nil {
@@ -250,7 +259,7 @@ func (t *transferRunner) receive(ctx context.Context, c wire.TransferCommand) (r
 		done <- checked{n, err}
 		_ = pw.CloseWithError(err)
 	}()
-	putErr := t.docker.ArchivePut(ctx, helper, "/", pr)
+	putErr := put(pr)
 	_ = pr.CloseWithError(errUnpackEnded)
 	chk := <-done
 	switch {

@@ -1,12 +1,14 @@
 package agent
 
 import (
-	"archive/tar"
+	"bufio"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -48,10 +50,6 @@ type Transferer interface {
 type HelperMount struct {
 	Volume string // a named volume, or
 	Bind   string // a host path, or
-	// HostDir is a host folder mounted without the filesystems mounted
-	// inside it (a network share, say), so only its own files are seen.
-	// It must exist.
-	HostDir string
 }
 
 // HostDirs is what copying host folders needs besides Transferer.
@@ -61,6 +59,13 @@ type HostDirs interface {
 	MakeHostDir(ctx context.Context, path string) error
 	// ClearHostDir deletes what's inside a host folder, not the folder.
 	ClearHostDir(ctx context.Context, path string) error
+	// ReadHostDir streams a folder's own files (not those of filesystems
+	// mounted inside it) as a tar archive under th-data/, leaving out the
+	// subfolders in exclude.
+	ReadHostDir(ctx context.Context, path string, exclude []string) (io.ReadCloser, error)
+	// WriteHostDir unpacks such an archive into a folder, without writing
+	// into filesystems mounted inside it.
+	WriteHostDir(ctx context.Context, path string, tar io.Reader) error
 }
 
 type VolumeInfo struct {
@@ -89,13 +94,11 @@ func (d *SocketDocker) HelperImage(ctx context.Context) (string, error) {
 func (d *SocketDocker) CreateHelper(ctx context.Context, image string, m HelperMount) (string, error) {
 	var mt helperMount
 	switch {
-	case m.Volume != "" && m.Bind == "" && m.HostDir == "":
+	case m.Volume != "" && m.Bind == "":
 		// NoCopy: never seed the volume with the image's own files.
 		mt = helperMount{Type: "volume", Source: m.Volume, Target: "/" + wire.TransferRoot, VolumeOptions: &struct{ NoCopy bool }{true}}
-	case m.Bind != "" && m.Volume == "" && m.HostDir == "":
+	case m.Bind != "" && m.Volume == "":
 		mt = helperMount{Type: "bind", Source: m.Bind, Target: "/" + wire.TransferRoot}
-	case m.HostDir != "" && m.Volume == "" && m.Bind == "":
-		mt = hostDirMount(m.HostDir)
 	default:
 		return "", errors.New("helper needs exactly one mount")
 	}
@@ -218,61 +221,186 @@ func notFound(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "does not exist")
 }
 
-// StatHostDir looks at a host folder through a helper container (never
-// started) that mounts it, so the agent needs no access to the host's files.
-func (d *SocketDocker) StatHostDir(ctx context.Context, p string) (wire.HostDirStat, error) {
-	var st wire.HostDirStat
+// errNoFolder: the host folder doesn't exist.
+var errNoFolder = errors.New("no such folder")
+
+// runDirHelper runs `tainerhub-agent dir-helper args...` in a helper
+// container that mounts host folder p at /th-data (see dirhelper.go),
+// feeding it stdin if not nil and copying its output to stdout.
+func (d *SocketDocker) runDirHelper(ctx context.Context, p string, stdin io.Reader, stdout io.Writer, args ...string) error {
 	image, err := d.HelperImage(ctx)
 	if err != nil {
-		return st, err
+		return err
 	}
-	id, err := d.CreateHelper(ctx, image, HelperMount{HostDir: p})
+	body := map[string]any{
+		"Image":           image,
+		"Entrypoint":      append([]string{"/tainerhub-agent", "dir-helper"}, args...),
+		"Labels":          map[string]string{helperLabel: "transfer"},
+		"NetworkDisabled": true,
+		"AttachStdin":     stdin != nil, "OpenStdin": stdin != nil, "StdinOnce": stdin != nil,
+		"AttachStdout": true, "AttachStderr": true,
+		"HostConfig": map[string]any{
+			"Mounts":      []helperMount{hostDirMount(p)},
+			"NetworkMode": "none",
+			"SecurityOpt": []string{"no-new-privileges:true"},
+		},
+	}
+	resp, err := d.doBody(ctx, http.MethodPost, "/containers/create", nil, body)
 	if notFound(err) {
-		return st, nil
+		return errNoFolder
 	}
 	if err != nil {
-		return st, fmt.Errorf("look at %s: %w", p, err)
+		return fmt.Errorf("create helper: %w", err)
 	}
+	var created struct{ Id string }
+	if err := jsonDecode(resp, &created); err != nil || created.Id == "" {
+		return fmt.Errorf("create helper: %v", err)
+	}
+	id := created.Id
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		_ = d.RemoveContainer(ctx, id)
 	}()
-	st.Exists = true
-	r, err := d.ArchiveGet(ctx, id, "/"+wire.TransferRoot)
+
+	// Attach before starting, so no output is missed.
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(ctx, "unix", d.socket)
 	if err != nil {
-		return st, fmt.Errorf("look at %s: %w", p, err)
+		return err
 	}
-	defer r.Close()
-	st.Dir, st.Empty, err = scanTar(r)
-	return st, err
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	q := "stream=1&stdout=1&stderr=1"
+	if stdin != nil {
+		q += "&stdin=1"
+	}
+	if _, err := fmt.Fprintf(conn, "POST /containers/%s/attach?%s HTTP/1.1\r\nHost: docker\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nContent-Length: 0\r\n\r\n", url.PathEscape(id), q); err != nil {
+		return err
+	}
+	br := bufio.NewReader(conn)
+	hr, err := http.ReadResponse(br, nil)
+	if err != nil {
+		return fmt.Errorf("attach to helper: %w", err)
+	}
+	if hr.StatusCode != http.StatusSwitchingProtocols && hr.StatusCode != http.StatusOK {
+		return fmt.Errorf("attach to helper: %s", hr.Status)
+	}
+	if resp, err := d.do(ctx, http.MethodPost, "/containers/"+id+"/start", nil); err != nil {
+		return fmt.Errorf("start helper: %w", err)
+	} else {
+		resp.Body.Close()
+	}
+
+	inErr := make(chan error, 1)
+	if stdin != nil {
+		go func() {
+			_, err := io.Copy(conn, stdin)
+			if cw, ok := conn.(interface{ CloseWrite() error }); ok {
+				_ = cw.CloseWrite() // end of stdin: the helper finishes
+			}
+			inErr <- err
+		}()
+	} else {
+		inErr <- nil
+	}
+	var stderr strings.Builder
+	outErr := demuxStreams(br, stdout, &limitedWriter{w: &stderr, n: 4096})
+	if outErr != nil && !errors.Is(outErr, io.EOF) {
+		conn.Close()
+		<-inErr
+		return outErr // the reader went away, or the connection broke
+	}
+	if err := <-inErr; err != nil {
+		return err
+	}
+
+	resp, err = d.do(ctx, http.MethodPost, "/containers/"+id+"/wait", nil)
+	if err != nil {
+		return fmt.Errorf("wait for helper: %w", err)
+	}
+	var waited struct{ StatusCode int }
+	if err := jsonDecode(resp, &waited); err != nil {
+		return err
+	}
+	if waited.StatusCode != 0 {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = fmt.Sprintf("exit code %d", waited.StatusCode)
+		}
+		return errors.New(msg)
+	}
+	return nil
 }
 
-// scanTar reads a helper's archive of th-data up to its first file: dir
-// says th-data is a folder, empty that it holds nothing but folders.
-func scanTar(r io.Reader) (dir, empty bool, err error) {
-	tr := tar.NewReader(r)
-	first := true
+// demuxStreams splits Docker's multiplexed attach stream into stdout and
+// stderr (see demux).
+func demuxStreams(r io.Reader, stdout, stderr io.Writer) error {
+	var hdr [8]byte
 	for {
-		h, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			return dir, dir, nil
-		}
-		if err != nil {
-			return false, false, fmt.Errorf("read archive: %w", err)
-		}
-		if first {
-			first = false
-			if h.Typeflag != tar.TypeDir {
-				return false, false, nil
+		if _, err := io.ReadFull(r, hdr[:]); err != nil {
+			if errors.Is(err, io.ErrUnexpectedEOF) {
+				return io.EOF
 			}
-			dir = true
-			continue
+			return err
 		}
-		if h.Typeflag != tar.TypeDir {
-			return true, false, nil
+		w := stdout
+		if hdr[0] == 2 {
+			w = stderr
+		}
+		if _, err := io.CopyN(w, r, int64(binary.BigEndian.Uint32(hdr[4:8]))); err != nil {
+			return err
 		}
 	}
+}
+
+// limitedWriter keeps the first n bytes and drops the rest.
+type limitedWriter struct {
+	w io.Writer
+	n int
+}
+
+func (l *limitedWriter) Write(p []byte) (int, error) {
+	if l.n > 0 {
+		k := min(len(p), l.n)
+		_, _ = l.w.Write(p[:k])
+		l.n -= k
+	}
+	return len(p), nil
+}
+
+// StatHostDir looks at a host folder through a helper container, so the
+// agent needs no access to the host's files.
+func (d *SocketDocker) StatHostDir(ctx context.Context, p string) (wire.HostDirStat, error) {
+	var out strings.Builder
+	err := d.runDirHelper(ctx, p, nil, &out, "stat")
+	if errors.Is(err, errNoFolder) {
+		return wire.HostDirStat{}, nil
+	}
+	if err != nil {
+		return wire.HostDirStat{}, fmt.Errorf("look at %s: %w", p, err)
+	}
+	var st wire.HostDirStat
+	if err := json.Unmarshal([]byte(out.String()), &st); err != nil {
+		return st, fmt.Errorf("look at %s: %w", p, err)
+	}
+	return st, nil
+}
+
+// ReadHostDir streams a host folder as a tar archive (entries under
+// th-data/), leaving out the subfolders in exclude.
+func (d *SocketDocker) ReadHostDir(ctx context.Context, p string, exclude []string) (io.ReadCloser, error) {
+	pr, pw := io.Pipe()
+	go func() {
+		_ = pw.CloseWithError(d.runDirHelper(ctx, p, nil, pw, append([]string{"tar"}, exclude...)...))
+	}()
+	return pr, nil
+}
+
+// WriteHostDir unpacks a tar archive from ReadHostDir into a host folder.
+func (d *SocketDocker) WriteHostDir(ctx context.Context, p string, tar io.Reader) error {
+	return d.runDirHelper(ctx, p, tar, io.Discard, "untar")
 }
 
 // MakeHostDir creates a host folder with a helper whose legacy -v style
