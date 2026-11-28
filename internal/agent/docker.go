@@ -241,6 +241,9 @@ func (d *SocketDocker) List(ctx context.Context) ([]wire.Container, error) {
 	defer func() { d.forgetConfigImages(live) }()
 	out := make([]wire.Container, 0, len(raw))
 	for _, r := range raw {
+		if r.Labels[helperLabel] != "" {
+			continue // the agent's own short-lived helpers aren't the user's containers
+		}
 		live[r.ID] = true
 		// Once a newer image takes over the tag (another container pulled
 		// it), Docker lists this container's image as a bare ID. Use the name
@@ -359,6 +362,9 @@ func (d *SocketDocker) Events(ctx context.Context, fn func(wire.DockerEvent)) er
 		}
 		if strings.HasPrefix(ev.Action, "exec_") { // noisy and not useful in the fleet view
 			continue
+		}
+		if ev.Actor.Attributes[helperLabel] != "" {
+			continue // the agent's own short-lived helpers (copies, measurements)
 		}
 		fn(wire.DockerEvent{
 			Type:   ev.Type,
