@@ -9,3 +9,4 @@ deploy/hub/secrets/
 .DS_Store
 /Claude outputs/
 /.claude/worktrees/
+/_site/

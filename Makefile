@@ -1,7 +1,7 @@
 VERSION ?= dev
 LDFLAGS := -s -w -X github.com/prezmc/tainerhub/internal/version.Version=$(VERSION)
 
-.PHONY: all web hub agent test images dev-web clean
+.PHONY: all web hub agent test images dev-web site clean
 
 all: web hub agent
 
@@ -24,5 +24,8 @@ images:
 dev-web:
 	cd web && npm run dev
 
+site:
+	site/build.sh _site
+
 clean:
-	rm -rf bin web/dist/assets web/dist/index.html web/dist/favicon.svg
+	rm -rf bin web/dist/assets web/dist/index.html web/dist/favicon.svg _site

@@ -3,7 +3,15 @@ name: ci
 on:
   push:
     branches: [main]
+    # The website has its own workflow (pages.yml); a push that only
+    # touches it doesn't need tests or new images.
+    paths-ignore:
+      - site/**
+      - .github/workflows/pages.yml
   pull_request:
+    paths-ignore:
+      - site/**
+      - .github/workflows/pages.yml
   workflow_dispatch:
 
 # Read-only by default. Only the images job, which never runs for pull
