@@ -192,10 +192,25 @@ func (s *Server) execStream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) execInput(w http.ResponseWriter, r *http.Request) {
+// execFor returns the caller's terminal for input or resize, checking its
+// host is still in reach: the output stream only re-checks once a minute,
+// and keystrokes must stop as soon as access to the host is taken away.
+func (s *Server) execFor(w http.ResponseWriter, r *http.Request) *execSession {
 	e := s.execs.get(r.PathValue("eid"), userFrom(r).ID)
 	if e == nil {
 		jsonErr(w, http.StatusNotFound, "terminal not found or already closed")
+		return nil
+	}
+	if !s.allowHosts(w, r, e.agent.HostID) {
+		s.execs.take(e.id)
+		return nil
+	}
+	return e
+}
+
+func (s *Server) execInput(w http.ResponseWriter, r *http.Request) {
+	e := s.execFor(w, r)
+	if e == nil {
 		return
 	}
 	var in struct {
@@ -219,9 +234,8 @@ func (s *Server) execInput(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) execResize(w http.ResponseWriter, r *http.Request) {
-	e := s.execs.get(r.PathValue("eid"), userFrom(r).ID)
+	e := s.execFor(w, r)
 	if e == nil {
-		jsonErr(w, http.StatusNotFound, "terminal not found or already closed")
 		return
 	}
 	var in struct{ Cols, Rows int }
