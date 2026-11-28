@@ -1,10 +1,10 @@
 # Guide: a download stack on your NAS, behind a VPN
 
-This walks through a common homelab setup from start to finish: **qBittorrent, Prowlarr, Sonarr and Radarr** (and FlareSolverr if your indexers need it), with all their internet traffic going through a VPN provider by way of [gluetun](https://github.com/qdm12/gluetun), and the files on your NAS over SMB. It works with any provider gluetun supports (Mullvad, ProtonVPN, NordVPN, Surfshark, Private Internet Access, Windscribe and [many more](https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers)); only the credentials in step 2 depend on which one you use.
+This guide is for TainerHub admins who want a download stack with its files on a NAS. You set up **qBittorrent, Prowlarr, Sonarr and Radarr** (and FlareSolverr if your indexers need it), send all their internet traffic through your VPN provider with [gluetun](https://github.com/qdm12/gluetun), and keep the files on the NAS over SMB. It works with [any provider gluetun supports](https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers); only the credentials in step 2 differ.
 
-Each piece is simple. What makes it hard is doing them in the wrong order, or one small setting being off. So the steps below are in the order that works, with a check after each one. Don't skip the checks: every problem in the [table at the end](#when-something-goes-wrong) was found by one.
+Each piece is simple. What goes wrong is the order, or one small setting. So the steps are in the order that works, with a check after each one. Don't skip the checks: every problem in the [table at the end](#when-something-goes-wrong) was found by one.
 
-The examples use a NAS at `192.168.10.20` on the LAN `192.168.10.0/24`, and UID/GID `1000`. Replace them with your own values.
+The examples use a NAS at `192.168.1.30` on the LAN `192.168.1.0/24`, and UID/GID `1000`. Use your own values.
 
 - [What you'll end up with](#what-youll-end-up-with)
 - [Before you start](#before-you-start)
@@ -46,7 +46,7 @@ Check these first. Each one has stopped this setup before.
 | **The host is a VM or a real machine**, or an LXC container with `/dev/net/tun` passed through | gluetun needs the TUN device to build the tunnel | `ls -l /dev/net/tun` on the host shows a line starting with `crw`. In an LXC container, pass the device through in the container's settings (on Proxmox: `dev0: /dev/net/tun`). A VM needs nothing. |
 | **A NAS user for the apps, with read/write** on the share(s) | the apps download, import and rename files | in your NAS's shared folder permissions. Give it its own password: Docker keeps it in plain text on the host (see [Security](security.md#network-share-passwords)). |
 | **One share for downloads and media**, if you can | Sonarr and Radarr then *move* finished files instantly, instead of copying them | a share (say `data`) with `downloads` and `media` folders in it. Two separate shares work too, but every import is a full copy and takes twice the space until the torrent is removed. |
-| **The ports are free** on the host | a port in use stops the stack | the host card on Hosts lists every port in use. This guide uses 8080, 9696, 8989 and 7878. |
+| **The ports are free** on the host | a port in use stops the stack | on **Hosts**, click the host's **N ports in use** to see every port its containers publish. This guide uses 8080, 9696, 8989 and 7878. Programs outside Docker aren't listed. |
 | **A VPN provider that gluetun supports** | for the credentials in step 2 | check [gluetun's provider list](https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers); its page for your provider says exactly which settings it needs |
 
 ## Step 1: mount the NAS shares
@@ -54,7 +54,7 @@ Check these first. Each one has stopped this setup before.
 In TainerHub: **Resources → Volumes → New network share**.
 
 1. **Host:** the host that will run the stack. A share volume exists only on the host it was made on.
-2. **SMB / CIFS.** **Server:** `192.168.10.20` (an IP address is safest). **Share name:** `data`. You can also paste a whole address like `\\192.168.10.20\data` into either field.
+2. **SMB / CIFS.** **Server:** `192.168.1.30` (an IP address is safest). **Share name:** `data`. You can also paste a whole address like `\\192.168.1.30\data` into either field.
 3. **Username / Password:** the NAS user from above.
 4. **Files owned by UID / GID: `1000` / `1000`.** This must match the `PUID`/`PGID` the apps run as (step 4). Inside the containers the share's files appear to belong to this user; any other number and the apps can read but not write.
 5. **Leave Read-only unticked.** A read-only share can't be fixed later without deleting and recreating the volume.
@@ -63,7 +63,7 @@ In TainerHub: **Resources → Volumes → New network share**.
 
 **Check:** the success message says *writable*. If it warns that files can't be saved, the NAS user only has read access to the share: give it read/write on the NAS, nothing to change in TainerHub. If the host can't mount SMB shares at all, the form offers to install `cifs-utils` for you.
 
-In the volume list the share shows as **SMB //192.168.10.20/data**. If it also says **read-only**, delete it and create it again without Read-only.
+In the volume list the share shows as **SMB //192.168.1.30/data**. If it also says **read-only**, delete it and create it again without Read-only.
 
 ## Step 2: get the VPN credentials
 
@@ -76,13 +76,7 @@ gluetun connects with **WireGuard** (faster; use it if your provider offers it) 
 
 [gluetun's page for your provider](https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers) lists exactly which of these it needs.
 
-**Example, NordVPN (WireGuard):** NordVPN doesn't offer a config file to download, but it gives the key through its API, and it needs no address. Make an access token in your account (**Advanced settings → Access token → Generate new token**; it's shown only once), then on the Docker host run:
-
-```bash
-read -rs -p "Access token: " T; echo; curl -s -u "token:$T" https://api.nordvpn.com/v1/users/services/credentials | grep -o '"nordlynx_private_key": *"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/'; unset T
-```
-
-It asks for the token without showing it and prints only the key. On a Mac's default shell (zsh), replace `read -rs -p "Access token: " T` with `printf "Access token: "; read -rs T`. If it prints nothing, drop everything after `credentials` to see the API's answer.
+Some providers don't offer a WireGuard file and hand out the key another way, for example through an API with an access token. Check your provider's help pages and its gluetun page.
 
 **Check:** you have a key of about 44 characters ending in `=` (plus an address if your provider needs one), or an OpenVPN username and password. A token, API key or account password in their place is the most common reason gluetun won't connect.
 
@@ -234,7 +228,7 @@ OPENVPN_PASSWORD=
 VPN_COUNTRY=<a country, e.g. Netherlands>
 VPN_CITY=
 # Your LAN, and any other range that opens the web UIs (another VLAN, Tailscale's 100.64.0.0/10)
-LAN_SUBNETS=192.168.10.0/24
+LAN_SUBNETS=192.168.1.0/24
 TZ=<your time zone, e.g. Europe/Amsterdam>
 # Must equal "Files owned by UID / GID" on the share volume
 PUID=1000
@@ -315,8 +309,8 @@ If you change a security setting and the pages start missing pictures (blank pos
 | gluetun log: `Connecting to …:51820`, then `lookup cloudflare.com: i/o timeout`, over and over with different servers | gluetun's built-in server list is out of date (dead servers), or the WireGuard credentials don't match | [step 3](#step-3-give-gluetun-a-fresh-server-list), then deploy again; if it still fails, check the credentials from step 2 |
 | gluetun log (OpenVPN): `connect to …:443 failed: Host is unreachable` | same: a server that no longer exists | step 3 |
 | Still timing out with a fresh list | something blocks the VPN on the way out | `docker run --rm alpine traceroute -n 1.2.3.4` with a server address from the log shows where it stops: your router (a "block VPN" or threat-protection feature), or a firewall on the hypervisor |
-| The check before deploying: *gluetun uses /dev/net/tun* | a reminder; TainerHub can't see host devices | `ls -l /dev/net/tun` on the host; on LXC pass it through (see [Before you start](#before-you-start)) |
-| The check before deploying: *Port 8080 is already in use by …* | another container has it | change the port as described in [step 4](#step-4-create-the-stack) |
+| The check before deploying: *gluetun uses /dev/net/tun: make sure it exists* | a reminder; TainerHub can't see host devices | `ls -l /dev/net/tun` on the host; on LXC pass it through (see [Before you start](#before-you-start)) |
+| The check before deploying: *Port 8080 is already in use on &lt;host&gt; by …* | another container has it | change the port as described in [step 4](#step-4-create-the-stack) |
 | qBittorrent page loads but logins or buttons fail | `WEBUI_PORT` differs from the published port | make both sides and `WEBUI_PORT` the same number |
 | Sonarr/Radarr: *Unable to connect to qBittorrent* | no login sent | the localhost bypass in qBittorrent, or fill in its username and password |
 | Works in Radarr, *Authentication Failure* in Sonarr | the browser filled in Sonarr's own saved password | type it by hand, or use the localhost bypass; restart qBittorrent if it banned localhost after failed tries |
@@ -329,4 +323,4 @@ If you change a security setting and the pages start missing pictures (blank pos
 
 On your home network, any browser works with `http://<host address>:<port>`, and so do phone apps for Sonarr and Radarr, which ask for each app's address and API key.
 
-Away from home, don't open these ports to the internet. Use a VPN into your network instead, such as Tailscale on the Docker host, and add its range to `LAN_SUBNETS` in `.env` (for example `192.168.10.0/24,100.64.0.0/10`), then redeploy. Without that, gluetun sends the replies into the VPN tunnel and the page times out.
+Away from home, don't open these ports to the internet. Use a VPN into your network instead, such as Tailscale on the Docker host, and add its range to `LAN_SUBNETS` in `.env` (for example `192.168.1.0/24,100.64.0.0/10`), then redeploy. Without that, gluetun sends the replies into the VPN tunnel and the page times out.

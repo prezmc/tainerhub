@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Common problems, and how to fix them. Most answers start with the logs, so that comes first.
+Common problems and how to fix them. Most answers start with the logs, so they come first.
 
 ## Where are the logs?
 
@@ -22,14 +22,14 @@ docker logs -f tainerhub-agent
 
 For more detail, set `TAINERHUB_LOG_LEVEL: debug` in the service's `environment:` and run `docker compose up -d`. Set it back to `info` when you're done.
 
-Docker Engine upgrades started from TainerHub run outside Docker. Their log is on the server itself:
+Docker Engine upgrades and OS updates started from TainerHub run outside Docker, so their logs are on the server itself. Docker Engine upgrades:
 
 ```bash
 journalctl -u tainerhub-docker-upgrade
 cat /var/log/tainerhub-docker-upgrade.log
 ```
 
-OS updates installed from TainerHub run the same way:
+OS updates:
 
 ```bash
 journalctl -u tainerhub-os-upgrade
@@ -48,14 +48,14 @@ Then work through these:
 
 1. **Is the agent running?** `docker ps -a --filter name=tainerhub-agent`. If it keeps restarting, the log says why.
 2. **Can the server reach the hub on port 7443?** From the server: `nc -vz 192.168.1.10 7443` (use your hub's address). If not, check firewalls on both machines, and that nothing in between (a reverse proxy, for example) sits on 7443.
-3. **Did the hub's address change?** The agent connects to the address in `TAINERHUB_HUB` in `~/tainerhub-agent/compose.yml`. Fix it there and run `docker compose up -d`. Since agents trust the hub's certificate authority rather than a hostname, any address that reaches the hub works.
-4. **"certificate revoked or unknown"** in the log: the host was removed in TainerHub. Add it again (see [The join token expired](#the-join-token-expired-or-was-already-used)), deleting the agent's old certificate first.
+3. **Did the hub's address change?** The agent connects to the address in `TAINERHUB_HUB` in `~/tainerhub-agent/compose.yml`. Fix it there and run `docker compose up -d`. Any address that reaches the hub works, because agents trust the hub's certificate authority, not a hostname.
+4. **"certificate revoked or unknown"** in the log: the host was removed in TainerHub. Add it again, and delete the agent's old certificate first (see [The join token expired](#the-join-token-expired-or-was-already-used)).
 5. **"the client certificate expired too long ago for the hub to renew it"**: the server was off for more than 180 days after its certificate expired. Re-enroll it with a new join token.
-6. **The agent says "disconnected from hub" and retries.** It reconnects by itself with backoff (up to a minute between tries). Dead connections are noticed within 90 seconds.
+6. **The agent says "disconnected from hub" and retries.** It reconnects by itself, waiting up to a minute between tries. Dead connections are noticed within 90 seconds.
 
 If the hub's own server shows offline, check the `tainerhub-agent` container in `~/tainerhub`.
 
-A host that never connected shows **Waiting for its agent to connect** instead. Run its install command, or check that it ran successfully.
+A host that never connected shows **Waiting for its agent to connect** instead. Run its install command, or check that it finished without errors.
 
 ## The join token expired or was already used
 
@@ -76,17 +76,17 @@ To fix it:
    `-v` also deletes the agent's old certificate, if it had one.
 3. Paste the new command.
 
-Prefer to edit by hand? Replace the `TAINERHUB_JOIN_TOKEN` value in `~/tainerhub-agent/compose.yml` with the new token (the `thj1_...` part of the new command, or copy it from **Set it up by hand instead**), then run `docker compose up -d`.
+Or edit the file by hand: replace the `TAINERHUB_JOIN_TOKEN` value in `~/tainerhub-agent/compose.yml` with the new token (the `thj1_...` part of the new command, or copy it from **Set it up by hand instead**), then run `docker compose up -d`.
 
-Too many failed enrollments from one IP address (10 in 15 minutes) are refused with "too many failed enrollment attempts; try again later". Wait 15 minutes.
+After 10 failed enrollments from one IP address within 15 minutes, the hub answers "too many failed enrollment attempts; try again later". Wait 15 minutes.
 
 ## The install command fails with "curl: (22) ... 403"
 
-TainerHub never answers the install link with 403: a bad or used token gets a short script that prints the reason. A bare `403` comes from something in front of the hub, almost always your reverse proxy. The command downloads the installer from the address your browser uses, so if you opened TainerHub at `https://tainerhub.example.com`, the new server asks Nginx Proxy Manager. An NPM **Access List** that allows only your LAN range (as suggested in [Keeping it LAN-only](https-and-passkeys.md#keeping-it-lan-only)) refuses a server on another subnet, VLAN or VPN.
+TainerHub never answers the install link with 403: a bad or used token gets a short script that prints the reason. A bare `403` comes from something in front of the hub, almost always your reverse proxy. It happens when the command downloads through the proxy, for example `https://tainerhub.example.com/join/...`, and an NPM **Access List** that allows only your LAN range (as suggested in [Keeping it LAN-only](https-and-passkeys.md#keeping-it-lan-only)) refuses a server on another subnet, VLAN or VPN.
 
 Pick one:
 
-- **Download from the hub directly.** In the **Add host** dialog, under **Download the installer from**, choose **the hub directly** (the default since this option was added). The command then uses `http://<hub address for agents>:8585`, which skips the proxy. The new server must be able to reach port 8585 on the hub (check any `DOCKER-USER` rule you added).
+- **Download from the hub directly.** In the dialog, under **Download the installer from**, choose **the hub directly**, then copy the command again. It now uses `http://<hub address for agents>:8585`, which skips the proxy. The new server must reach port 8585 on the hub, so check any `DOCKER-USER` rule you added.
 - **Allow the server's network in the proxy.** In NPM, edit the Access List and add the server's subnet (for example `192.168.20.0/24`) under **Allow**.
 - **Set it up by hand.** Open **Set it up by hand instead** in the dialog, save the compose file on the server and run `docker compose up -d`. This needs no download from the hub.
 
@@ -94,9 +94,9 @@ The agent itself always connects to port 7443 directly, so the proxy never affec
 
 ## The agent can't reach the hub: "connection refused" on port 7443
 
-The installer says "The agent didn't reach the hub ... within 90 seconds", and the agent's log shows `dial tcp <IP>:7443: connect: connection refused`. Most often, **Hub address for agents** was your reverse proxy's HTTPS name (`tainerhub.example.com:7443`), so the agent called the proxy, which doesn't listen on 7443. Agents use mutual TLS and must reach the hub server itself. Current versions refuse the proxy's name in that field.
+The installer says "The agent didn't reach the hub ... within 90 seconds", and the agent's log shows `dial tcp <IP>:7443: connect: connection refused`. Most often, **Hub address for agents** was your reverse proxy's name (`tainerhub.example.com:7443`), so the agent called the proxy, which doesn't listen on 7443. Agents use mutual TLS and must reach the hub server itself. Current versions refuse the proxy's name in that field.
 
-The token wasn't used, because the agent never enrolled. To fix it on the new server, put the hub's own address into the agent's compose file and start it again:
+The agent never enrolled, so the token is still unused. On the new server, put the hub's own address into the agent's compose file and start it again:
 
 ```bash
 cd ~/tainerhub-agent && sed -i 's/tainerhub.example.com:7443/192.168.1.10:7443/' compose.yml && docker compose up -d
@@ -130,7 +130,7 @@ Agents installed before stacks existed need this once.
 
 **"docker compose is not available"**: the agent image ships its own `docker compose`. Update to the latest agent image.
 
-The agent re-checks each time it's asked, so once the mount is fixed and the agent restarted, the message goes away.
+The message goes away once you fix the cause and the agent restarts.
 
 ## Passkeys aren't offered
 
@@ -150,9 +150,17 @@ To set HTTPS up, see [HTTPS and passkeys](https-and-passkeys.md).
 
 ## "Sign in again to continue"
 
-Some changes need a sign-in from the last 10 minutes: passkeys, recovery codes and setting a first password; creating an API token; invites, role changes and removing users; adding a host or making a new join token; and turning HTTPS on or off. On the Account page this shows as a card, elsewhere as a dialog.
+Some changes need a sign-in from the last 10 minutes:
 
-Click **Sign in again**. TainerHub signs you out, shows the sign-in page, and brings you back to the page you were on. Then try once more. **Not now** closes the dialog without changing anything.
+- your own passkeys, recovery codes, and setting a first password,
+- creating an API token,
+- invites, role changes, limiting users to some hosts, and removing users,
+- adding a host or making a new join token,
+- HTTPS and sign-in settings,
+- private registry logins,
+- automatic update settings, and turning automatic updates on or off for a stack or container.
+
+On the Account page this shows as a card, elsewhere as a dialog. Click **Sign in again**. TainerHub signs you out, shows the sign-in page, and brings you back to the page you were on. Then try once more. **Not now** closes the dialog without changing anything.
 
 If it keeps asking right after you signed in, check that you signed in on the same address you're using. The LAN address and the `https://` address have separate sessions.
 
@@ -173,7 +181,7 @@ A logs drawer, terminal or live view can also close by itself about a minute aft
 | `401` "invalid or expired API token" | The token is wrong, revoked or expired. Check for a missing `thp_` or a stray space or newline. Create a new token on **Account & sign-in → API tokens**. |
 | `429` "too many failed attempts; wait 15 minutes" | More than 20 bad tokens came from your IP address within 15 minutes. Fix the token in your script, then wait. Valid tokens keep working meanwhile. |
 | `429` "you have too many log streams open..." | See [Logs won't open](#logs-wont-open-too-many-log-streams). |
-| `403` "not available with an API token; sign in to the web UI" | Tokens can't invite users, change roles, change sign-in settings, add hosts, change HTTPS or manage tokens. Do it in the browser. |
+| `403` "not available with an API token; sign in to the web UI" | Tokens can't create or revoke tokens, or make any change that needs a [fresh sign-in](#sign-in-again-to-continue) (users, hosts, HTTPS, registry logins, automatic updates and so on). Do it in the browser. |
 | `403` with another message | The token's access level, or your current role, is too low. A token never acts above its owner's role, so if you were made a viewer, an admin token acts as a viewer. |
 
 Behind a reverse proxy, the bad-token limit counts the visitor's IP only if the proxy is trusted in **Settings** or `TAINERHUB_TRUSTED_PROXIES`. Otherwise every request seems to come from the proxy. See [HTTPS and passkeys, step 4](https-and-passkeys.md#step-4-turn-on-https).
@@ -240,9 +248,13 @@ A rollback needs the images the stack ran before. TainerHub keeps them by taggin
 
 To go back anyway, pin the old version in the compose file (`image: app:1.4.2` instead of `app:1`) and deploy. To keep it from happening, prune from TainerHub's **Resources** page rather than with `docker image prune -a`; `docker images 'tainerhub-rollback/*'` lists the images TainerHub keeps.
 
+## A container keeps restarting
+
+A container that crashes and has a restart policy sits in Docker's **restarting** state between attempts. Its row offers **Stop** (and **Kill** under **More actions**) instead of Start. Stop it to end the loop, then open its **Logs** to see why it fails. For a stack, fix the cause in the compose file and deploy again.
+
 ## High CPU on a server
 
-TainerHub's agents are designed to be light, but a few things make a difference:
+TainerHub's agents are built to be light, but a few things make a difference:
 
 1. **Turn on lighter stats.** On **Hosts**, look at the **Container stats** section of the update card. Hosts marked **from Docker** ask the Docker Engine for CPU and memory, which costs more. Click **Turn on lighter stats** (or **Use lighter stats**). See [Getting started](getting-started.md#7-turn-on-lighter-stats-older-installs).
 2. **Close TainerHub tabs you aren't using.** Agents sample stats every 10 seconds while anyone has TainerHub open, and only once a minute when nobody does. A forgotten tab on another computer keeps every agent on the fast rate.

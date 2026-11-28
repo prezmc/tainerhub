@@ -1,15 +1,17 @@
 # HTTPS and passkeys
 
+This guide is for admins who want passkeys, or want to reach TainerHub from outside the home network. It shows how to put TainerHub behind your reverse proxy, turn on HTTPS from **Settings**, and lock sign-in down for internet access.
+
 Out of the box, TainerHub runs over plain HTTP on port 8585 and you sign in with a password. That's fine on a home network. Add HTTPS when you want:
 
 - **passkeys** (Touch ID, Windows Hello, your phone or a security key), which need HTTPS, or
 - **access from outside** your network.
 
-TainerHub doesn't get certificates itself. You put it behind the reverse proxy you already run. This guide uses Nginx Proxy Manager (NPM), and the Settings page has NPM's exact field names. Any reverse proxy works if it forwards the same way.
+TainerHub doesn't get certificates itself. You put it behind the reverse proxy you already run. This guide uses Nginx Proxy Manager (NPM), and the Settings page shows NPM's exact field names. Any reverse proxy works if it forwards the same way.
 
-It all happens in the browser, with no restart: **Settings** (admins only).
+Everything happens in the browser, with no restart, on **Settings**. You need to be an admin with access to every host.
 
-<img src="images/settings-https.png" width="900" alt="Settings: HTTPS & passkeys">
+<img src="images/settings-https.png" width="900" alt="Settings: HTTPS &amp; passkeys, with the steps for Nginx Proxy Manager">
 
 ## What you need
 
@@ -72,7 +74,7 @@ If something fails, see [Troubleshooting](#troubleshooting) below.
 
 ## Step 4: Turn on HTTPS
 
-After a test that reached the hub through the proxy, or that failed only on the certificate, a fourth step appears.
+A fourth step appears once the test has found your proxy, even if it failed on the certificate.
 
 **Proxy IP (trusted)** is filled in with the address the test saw. TainerHub trusts this IP, and only this IP, to say two things about each visitor: their real IP address (`X-Forwarded-For`) and that they used HTTPS (`X-Forwarded-Proto`). The real IP matters for the sign-in rate limit and the audit log.
 
@@ -100,7 +102,7 @@ If the test didn't fully pass, the button is **Turn on anyway** instead. It asks
 1. Open the secure address, for example `https://tainerhub.example.com`. If you're on the LAN address, Settings has an **Open secure address** button.
 2. Sign in with your password.
 3. Go to account menu → **Account & sign-in**.
-4. Under **Passkeys**, name the device (for example "iPhone") and click **Add**.
+4. Under **Passkeys**, type a name for the device in **Add a passkey** (for example "iPhone") and click **Add**.
 
 Adding a passkey needs a sign-in from the last 10 minutes. If you see **Sign in again to continue**, sign in again and retry.
 
@@ -110,7 +112,18 @@ The sign-in page at the secure address now shows **Sign in with passkey**, with 
 
 ## Step 6: Require passkeys on the secure address
 
-Once your admins have passkeys, turn on **Accounts with a passkey must use it on the secure address** in Settings. Then nobody can guess their way into those accounts through the proxy: a password sign-in there is refused for any account with a passkey. Recovery codes still work, accounts without a passkey keep their password (so they can add one), and passwords keep working on the LAN address. Do this before opening TainerHub to the internet; see [Security: Opening TainerHub to the internet](security.md#opening-tainerhub-to-the-internet).
+Do this before you open TainerHub to the internet.
+
+1. Make sure every admin has added a passkey.
+2. On **Settings**, turn on **Accounts with a passkey must use it on the secure address**. The switch shows only while HTTPS is on.
+
+From then on, a password sign-in through the proxy is refused for any account that has a passkey, before the password is checked. Nobody can guess their way into those accounts from outside. What still works:
+
+- recovery codes,
+- passwords for accounts without a passkey, so they can sign in and add one,
+- passwords on the LAN address.
+
+Changing the switch needs a sign-in from the last 10 minutes. See also [Security: Opening TainerHub to the internet](security.md#opening-tainerhub-to-the-internet).
 
 ## Keeping it LAN-only
 
@@ -189,6 +202,13 @@ The test catches this: it fails with "answered, but not as this TainerHub" or an
 ### It works from outside but the test times out (hairpin)
 
 The hub tests from its own server. If your DNS gives a public IP and your router doesn't support "hairpin NAT", requests from inside your network to your own public IP go nowhere. Add a local DNS record pointing the name at NPM's LAN IP (split DNS).
+
+### Settings warns about the proxy
+
+Settings shows a warning when no trusted proxy is set, or when requests arrive through a proxy that isn't trusted (it names the address it saw in the last 24 hours). Until you fix it, every visitor looks like the proxy, so one person guessing passwords locks everyone out, and sign-in cookies aren't marked `Secure`.
+
+- **Set in Settings:** if the address shown is your proxy, turn HTTPS off, then on again, and enter that address as the proxy IP.
+- **Set in the compose file:** add `TAINERHUB_TRUSTED_PROXIES: <proxy IP>` and run `docker compose up -d`.
 
 ### Passkeys aren't offered
 

@@ -1,8 +1,8 @@
 # API
 
-Everything the TainerHub UI does goes through a JSON API under `/api` on the hub. You can call the same API from scripts, dashboards and home-automation tools with an **API token**.
+This guide is for anyone who wants to script TainerHub, or feed a dashboard or home-automation tool from it. The UI does everything through a JSON API under `/api` on the hub, and you can call the same API with an **API token**.
 
-This guide covers signing requests with a token, the conventions every endpoint follows, the live streams, a reference of every route, and some ready-to-use recipes.
+It covers tokens, the conventions every endpoint follows, live streams, a reference of every route, and ready-to-use recipes.
 
 - [Authentication](#authentication)
 - [Quick start](#quick-start)
@@ -51,10 +51,11 @@ Tokens can't do anything that grants lasting access to TainerHub. These endpoint
 - creating invites,
 - changing a user's role or hosts, or removing a user,
 - changing your password, passkeys or recovery codes, and "sign out other sessions",
-- turning HTTPS on or off,
+- turning HTTPS on or off, and changing the passkey sign-in rule,
 - adding a host or issuing a host join token,
 - creating or revoking API tokens (listing them works),
-- saving registry logins, and changing automatic updates (opting in or out, the window, Run now).
+- adding, changing, removing or testing registry logins,
+- changing automatic updates (opting in or out, the window, Run now).
 
 Do these in the browser. Everything else follows the [role table](features.md#roles). The [reference](#endpoint-reference) marks each route.
 
@@ -99,7 +100,7 @@ The API lives at `/api` on the hub's address: `http://192.168.1.10:8585/api/...`
 
 ### JSON
 
-Request bodies are JSON (`Content-Type: application/json`), at most 64 KB (1 MB for stack create, update and takeover check). Field names in request bodies are matched without regard to case, so `{"name": ...}` and `{"Name": ...}` both work. Responses are JSON with `Cache-Control: no-store`. Times are RFC 3339 strings (`2026-11-23T09:30:00Z`). Many changes answer `204 No Content` with no body.
+Request bodies are JSON (`Content-Type: application/json`), at most 64 KB. Stack create and update take up to 6 MB, and the takeover and preflight checks up to 1 MB. Field names in request bodies are matched without regard to case, so `{"name": ...}` and `{"Name": ...}` both work. Responses are JSON with `Cache-Control: no-store`. Times are RFC 3339 strings (`2026-11-23T09:30:00Z`). Many changes answer `204 No Content` with no body.
 
 ### Errors
 
@@ -136,6 +137,8 @@ Some add fields: `"reauth": true` (needs a recent browser sign-in), `"jobId"` (a
 | Image | `{rid}` on `/images/` | An image ID: `sha256:<hex>` or bare hex, at least 12 characters. |
 | Volume, network | `{rid}` | The volume name, or the network name or ID. |
 | User, invite, move | `{uid}`, `{iid}`, `{mid}` | UUIDs from the matching list. |
+| API token, registry login | `{tid}`, `{rid}` on `/tokens/` and `/registries/` | The `id` from the matching list. |
+| Terminal | `{eid}` | The `session` from opening a terminal. |
 
 To act on a host or stack by **name**, list first and look the ID up (see [Recipes](#recipes)).
 
@@ -160,7 +163,7 @@ Open streams re-check your access about once a minute. If the token is revoked o
 | `GET /api/events` (fleet) | `fleet`: `{"hosts": [...], "containers": [...], "activity": [...]}`. The whole fleet, sent on connect and again whenever anything changes (changes are batched over 250 ms). `hosts` and `containers` are the same shapes as `GET /api/hosts` and `GET /api/containers`; `activity` is the 40 most recent events: `{"at", "kind": "container"\|"host"\|"user", "action", "hostId", "host", "container", "actor"}`. |
 | `GET /api/hosts/{id}/containers/{cid}/logs` | `log`: a JSON string with a chunk of output (may hold several lines, or part of one). `error`: a JSON string. `end`: `{}` when the logs stop (the container exited, or `follow=0` reached the end). Query: `tail` (lines of history, default 300, at most 10000), `follow=0` to stop after the history. |
 | `GET /api/jobs/{jid}` | `job`: `{"id", "stackId", "stack", "host", "action", "actor", "startedAt"}` first. `output`: a JSON string of output. `done`: `{"ok": true\|false, "error": "..."}`, then the stream ends. |
-| `GET /api/exec/{sid}` (terminal, admin) | `ready`: `{}`. `out`: base64-encoded terminal bytes (not JSON). `end`: `{}` or `{"error": "..."}`. Closing the stream closes the terminal. |
+| `GET /api/exec/{eid}` (terminal, admin) | `ready`: `{}`. `out`: base64-encoded terminal bytes (not JSON). `end`: `{}` or `{"error": "..."}`. Closing the stream closes the terminal. |
 
 Log streams are capped at 4 per host and 8 in all for each user; the next one gets `429`.
 
@@ -209,6 +212,7 @@ Public `POST`s still need `X-TainerHub: 1`. Sign-in endpoints are rate limited (
 | GET | `/api/containers` | viewer | yes | Array of every container on every connected host (below). |
 | GET | `/api/events` | viewer | yes | SSE fleet stream. |
 | GET | `/api/placement` | viewer | yes | Hosts ranked by room for new work (below). |
+| GET | `/api/hosts/agent-addr` | admin | yes | Hub addresses agents can use, for the Add host dialog: `{"agentAddr", "options": [{"addr", "note"}]}`, best first. `agentAddr` is empty when there's no safe guess. |
 | POST | `/api/hosts` | admin | **no** | Add a host and issue its join token. |
 | POST | `/api/hosts/{id}/token` | admin | **no** | New join token for an existing host. |
 | PUT | `/api/hosts/{id}` | admin | yes | Rename. `204`. |
@@ -237,10 +241,10 @@ Public `POST`s still need `X-TainerHub: 1`. Sign-in endpoints are rate limited (
 | POST | `/api/hosts/{id}/containers/{cid}/move` | admin | yes | Start a move: `202 {"jobId", "moveId"}`. |
 | GET | `/api/container-moves` | admin | yes | Recent container moves. |
 | POST | `/api/hosts/{id}/containers/{cid}/exec` | admin | yes | Open a terminal: `201 {"session"}`. |
-| GET | `/api/exec/{sid}` | admin | yes | SSE terminal output. Attach within 30 seconds of opening. |
-| POST | `/api/exec/{sid}/input` | admin | yes | Body: `data` (base64 bytes). `204`. |
-| POST | `/api/exec/{sid}/resize` | admin | yes | Body: `cols`, `rows`. `204`. |
-| DELETE | `/api/exec/{sid}` | admin | yes | Close the terminal. `204`. |
+| GET | `/api/exec/{eid}` | admin | yes | SSE terminal output. `{eid}` is the `session` from opening it. Attach within 30 seconds. |
+| POST | `/api/exec/{eid}/input` | admin | yes | Body: `data` (base64 bytes). `204`. |
+| POST | `/api/exec/{eid}/resize` | admin | yes | Body: `cols`, `rows`. `204`. |
+| DELETE | `/api/exec/{eid}` | admin | yes | Close the terminal. `204`. |
 
 - **Details** returns `{"detail", "envRevealed", "hostId", "hostName"}`. `detail` has `id`, `name`, `image`, `imageId`, `created`, `state`, `cmd`, `entrypoint`, `workingDir`, `user`, `env`, `labels`, `restartPolicy`, `privileged`, `networkMode`, `memoryLimit`, `nanoCpus`, `mounts`, `networks`, `ports`. Below admin, environment values, label values and command arguments are hidden and `envRevealed` is `false`.
 - `remove` force-removes. The agent refuses to stop, kill, pause or remove TainerHub's own containers (`502` with the reason).
@@ -263,6 +267,8 @@ Public `POST`s still need `X-TainerHub: 1`. Sign-in endpoints are rate limited (
 | GET | `/api/stacks/{sid}/move` | admin | yes | Check a move. Query: `host=<target id>`. |
 | POST | `/api/stacks/{sid}/move` | admin | yes | Start a move: `202 {"jobId", "moveId"}`. |
 | DELETE | `/api/moves/{mid}/leftovers` | admin | yes | Delete what a finished stack or container move left behind. `204`. |
+| POST | `/api/stacks/preflight` | admin | yes | Check a compose file against its host before deploying (below). |
+| GET | `/api/hosts/{id}/folders` | admin | yes | Where the host keeps stacks and which host folders its containers mount: `{"stacksDir", "binds": [{"container", "image", "source", "target", ...}]}`. Used to suggest folders for new containers. |
 | POST | `/api/stacks/takeover-check` | admin | yes | Compare a pasted compose file with a running project. |
 | GET | `/api/stacks/takeover-source` | admin | yes | Read a running project's own files. Query: `host`, `name`. |
 | GET | `/api/jobs/{jid}` | viewer | yes | SSE job output. |
@@ -281,6 +287,7 @@ Public `POST`s still need `X-TainerHub: 1`. Sign-in endpoints are rate limited (
 - **Rollback preview** returns `{"point": {"id", "createdAt", "trigger", "createdBy"}, "services": [{"service", "current", "previous", "same"}], "rolledBackTo", "composeChanged", "currentError"?}`. `current` and `previous` are `{"ref", "imageId", "digest", "created"}` (`current` is `null` for a service that isn't running). `composeChanged` is true when the compose file was deployed again since the point (a rollback changes images only).
 - **Rollback** runs `up -d --remove-orphans` with an extra compose file that pins each recorded service to its old image (`pull_policy: never`; nothing is pulled or built). It fails before changing anything when an old image is no longer on the host. Afterwards the stack is pinned: `start`, `stop`, `restart` and `down` keep the old images until the next `deploy` or `pull`, which returns it to the latest images and clears `rolledBackTo`. The stack's files and deployed version don't change, so `pending` stays as it was.
 - **Delete** query: `volumes=1` also deletes its named volumes; `forget=1` only forgets the stack and leaves the host alone (`204`).
+- **Preflight** body: `hostId`, `name`, `compose`, `env`. Returns `{"items": [{"key", "level", "title", "detail", "fixes"}], "blocked", "partial", "host", "arch"}`. `blocked` is true when an item would stop the deploy (a port in use, say). `partial` means the host's agent is too old for the full check, so only the compose file was checked. `fixes` are one-click changes the New container form can apply. `503` if the host is offline.
 - **Takeover check** body: `hostId`, `name`, `compose`, `env`. Returns `{"issues": [{"key", "level", "title", "detail", "fix"}], "ack", "blocked", "workingDir", "dir", "running"}`.
 - **Move** body: `hostId`, `outside`. `409` if the stack has undeployed changes, or with `{"error", "report"}` if the check finds blockers.
 
@@ -289,7 +296,7 @@ Public `POST`s still need `X-TainerHub: 1`. Sign-in endpoints are rate limited (
 | Method | Path | Role | Token | Notes |
 | --- | --- | --- | --- | --- |
 | GET | `/api/hosts/{id}/images` | viewer | yes | `[{"id", "tags", "size", "created", "usedBy", "keptFor"?}]`; `keptFor` names the stacks the image is kept for, to roll back to. |
-| GET | `/api/hosts/{id}/volumes` | viewer | yes | `[{"name", "driver", "mountpoint", "created", "project", "usedBy", "share"?}]`; `share` is `{"type": "cifs"\|"nfs", "server", "path"}` for a volume that mounts a network share (never its options). |
+| GET | `/api/hosts/{id}/volumes` | viewer | yes | `[{"name", "driver", "mountpoint", "created", "project", "usedBy", "share"?}]`; `share` is `{"type": "cifs"\|"nfs", "server", "path", "readOnly"?}` for a volume that mounts a network share (never its options). |
 | GET | `/api/hosts/{id}/networks` | viewer | yes | `[{"id", "name", "driver", "scope", "internal", "builtin", "project", "usedBy"}]` |
 | POST | `/api/hosts/{id}/images/pull` | operator | yes | Body: `ref` (`nginx:1.27`, `ghcr.io/org/app:tag`). |
 | DELETE | `/api/hosts/{id}/images/{rid}` | operator | yes | Remove an image. One kept for a stack's rollback is refused (`502` with the reason) unless `?force=1`, which needs an admin. |
@@ -303,7 +310,7 @@ Public `POST`s still need `X-TainerHub: 1`. Sign-in endpoints are rate limited (
 | POST | `/api/hosts/{id}/volumes/share` | admin | yes | Create a [network share volume](features.md#network-shares-smb-and-nfs), checked by mounting it once (below). |
 | POST | `/api/hosts/{id}/share-tools` | admin | yes | Install the host's package for mounting shares. Body: `{"type": "cifs"\|"nfs"}` (`cifs-utils`, or `nfs-common` / `nfs-utils`). Returns `{"manager", "package", "already"?}`. |
 
-- `volumes/share` body: `{"name", "type": "cifs"|"nfs", "server", "path", "username"?, "password"?, "domain"?, "uid"?, "gid"?, "fileMode"?, "dirMode"?, "version"?, "readOnly"?}`. `path` is the share name for CIFS (`media`) and the export path for NFS (`/volume1/media`); the login, owner and modes are CIFS only. Returns `201 {"name", "entries"}` (what the share's top folder holds). A mount that fails answers `502` with the reason, and the volume is removed again. The password is passed to the host and kept by Docker there, never by the hub.
+- `volumes/share` body: `{"name", "type": "cifs"|"nfs", "server", "path", "username"?, "password"?, "domain"?, "uid"?, "gid"?, "fileMode"?, "dirMode"?, "version"?, "readOnly"?}`. `path` is the share name for CIFS (`media`) and the export path for NFS (`/volume1/media`); the login, owner and modes are CIFS only. Returns `201 {"name", "entries", "writable"?, "writeError"?}`: `entries` counts what the share's top folder holds, and `writable` says whether a test file could be written as `uid` (CIFS shares that aren't read-only). A share that mounts but isn't writable is still created, with `writable: false` and the reason in `writeError`. A mount that fails answers `502` with the reason, and the volume is removed again. The password is passed to the host and kept by Docker there, never by the hub.
 
 Prune returns `{"deleted", "reclaimed" (bytes), "kept": [{"name", "reason"}]}`. Removes answer `204`. Neither prune removes images kept for a stack's rollback (tagged `tainerhub-rollback/…`).
 
@@ -356,10 +363,10 @@ Prune returns `{"deleted", "reclaimed" (bytes), "kept": [{"name", "reason"}]}`. 
 | PUT | `/api/users/{uid}/hosts` | admin | **no** | Limit a user to some hosts: `{"hosts": ["<host id>", ...]}`, or `{"hosts": null}` for every host. `204`. |
 | DELETE | `/api/users/{uid}` | admin | **no** | Remove a user. |
 | GET | `/api/tokens` | admin | yes | API tokens of users with a lower role, and your own (the owner sees all). |
-| DELETE | `/api/tokens/{id}` | admin | **no** | Revoke one of those tokens. |
+| DELETE | `/api/tokens/{tid}` | admin | **no** | Revoke one of those tokens. |
 
 - **User** and **invite** objects have `scoped` (true when limited to some hosts) and, when scoped, `hosts` (host IDs). `GET /api/me` returns the same for you.
-- Every route on this page is for admins with every host; an admin limited to some hosts gets `403`.
+- Every route in this section is for admins with every host. An admin limited to some hosts gets `403`.
 
 - **User:** `id`, `username`, `displayName`, `role` (`viewer`, `operator`, `admin`, `owner`), `createdAt`, `hasPassword`, `manageable` (you may change or remove them). **Invite:** `id`, `role`, `note`, `createdBy`, `createdAt`, `expiresAt`, `usedAt`.
 - You can't manage yourself, the owner, or anyone of your rank or above, nor give a role above your own.
@@ -382,7 +389,7 @@ Each entry: `{"id", "at", "userId", "actor", "action", "target", "detail", "ip"}
 | DELETE | `/api/settings/https` | admin | **no** | Turn HTTPS off. |
 | PUT | `/api/settings/sign-in` | admin | **no** | Body: `passkeyRequired` (bool): on the secure address, accounts with a passkey must use it. |
 
-Both changes answer `409` when the address is set by `TAINERHUB_PUBLIC_URL`. See [HTTPS and passkeys](https-and-passkeys.md).
+Turning HTTPS on or off answers `409` when the address is set by `TAINERHUB_PUBLIC_URL`. See [HTTPS and passkeys](https-and-passkeys.md).
 
 #### Container registries
 
@@ -390,9 +397,9 @@ Both changes answer `409` when the address is set by `TAINERHUB_PUBLIC_URL`. See
 | --- | --- | --- | --- | --- |
 | GET | `/api/registries` | admin | yes | Saved logins: `id`, `registry`, `username`, `passwordSet`, `createdBy`, `createdAt`, `updatedAt`, `lastUsedAt`. Passwords are never returned. |
 | POST | `/api/registries` | admin | **no** | Add a login. Body: `registry` (e.g. `ghcr.io`, `myregistry.lan:5000`), `username`, `password`. Needs a recent sign-in. |
-| PUT | `/api/registries/{id}` | admin | **no** | Change `username` and/or `password` (empty keeps the saved one). Needs a recent sign-in. |
-| DELETE | `/api/registries/{id}` | admin | **no** | Remove a login. Needs a recent sign-in. |
-| POST | `/api/registries/{id}/test` | admin | **no** | Log in from a host to check it. Body: optional `hostId`. `{"ok", "host", "status"}` or an error. |
+| PUT | `/api/registries/{rid}` | admin | **no** | Change `username` and/or `password` (empty keeps the saved one). Needs a recent sign-in. |
+| DELETE | `/api/registries/{rid}` | admin | **no** | Remove a login. Needs a recent sign-in. |
+| POST | `/api/registries/{rid}/test` | admin | **no** | Log in from a host to check it. Body: optional `hostId`. `{"ok", "host", "status"}` or an error. |
 
 See [Private registries](features.md#private-registries).
 
@@ -409,12 +416,12 @@ See [Private registries](features.md#private-registries).
 | POST | `/api/me/sessions/sign-out-others` | viewer | **no** | `{"signedOut": N}` |
 | GET | `/api/me/tokens` | viewer | yes | Your API tokens (below). Never includes the secret. |
 | POST | `/api/me/tokens` | viewer | **no** | Create a token. Needs a recent sign-in. `201` with the token and `token`, the secret, in this response only. |
-| DELETE | `/api/me/tokens/{id}` | viewer | **no** | Revoke one of your tokens. |
+| DELETE | `/api/me/tokens/{tid}` | viewer | **no** | Revoke one of your tokens. |
 
 - **API token:** `id`, `name`, `prefix` (the start of the secret, to tell tokens apart), `role` (its access level), `createdAt`, `expiresAt` (`null`: never), `lastUsedAt`, `lastUsedIp`, `userId`. `GET /api/tokens` adds `username` and `userRole`.
 - `POST /api/me/tokens` body: `name` (up to 60 characters), `role` (`viewer`, `operator`, `admin` or `owner`, up to your own), `expiresInDays` (1 to 3650; the UI offers 30, 90 or 365; `0` for never).
 
-Passkey and recovery-code changes, `POST /api/me/tokens`, adding a host, issuing a join token, invites, role and host changes, removing users and HTTPS changes need a sign-in from the last 10 minutes; otherwise they answer `403 {"error": ..., "reauth": true}`. See [the fresh sign-in rule](features.md#the-fresh-sign-in-rule).
+These need a browser sign-in from the last 10 minutes: passkey and recovery-code changes, setting a first password, `POST /api/me/tokens`, adding a host, issuing a join token, invites, role and host changes, removing users, HTTPS and sign-in settings, registry logins, and automatic-update changes. Otherwise they answer `403 {"error": ..., "reauth": true}`. See [the fresh sign-in rule](features.md#the-fresh-sign-in-rule).
 
 ## Recipes
 
