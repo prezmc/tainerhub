@@ -86,6 +86,9 @@ type Registry struct {
 
 	watchMu  sync.Mutex
 	watchers int // open fleet streams (browser tabs)
+	// tellMu orders watching broadcasts, so the last one sent always
+	// carries the latest state (a tab reloading releases and watches at once).
+	tellMu sync.Mutex
 
 	dockerStatsMu sync.Mutex
 	dockerStats   map[string]bool // host ID -> stats from Docker instead of cgroup files
@@ -147,7 +150,7 @@ func (r *Registry) Watch() (release func()) {
 	first := r.watchers == 1
 	r.watchMu.Unlock()
 	if first {
-		r.broadcastWatching(true)
+		r.broadcastWatching()
 	}
 	var once sync.Once
 	return func() {
@@ -157,7 +160,7 @@ func (r *Registry) Watch() (release func()) {
 			last := r.watchers == 0
 			r.watchMu.Unlock()
 			if last {
-				r.broadcastWatching(false)
+				r.broadcastWatching()
 			}
 		})
 	}
@@ -169,7 +172,13 @@ func (r *Registry) watching() bool {
 	return r.watchers > 0
 }
 
-func (r *Registry) broadcastWatching(on bool) {
+// broadcastWatching tells every agent whether anyone is watching, as of
+// now: not the value that triggered the call, which a concurrent change may
+// already have overtaken.
+func (r *Registry) broadcastWatching() {
+	r.tellMu.Lock()
+	defer r.tellMu.Unlock()
+	on := r.watching()
 	for _, a := range r.All() {
 		a.tellWatching(on)
 	}

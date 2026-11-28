@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -214,5 +215,34 @@ func TestAddAuthHookAttachesLogins(t *testing.T) {
 	}
 	if c := next(); len(c.Stack.Auth) != 1 {
 		t.Fatalf("deploy sent %+v", c.Stack)
+	}
+}
+
+// A tab reloading releases its stream while a new one opens. Whatever the
+// interleaving, the last state agents hear must be the real one.
+func TestWatchingRaceEndsWithTrueState(t *testing.T) {
+	for i := 0; i < 500; i++ {
+		r := New()
+		a := r.Attach("h1", "one", func() {})
+		rel := r.Watch()
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() { defer wg.Done(); rel() }()
+		go func() { defer wg.Done(); r.Watch() }()
+		wg.Wait()
+		var last *bool
+		for done := false; !done; {
+			select {
+			case m := <-a.Out():
+				if m.Watching != nil {
+					last = m.Watching
+				}
+			default:
+				done = true
+			}
+		}
+		if last == nil || !*last {
+			t.Fatalf("run %d: one watcher open, but agents last heard watching=%v", i, last)
+		}
 	}
 }
