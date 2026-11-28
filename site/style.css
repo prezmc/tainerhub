@@ -273,7 +273,6 @@ h1 { font-size: clamp(38px, 5.2vw, 62px); margin: 22px 0 20px; }
 .code .copy { position: absolute; right: 10px; top: 10px; }
 .code pre { padding-right: 80px; }
 .step-shot { margin-top: 16px; border-radius: 12px; border: 1px solid var(--line); }
-.note { max-width: 820px; margin: 12px auto 0; padding: 18px 20px; border-radius: 12px; font-size: 15px; color: var(--ink-300); background: rgba(251, 191, 36, .06); border: 1px solid rgba(251, 191, 36, .25); }
 
 /* Docs */
 .docs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
