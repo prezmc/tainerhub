@@ -326,7 +326,6 @@ export const useOpenDetails = () => useContext(DetailsContext)
 // ---- command palette, opened from anywhere ----
 
 export const PaletteContext = createContext<() => void>(() => {})
-export const useOpenPalette = () => useContext(PaletteContext)
 
 export const sortFns = {
   cpu: (a: Container, b: Container) => (b.cpu ?? -1) - (a.cpu ?? -1) || a.name.localeCompare(b.name),

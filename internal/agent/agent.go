@@ -788,9 +788,20 @@ func (s *session) snapshotLoop() {
 	}
 }
 
+// listTimeout bounds one container listing, so a wedged dockerd stalls a
+// snapshot or stats tick rather than the loop for good (pings go on, and
+// the hub would show the host online with stale data).
+var listTimeout = 30 * time.Second
+
+func (s *session) listContainers() ([]wire.Container, error) {
+	ctx, cancel := context.WithTimeout(s.ctx, listTimeout)
+	defer cancel()
+	return s.a.cfg.Docker.List(ctx)
+}
+
 // sendSnapshot lists containers from Docker and sends them with the latest stats.
 func (s *session) sendSnapshot() {
-	cs, err := s.a.cfg.Docker.List(s.ctx)
+	cs, err := s.listContainers()
 	if err != nil {
 		s.a.log.Warn("list containers", "err", err)
 		return
@@ -844,7 +855,7 @@ func (s *session) statsLoop() {
 		s.mu.Unlock()
 		if cs == nil { // no list yet: get one
 			var err error
-			if cs, err = s.a.cfg.Docker.List(s.ctx); err != nil {
+			if cs, err = s.listContainers(); err != nil {
 				continue
 			}
 			s.mu.Lock()

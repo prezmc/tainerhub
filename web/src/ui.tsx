@@ -238,17 +238,6 @@ export function StateBadge({ state, status }: { state: string; status?: string }
   return <Badge tone={tone}>{status?.includes('(unhealthy)') ? 'unhealthy' : state}</Badge>
 }
 
-/** Horizontal stacked bar, e.g. running / stopped / unhealthy. */
-export function SegmentBar({ parts, className }: { parts: { value: number; className: string; label: string }[]; className?: string }) {
-  const total = parts.reduce((a, p) => a + p.value, 0)
-  return (
-    <div className={cx('flex h-1.5 gap-px overflow-hidden bg-white/[0.06]', className)} role="img" aria-label={parts.map((p) => `${p.value} ${p.label}`).join(', ')}>
-      {total > 0 &&
-        parts.map((p) => (p.value > 0 ? <div key={p.label} className={cx('h-full transition-all duration-500', p.className)} style={{ flexGrow: p.value }} /> : null))}
-    </div>
-  )
-}
-
 // ---------------- copy / codes ----------------
 
 /**
