@@ -2,7 +2,14 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
 	"net/url"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -104,4 +111,161 @@ func (d *SocketDocker) RefreshSizes(ctx context.Context, maxAge time.Duration) (
 	now := time.Now()
 	d.sizes.set(dfSizes(r, now), now)
 	return true, nil
+}
+
+// ---------------- host folders ----------------
+
+// folderLimit is how long measuring one folder may take before it stops and
+// reports what it has.
+const folderLimit = 2 * time.Minute
+
+// folderCache holds the last measurement of each host folder containers
+// bind-mount, by path.
+type folderCache struct {
+	mu    sync.Mutex
+	at    time.Time // last scheduled round
+	sizes map[string]wire.FolderSize
+}
+
+func (c *folderCache) get(p string) (wire.FolderSize, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s, ok := c.sizes[p]
+	return s, ok
+}
+
+func (c *folderCache) put(s wire.FolderSize) {
+	c.mu.Lock()
+	if c.sizes == nil {
+		c.sizes = map[string]wire.FolderSize{}
+	}
+	c.sizes[s.Path] = s
+	c.mu.Unlock()
+}
+
+// keep drops folders no container mounts any more.
+func (c *folderCache) keep(paths map[string]bool) {
+	c.mu.Lock()
+	for p := range c.sizes {
+		if !paths[p] {
+			delete(c.sizes, p)
+		}
+	}
+	c.mu.Unlock()
+}
+
+// measurableFolder: a bind source worth measuring (not the host's own
+// plumbing such as the Docker socket or /etc/localtime).
+func measurableFolder(src string) bool { return wire.ValidHostDir(src) == nil }
+
+// folderSizes lists the host folders a container's mounts bind, with what
+// is known of their sizes.
+func (d *SocketDocker) folderSizes(binds []string) []wire.FolderSize {
+	var out []wire.FolderSize
+	seen := map[string]bool{}
+	for _, b := range binds {
+		if !measurableFolder(b) || seen[b] {
+			continue
+		}
+		seen[b] = true
+		if s, ok := d.folders.get(b); ok {
+			out = append(out, s)
+		} else {
+			out = append(out, wire.FolderSize{Path: b})
+		}
+	}
+	return out
+}
+
+// measureFolder measures one host folder with a helper (see duDir) and
+// caches the result. A file rather than a folder is measured too.
+func (d *SocketDocker) measureFolder(ctx context.Context, p string) error {
+	var out strings.Builder
+	err := d.runDirHelper(ctx, p, nil, &out, "du", strconv.Itoa(int(folderLimit/time.Second)))
+	if errors.Is(err, errNoFolder) {
+		return nil // gone since the list was taken
+	}
+	if err != nil {
+		return fmt.Errorf("measure %s: %w", p, err)
+	}
+	var r duResult
+	if err := json.Unmarshal([]byte(out.String()), &r); err != nil {
+		return fmt.Errorf("measure %s: %w", p, err)
+	}
+	d.folders.put(wire.FolderSize{Path: p, Bytes: &r.Bytes, Partial: r.Partial, At: time.Now().Unix()})
+	return nil
+}
+
+// boundFolders lists the measurable host folders each container binds.
+func (d *SocketDocker) boundFolders(ctx context.Context) (map[string][]string, error) {
+	var raw []struct {
+		ID     string `json:"Id"`
+		Mounts []struct{ Type, Source string }
+	}
+	if err := d.getJSON(ctx, "/containers/json", url.Values{"all": {"1"}}, &raw); err != nil {
+		return nil, err
+	}
+	out := map[string][]string{}
+	for _, c := range raw {
+		for _, m := range c.Mounts {
+			if m.Type == "bind" && measurableFolder(m.Source) {
+				out[c.ID] = append(out[c.ID], m.Source)
+			}
+		}
+	}
+	return out, nil
+}
+
+// RefreshFolders measures every host folder containers bind, one at a
+// time, unless the last round is younger than maxAge, and reports whether
+// it measured.
+func (d *SocketDocker) RefreshFolders(ctx context.Context, maxAge time.Duration) (bool, error) {
+	d.folders.mu.Lock()
+	fresh := !d.folders.at.IsZero() && time.Since(d.folders.at) < maxAge
+	d.folders.mu.Unlock()
+	if fresh {
+		return false, nil
+	}
+	byCtr, err := d.boundFolders(ctx)
+	if err != nil {
+		return false, err
+	}
+	all := map[string]bool{}
+	for _, fs := range byCtr {
+		for _, f := range fs {
+			all[f] = true
+		}
+	}
+	paths := slices.Sorted(maps.Keys(all))
+	var errs []error
+	for _, p := range paths {
+		if err := d.measureFolder(ctx, p); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	d.folders.keep(all)
+	d.folders.mu.Lock()
+	d.folders.at = time.Now()
+	d.folders.mu.Unlock()
+	return true, errors.Join(errs...)
+}
+
+// measureContainerFolders answers OpFoldersMeasure.
+func (d *SocketDocker) measureContainerFolders(ctx context.Context, ref string) error {
+	var insp struct {
+		ID     string `json:"Id"`
+		Mounts []struct{ Type, Source string }
+	}
+	if err := d.getJSON(ctx, "/containers/"+url.PathEscape(ref)+"/json", nil, &insp); err != nil {
+		return err
+	}
+	var errs []error
+	seen := map[string]bool{}
+	for _, m := range insp.Mounts {
+		if m.Type == "bind" && measurableFolder(m.Source) && !seen[m.Source] {
+			seen[m.Source] = true
+			errs = append(errs, d.measureFolder(ctx, m.Source))
+		}
+	}
+	return errors.Join(errs...)
 }

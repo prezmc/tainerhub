@@ -172,6 +172,9 @@ func (s *Server) routes() []route {
 		rt("DELETE /api/hosts/{id}/networks/{rid}", "operator", scopeHost, s.removeResource(wire.OpNetworkRemove)),
 		rt("POST /api/hosts/{id}/images/prune", "operator", scopeHost, s.prune(wire.OpImagesPrune)),
 		rt("POST /api/hosts/{id}/networks/prune", "operator", scopeHost, s.prune(wire.OpNetworksPrune)),
+		rt("POST /api/hosts/{id}/containers/{cid}/measure-folders", "operator", scopeHost, func(w http.ResponseWriter, r *http.Request) {
+			s.runOp(w, r, wire.Operation{Kind: wire.OpFoldersMeasure, Target: r.PathValue("cid")}, r.PathValue("cid"))
+		}),
 		rt("GET /api/hosts/{id}/build-cache", "operator", scopeHost, func(w http.ResponseWriter, r *http.Request) {
 			s.runOp(w, r, wire.Operation{Kind: wire.OpBuildCacheSize}, "")
 		}),

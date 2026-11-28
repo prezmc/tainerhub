@@ -8,11 +8,34 @@ export interface ContainerSize {
   volumes?: number
   /** Unix seconds of the measurement. */
   at: number
+  /** Host folders it bind-mounts, measured every few hours (missing from older agents). */
+  folders?: FolderSize[]
 }
 
-/** Total bytes: what it wrote plus its volumes, or undefined when not measured. */
+/** A host folder's disk use: only the folder's own disk, not a share mounted inside it. */
+export interface FolderSize {
+  path: string
+  /** Missing until measured. */
+  bytes?: number
+  /** Measuring stopped early or couldn't read everything: bytes is a lower bound. */
+  partial?: boolean
+  /** Unix seconds of the measurement. */
+  at?: number
+}
+
+/** Bytes in the host folders measured so far. */
+export function foldersOf(s: ContainerSize): number {
+  return (s.folders ?? []).reduce((a, f) => a + (f.bytes ?? 0), 0)
+}
+
+/** Total bytes: what it wrote, its volumes and host folders, or undefined when not measured. */
 export function storageOf(c: { size?: ContainerSize }): number | undefined {
-  return c.size ? c.size.rw + (c.size.volumes ?? 0) : undefined
+  return c.size ? c.size.rw + (c.size.volumes ?? 0) + foldersOf(c.size) : undefined
+}
+
+/** The total is a lower bound: a folder isn't measured yet, or only partly. */
+export function storageIsPartial(s: ContainerSize): boolean {
+  return (s.folders ?? []).some((f) => f.bytes === undefined || f.partial)
 }
 
 /** Biggest first; containers without a figure last, then by name. */
@@ -32,8 +55,16 @@ export function bytes(n?: number): string {
   return `${i > 0 && n < 10 ? n.toFixed(1) : Math.round(n)} ${units[i]}`
 }
 
-/** The line under the figure, e.g. "40 MB written by the container, 1.2 GB in volumes". */
+/** The line under the figure, e.g. "40 MB written by the container, 1.2 GB in volumes, 38 GB in host folders". */
 export function storageDetail(s: ContainerSize): string {
-  const rw = `${bytes(s.rw)} written by the container`
-  return s.volumes ? `${rw}, ${bytes(s.volumes)} in volumes` : rw
+  const parts = [`${bytes(s.rw)} written by the container`]
+  if (s.volumes) parts.push(`${bytes(s.volumes)} in volumes`)
+  if (s.folders?.some((f) => f.bytes !== undefined)) parts.push(`${storageIsPartial(s) ? 'at least ' : ''}${bytes(foldersOf(s))} in host folders`)
+  return parts.join(', ')
+}
+
+/** A host folder's size as shown: "38 GB", "at least 12 GB", or "not measured yet". */
+export function folderText(f: FolderSize): string {
+  if (f.bytes === undefined) return 'not measured yet'
+  return `${f.partial ? 'at least ' : ''}${bytes(f.bytes)}`
 }

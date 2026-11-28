@@ -53,6 +53,7 @@ type SocketDocker struct {
 	socket  string      // path of the Docker socket inside this container
 	updates updateCache // last image update check, shown on each container
 	sizes   sizeCache   // last disk use measurement (see RefreshSizes)
+	folders folderCache // last host folder measurements (see RefreshFolders)
 	// hubChecks tracks update checks the hub asked for (with registry
 	// logins), so the agent's own scheduled check can stand down.
 	hubChecks hubCheckTimes
@@ -231,6 +232,7 @@ func (d *SocketDocker) List(ctx context.Context) ([]wire.Container, error) {
 		HostConfig struct {
 			NetworkMode string
 		}
+		Mounts []struct{ Type, Source string }
 	}
 	if err := d.getJSON(ctx, "/containers/json", url.Values{"all": {"1"}}, &raw); err != nil {
 		return nil, err
@@ -302,6 +304,15 @@ func (d *SocketDocker) List(ctx context.Context) ([]wire.Container, error) {
 			Labels:          r.Labels,
 			Size:            d.sizes.get(r.ID),
 		})
+		if s := out[len(out)-1].Size; s != nil {
+			var binds []string
+			for _, m := range r.Mounts {
+				if m.Type == "bind" {
+					binds = append(binds, m.Source)
+				}
+			}
+			s.Folders = d.folderSizes(binds)
+		}
 	}
 	markSolo(out)
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })

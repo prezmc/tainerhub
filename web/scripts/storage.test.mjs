@@ -1,7 +1,7 @@
 // Tests for src/storage.ts (container disk use). Run with `npm test`.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { byStorage, bytes, storageDetail, storageOf } from '../src/storage.ts'
+import { byStorage, bytes, folderText, storageDetail, storageIsPartial, storageOf } from '../src/storage.ts'
 
 test('formatting sizes', () => {
   assert.equal(bytes(undefined), '–')
@@ -30,4 +30,25 @@ test('sorting: biggest first, unmeasured (older agents) last', () => {
     { name: 'also-old' },
   ]
   assert.deepEqual(cs.sort(byStorage).map((c) => c.name), ['big', 'small', 'empty', 'also-old', 'old-agent'])
+})
+
+test('host folders', () => {
+  const s = { rw: 16_000, at: 1, folders: [{ path: '/opt/kivo', bytes: 38_000_000_000, at: 1 }] }
+  assert.equal(storageOf({ size: s }), 38_000_016_000)
+  assert.equal(storageDetail(s), '16 KB written by the container, 38 GB in host folders')
+  assert.equal(storageIsPartial(s), false)
+  assert.equal(folderText(s.folders[0]), '38 GB')
+
+  // One folder not measured yet, one cut short: the total is a lower bound.
+  const p = { rw: 0, at: 1, volumes: 1_000_000, folders: [{ path: '/a', bytes: 2_000_000, partial: true, at: 1 }, { path: '/b' }] }
+  assert.equal(storageIsPartial(p), true)
+  assert.equal(storageDetail(p), '0 B written by the container, 1.0 MB in volumes, at least 2.0 MB in host folders')
+  assert.equal(folderText(p.folders[0]), 'at least 2.0 MB')
+  assert.equal(folderText(p.folders[1]), 'not measured yet')
+  // Nothing measured yet: no folder part.
+  assert.equal(storageDetail({ rw: 5, at: 1, folders: [{ path: '/b' }] }), '5 B written by the container')
+
+  // A big host folder sorts first.
+  const cs = [{ name: 'db', size: { rw: 0, volumes: 165_000_000, at: 1 } }, { name: 'kivo', size: s }]
+  assert.deepEqual(cs.sort(byStorage).map((c) => c.name), ['kivo', 'db'])
 })

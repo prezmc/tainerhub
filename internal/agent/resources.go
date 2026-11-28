@@ -104,6 +104,8 @@ func (d *SocketDocker) Operate(ctx context.Context, op wire.Operation) (any, err
 			return nil, fmt.Errorf("%s wasn't copied to this host by TainerHub since the agent started: not clearing it", op.Target)
 		}
 		return nil, d.ClearHostDir(ctx, op.Target)
+	case wire.OpFoldersMeasure:
+		return nil, d.measureContainerFolders(ctx, op.Target)
 	case wire.OpBuildCacheSize:
 		return d.buildCacheSize(ctx)
 	case wire.OpBuildCachePrune:

@@ -195,9 +195,25 @@ type ContainerSize struct {
 	RW int64 `json:"rw"`
 	// Volumes adds up the Docker volumes it mounts (local driver only: a
 	// network share's size isn't known). A volume another container also
-	// mounts counts for both. Bind mounts aren't measured.
+	// mounts counts for both.
 	Volumes int64 `json:"volumes,omitempty"`
 	At      int64 `json:"at"` // unix seconds of the measurement
+	// Folders are the host folders it bind-mounts, measured less often
+	// (every few hours, or when asked): only the folder's own disk, not a
+	// share mounted inside it. System paths (the Docker socket, /etc/…)
+	// aren't listed. Missing from older agents.
+	Folders []FolderSize `json:"folders,omitempty"`
+}
+
+// FolderSize is a host folder's disk use.
+type FolderSize struct {
+	Path string `json:"path"`
+	// Bytes is nil until it's measured.
+	Bytes *int64 `json:"bytes,omitempty"`
+	// Partial: measuring took too long and stopped, or some of it couldn't
+	// be read, so Bytes is a lower bound.
+	Partial bool  `json:"partial,omitempty"`
+	At      int64 `json:"at,omitempty"` // unix seconds of the measurement
 }
 
 // PortBinding is one published port: host address and port to the
@@ -845,6 +861,9 @@ const (
 	// only does it for a folder it received in a transfer since it started,
 	// to undo a move.
 	OpHostDirClear = "hostdir.clear"
+	// OpFoldersMeasure measures the host folders container Target
+	// bind-mounts now, instead of at the next scheduled measurement.
+	OpFoldersMeasure = "folders.measure"
 	// OpContainerRemoveVolumes removes a container (even if running) with its
 	// anonymous volumes, then deletes the named volumes listed in Arg
 	// (comma-separated) that it mounted and nothing else uses.
@@ -1310,7 +1329,7 @@ var OpKinds = map[string]bool{
 	OpImagePull: true, OpImageRemove: true, OpImagesPrune: true,
 	OpVolumeRemove: true, OpVolumesPrune: true, OpNetworkRemove: true, OpNetworksPrune: true,
 	OpBuildCacheSize: false, OpBuildCachePrune: true,
-	OpHostDirStat: false, OpHostDirClear: true,
+	OpHostDirStat: false, OpHostDirClear: true, OpFoldersMeasure: false,
 	OpContainerRemoveVolumes: true, OpSelfUpdate: true,
 	OpImagesCheckUpdates: false, OpContainerRecreate: true,
 	OpDockerPlan: false, OpDockerUpgrade: true, OpHostOSStatus: false, OpHostOSUpgrade: true,
@@ -1340,7 +1359,7 @@ func ValidOperation(op Operation) error {
 		if len(op.Auth) != 1 {
 			return errors.New("a login check needs exactly one registry login")
 		}
-	case OpContainerInspect, OpVolumeRemove, OpNetworkRemove, OpContainerRecreate, OpContainerExport:
+	case OpContainerInspect, OpVolumeRemove, OpNetworkRemove, OpContainerRecreate, OpContainerExport, OpFoldersMeasure:
 		if !ValidContainerRef(op.Target) {
 			return errors.New("invalid target")
 		}

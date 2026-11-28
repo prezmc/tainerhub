@@ -52,8 +52,11 @@ type Config struct {
 	// SizesEvery is how often the agent measures containers' disk use,
 	// which makes Docker walk their files; negative disables it.
 	SizesEvery time.Duration // default 30m
-	PingEvery  time.Duration // default 20s
-	DeadAfter  time.Duration // default 90s
+	// FoldersEvery is how often it measures the host folders containers
+	// bind-mount (checked on the SizesEvery timer).
+	FoldersEvery time.Duration // default 6h
+	PingEvery    time.Duration // default 20s
+	DeadAfter    time.Duration // default 90s
 
 	// The hub's client certificates expire (after a year by default), so the
 	// agent renews its own once it is within RenewBefore of expiry: before
@@ -103,6 +106,9 @@ func New(cfg Config) (*Agent, error) {
 	}
 	if cfg.SizesEvery == 0 {
 		cfg.SizesEvery = 30 * time.Minute
+	}
+	if cfg.FoldersEvery == 0 {
+		cfg.FoldersEvery = 6 * time.Hour
 	}
 	if cfg.PingEvery == 0 {
 		cfg.PingEvery = 20 * time.Second
@@ -883,6 +889,7 @@ func (s *session) statsLoop() {
 func (s *session) sizesLoop() {
 	d, ok := s.a.cfg.Docker.(interface {
 		RefreshSizes(context.Context, time.Duration) (bool, error)
+		RefreshFolders(context.Context, time.Duration) (bool, error)
 	})
 	if !ok || s.a.cfg.SizesEvery < 0 {
 		return
@@ -902,6 +909,16 @@ func (s *session) sizesLoop() {
 		if err != nil {
 			s.a.log.Warn("measure container sizes", "err", err)
 		} else if measured {
+			s.requestSnapshot()
+		}
+		// Host folders less often: measuring walks their files.
+		ctx, cancel = context.WithTimeout(s.ctx, 30*time.Minute)
+		measured, err = d.RefreshFolders(ctx, s.a.cfg.FoldersEvery*9/10)
+		cancel()
+		if err != nil {
+			s.a.log.Warn("measure host folders", "err", err)
+		}
+		if measured {
 			s.requestSnapshot()
 		}
 	}
@@ -945,7 +962,7 @@ func (s *session) handle(c wire.Command) {
 		go func() {
 			timeout := time.Minute
 			switch c.Op.Kind {
-			case wire.OpImagePull, wire.OpImagesPrune, wire.OpBuildCachePrune, wire.OpHostDirClear, wire.OpContainerRecreate, wire.OpImagesCheckUpdates, wire.OpDockerPlan, wire.OpDockerUpgrade, wire.OpHostOSStatus, wire.OpHostOSUpgrade, wire.OpStackDirRemove, wire.OpContainerExport, wire.OpContainerCreate:
+			case wire.OpImagePull, wire.OpImagesPrune, wire.OpBuildCachePrune, wire.OpHostDirClear, wire.OpFoldersMeasure, wire.OpContainerRecreate, wire.OpImagesCheckUpdates, wire.OpDockerPlan, wire.OpDockerUpgrade, wire.OpHostOSStatus, wire.OpHostOSUpgrade, wire.OpStackDirRemove, wire.OpContainerExport, wire.OpContainerCreate:
 				timeout = 15 * time.Minute // pulls and registry round trips
 			}
 			ctx, cancel := context.WithTimeout(s.ctx, timeout)
@@ -965,7 +982,7 @@ func (s *session) handle(c wire.Command) {
 			if wire.OpKinds[c.Op.Kind] {
 				s.a.log.Info("resource operation", "kind", c.Op.Kind, "target", c.Op.Target, "arg", c.Op.Arg, "ok", res.OK, "err", res.Error)
 			}
-			if wire.OpKinds[c.Op.Kind] || c.Op.Kind == wire.OpImagesCheckUpdates {
+			if wire.OpKinds[c.Op.Kind] || c.Op.Kind == wire.OpImagesCheckUpdates || c.Op.Kind == wire.OpFoldersMeasure {
 				s.requestSnapshot() // e.g. fresh update badges
 			}
 			s.send(wire.AgentMessage{Result: &res})

@@ -243,6 +243,7 @@ func (d *SocketDocker) runDirHelper(ctx context.Context, p string, stdin io.Read
 			"Mounts":      []helperMount{hostDirMount(p)},
 			"NetworkMode": "none",
 			"SecurityOpt": []string{"no-new-privileges:true"},
+			"CpuShares":   2, // the lowest: apps come first when the CPU is busy
 		},
 	}
 	resp, err := d.doBody(ctx, http.MethodPost, "/containers/create", nil, body)

@@ -1,18 +1,19 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowRightLeft, Clock, Cpu, Database, Eye, EyeOff, HardDrive, HeartPulse, Network, Play, Plug, RotateCw, ScrollText, Settings2, Square, SquareTerminal, Tag, Trash2, Variable, X, type LucideIcon } from 'lucide-react'
-import { can, errorText, isStoppable, mem, timeAgo, type Container, type ContainerDetail, type Host } from '../api'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { api, can, errorText, isStoppable, mem, timeAgo, type Container, type ContainerDetail, type Host } from '../api'
 import { addressText, loopback, portMappings } from '../ports'
 import { PublishedLink } from './HostPorts'
 import { useContainerAction, useContainerDetail, useOpenLogs, useOpenTerminal } from '../fleet'
 import { StackLink } from '../stacks'
 import { useFleet } from '../fleet'
 import { networkOwner, networkUsers } from '../sharednet'
-import { Badge, Button, ErrorNote, IconButton, StatusDot, cx, toneOf, useLayer } from '../ui'
+import { Badge, Button, ErrorNote, IconButton, StatusDot, cx, toneOf, useLayer, useToast } from '../ui'
 import { useMe } from './AppLayout'
 import { ContainerMoveNotes, MoveContainerDialog, movable } from './MoveContainer'
 import { ContainerAutoUpdate } from '../autoupdatesui'
-import { bytes, storageDetail, storageOf } from '../storage'
+import { bytes, folderText, storageDetail, storageIsPartial, storageOf } from '../storage'
 
 /** Slide-over with everything Docker knows about one container. */
 export function DetailsPanel({ container, onClose }: { container: Container; onClose: () => void }) {
@@ -130,13 +131,19 @@ export function DetailsPanel({ container, onClose }: { container: Container; onC
               <span className="flex items-center gap-1.5">
                 <Database className="size-3.5" /> Storage
               </span>
-              <span className="mono text-white">{bytes(storageOf(container))}</span>
+              <span className="mono text-white">
+                {container.size && storageIsPartial(container.size) ? 'at least ' : ''}
+                {bytes(storageOf(container))}
+              </span>
             </div>
             <p className="mt-1.5 text-xs text-ink-100/50">
               {container.size
-                ? `${storageDetail(container.size)} · measured ${timeAgo(new Date(container.size.at * 1000).toISOString())}`
+                ? `${storageDetail(container.size)} · measured ${agoUnix(container.size.at)}`
                 : "Not measured yet. The agent measures a minute after it starts, then every half hour. If this stays, update the host's agent on the Hosts page."}
             </p>
+            {container.size?.folders && container.size.folders.length > 0 && (
+              <FolderSizes c={container} operator={can(me.user, 'operator')} />
+            )}
           </div>
         </header>
 
@@ -210,8 +217,11 @@ export function DetailsPanel({ container, onClose }: { container: Container; onC
                         {!m.rw && <Badge tone="warn">read-only</Badge>}
                         <span className="mono ml-auto truncate text-white">{m.destination}</span>
                       </div>
-                      <div className="mono mt-1.5 truncate text-ink-100/60" title={m.source}>
-                        {m.name || m.source}
+                      <div className="mt-1.5 flex items-baseline gap-2">
+                        <span className="mono min-w-0 flex-1 truncate text-ink-100/60" title={m.source}>
+                          {m.name || m.source}
+                        </span>
+                        {m.type === 'bind' && <BindSize c={container} path={m.source} />}
                       </div>
                     </li>
                   ))}
@@ -371,3 +381,59 @@ function EnvSection({ env, revealed }: { env: string[]; revealed: boolean }) {
   )
 }
 
+
+/** "3 minutes ago" from Unix seconds. */
+function agoUnix(at: number): string {
+  return timeAgo(new Date(at * 1000).toISOString())
+}
+
+/** The host folders a container bind-mounts, each with its size and when it was measured, and a button to measure them now. */
+function FolderSizes({ c, operator }: { c: Container; operator: boolean }) {
+  const qc = useQueryClient()
+  const toast = useToast()
+  const measure = useMutation({
+    mutationFn: () => api(`/api/hosts/${c.hostId}/containers/${encodeURIComponent(c.id)}/measure-folders`, { method: 'POST' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['containers'] }),
+    onError: (e) => toast('bad', `Couldn't measure: ${errorText(e)}`),
+  })
+  const folders = c.size?.folders ?? []
+  return (
+    <div className="mt-2 border-t border-white/[0.07] pt-2 text-xs">
+      <ul className="space-y-1">
+        {folders.map((f) => (
+          <li key={f.path} className="flex flex-wrap items-baseline gap-x-2">
+            <span className="mono min-w-0 flex-1 truncate text-ink-100/70" title={f.path}>
+              {f.path}
+            </span>
+            <span className="mono text-white">{folderText(f)}</span>
+            {f.at ? <span className="w-full text-right text-ink-100/40 sm:w-auto">measured {agoUnix(f.at)}</span> : null}
+          </li>
+        ))}
+      </ul>
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-ink-100/40">
+        <span>Host folders are measured every 6 hours; shares mounted inside them aren't counted.</span>
+        {operator && (
+          <button
+            onClick={() => measure.mutate()}
+            disabled={measure.isPending}
+            className="flex items-center gap-1 font-medium text-lime-300 hover:text-lime-200 disabled:opacity-60"
+          >
+            <RotateCw className={cx('size-3', measure.isPending && 'animate-spin')} />
+            {measure.isPending ? 'Measuring…' : 'Measure now'}
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** A bind mount's measured size, if the agent measures it. */
+function BindSize({ c, path }: { c: Container; path: string }) {
+  const f = c.size?.folders?.find((x) => x.path === path)
+  if (!f) return null
+  return (
+    <span className="mono shrink-0 text-ink-100/80" title={f.at ? `Measured ${agoUnix(f.at)}` : undefined}>
+      {folderText(f)}
+    </span>
+  )
+}

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -165,5 +166,79 @@ func TestBuildCache(t *testing.T) {
 	}
 	if pruneAll != "true" {
 		t.Errorf("prune all=%q, want true (unused cache, not just dangling)", pruneAll)
+	}
+}
+
+// du counts allocated space, hard-linked files once, and stops early past
+// its time limit.
+func TestDuDir(t *testing.T) {
+	dir := t.TempDir()
+	big := make([]byte, 1<<20)
+	if err := os.WriteFile(filepath.Join(dir, "a"), big, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(dir, "a"), filepath.Join(dir, "sub", "a-again")); err != nil {
+		t.Fatal(err)
+	}
+	r := duDir(dir, time.Minute)
+	if r.Partial || r.Bytes < 1<<20 || r.Bytes > 1<<20+64<<10 {
+		t.Errorf("got %+v, want about 1 MiB (the hard link once)", r)
+	}
+
+	// Many files and no time: partial.
+	for i := 0; i < 3000; i++ {
+		if err := os.WriteFile(filepath.Join(dir, "sub", fmt.Sprint(i)), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r := duDir(dir, 0); !r.Partial {
+		t.Errorf("past the limit it should be partial: %+v", r)
+	}
+}
+
+// List attaches the host folders each container binds, with what's known
+// of their sizes, and leaves out the host's own plumbing.
+func TestListFolderSizes(t *testing.T) {
+	dir, err := os.MkdirTemp("", "fs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "d.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /containers/json", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`[{"Id":"c1","Names":["/kivo"],"Image":"kivo:1","State":"running","Mounts":[
+			{"Type":"bind","Source":"/opt/kivo"},{"Type":"bind","Source":"/srv/new"},
+			{"Type":"bind","Source":"/etc/localtime"},{"Type":"bind","Source":"/var/run/docker.sock"},
+			{"Type":"volume","Name":"v"}]}]`))
+	})
+	srv := &http.Server{Handler: mux}
+	go srv.Serve(l)
+	t.Cleanup(func() { srv.Close() })
+
+	d := NewSocketDocker(sock)
+	d.sizes.set(map[string]wire.ContainerSize{"c1": {RW: 10, At: 1}}, time.Now())
+	n := int64(38 << 30)
+	d.folders.put(wire.FolderSize{Path: "/opt/kivo", Bytes: &n, At: 5})
+	cs, err := d.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := cs[0].Size.Folders
+	if len(f) != 2 || f[0].Path != "/opt/kivo" || f[0].Bytes == nil || *f[0].Bytes != n || f[0].At != 5 ||
+		f[1].Path != "/srv/new" || f[1].Bytes != nil {
+		t.Errorf("folders: %+v", f)
+	}
+	// The cache entry is copied, not shared, so a snapshot never changes later.
+	d.folders.keep(map[string]bool{})
+	if len(cs[0].Size.Folders) != 2 {
+		t.Error("the snapshot changed")
 	}
 }

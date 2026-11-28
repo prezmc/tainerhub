@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -23,7 +24,7 @@ import (
 // API can't be used for them: it reads and writes through the host's path,
 // so it would copy a share mounted inside the folder, or write into it.
 
-// DirHelper is `tainerhub-agent dir-helper <stat|tar [exclude...]|untar>`.
+// DirHelper is `tainerhub-agent dir-helper <stat|tar [exclude...]|untar|du seconds>`.
 func DirHelper(args []string, stdin io.Reader, stdout io.Writer) error {
 	return dirHelper("/"+wire.TransferRoot, args, stdin, stdout)
 }
@@ -43,6 +44,14 @@ func dirHelper(root string, args []string, stdin io.Reader, stdout io.Writer) er
 		return tarDir(root, args[1:], stdout)
 	case "untar":
 		return untarDir(root, stdin)
+	case "du":
+		limit := 2 * time.Minute
+		if len(args) > 1 {
+			if s, err := strconv.Atoi(args[1]); err == nil && s > 0 {
+				limit = time.Duration(s) * time.Second
+			}
+		}
+		return json.NewEncoder(stdout).Encode(duDir(root, limit))
 	}
 	return fmt.Errorf("dir-helper: unknown command %q", args[0])
 }
@@ -265,4 +274,58 @@ func ownAndTime(rt *os.Root, rel string, h *tar.Header) error {
 		return nil // os.Root has no Lchtimes; a link's own time doesn't matter
 	}
 	return rt.Chtimes(rel, time.Time{}, h.ModTime)
+}
+
+// duResult is what `dir-helper du` reports.
+type duResult struct {
+	Bytes   int64 `json:"bytes"`
+	Partial bool  `json:"partial,omitempty"`
+}
+
+// duDir adds up the disk space used under root, like du: allocated blocks,
+// each hard-linked file once. It reads only file metadata, never contents.
+// Past limit it stops and reports what it has as partial; so do unreadable
+// parts.
+func duDir(root string, limit time.Duration) duResult {
+	var res duResult
+	deadline := time.Now().Add(limit)
+	type inode struct{ dev, ino uint64 }
+	seen := map[inode]bool{}
+	errStop := errors.New("time is up")
+	n := 0
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			res.Partial = true
+			if d != nil && d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if n++; n%1024 == 0 && time.Now().After(deadline) {
+			return errStop
+		}
+		fi, err := d.Info()
+		if err != nil {
+			res.Partial = true
+			return nil
+		}
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		if !ok {
+			res.Bytes += fi.Size()
+			return nil
+		}
+		if st.Nlink > 1 && !fi.IsDir() {
+			k := inode{uint64(st.Dev), uint64(st.Ino)}
+			if seen[k] {
+				return nil
+			}
+			seen[k] = true
+		}
+		res.Bytes += int64(st.Blocks) * 512
+		return nil
+	})
+	if err != nil {
+		res.Partial = true
+	}
+	return res
 }
