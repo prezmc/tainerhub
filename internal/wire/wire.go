@@ -759,6 +759,11 @@ const (
 	OpNetworksList          = "networks.list"
 	OpNetworkRemove         = "network.remove"
 	OpNetworksPrune         = "networks.prune"
+	// OpBuildCacheSize reports Docker's build cache (BuildCache);
+	// OpBuildCachePrune removes all of it that no running build uses
+	// (PruneResult). Images and volumes are never touched.
+	OpBuildCacheSize  = "buildcache.size"
+	OpBuildCachePrune = "buildcache.prune"
 	// OpContainerRemoveVolumes removes a container (even if running) with its
 	// anonymous volumes, then deletes the named volumes listed in Arg
 	// (comma-separated) that it mounted and nothing else uses.
@@ -1223,6 +1228,7 @@ var OpKinds = map[string]bool{
 	OpContainerInspect: false, OpImagesList: false, OpVolumesList: false, OpNetworksList: false,
 	OpImagePull: true, OpImageRemove: true, OpImagesPrune: true,
 	OpVolumeRemove: true, OpVolumesPrune: true, OpNetworkRemove: true, OpNetworksPrune: true,
+	OpBuildCacheSize: false, OpBuildCachePrune: true,
 	OpContainerRemoveVolumes: true, OpSelfUpdate: true,
 	OpImagesCheckUpdates: false, OpContainerRecreate: true,
 	OpDockerPlan: false, OpDockerUpgrade: true, OpHostOSStatus: false, OpHostOSUpgrade: true,
@@ -1497,6 +1503,13 @@ type RemoveVolumesResult struct {
 type KeptVolume struct {
 	Name   string `json:"name"`
 	Reason string `json:"reason"`
+}
+
+// BuildCache is the size of Docker's build cache on a host, in bytes.
+type BuildCache struct {
+	Size        int64 `json:"size"`        // all of it
+	Reclaimable int64 `json:"reclaimable"` // what a prune would free (not in use by a build)
+	Entries     int   `json:"entries"`
 }
 
 type PruneResult struct {

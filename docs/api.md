@@ -294,6 +294,8 @@ Public `POST`s still need `X-TainerHub: 1`. Sign-in endpoints are rate limited (
 | DELETE | `/api/hosts/{id}/networks/{rid}` | operator | yes | Remove a network. |
 | POST | `/api/hosts/{id}/images/prune` | operator | yes | Dangling images; `?all=1` for every unused image. |
 | POST | `/api/hosts/{id}/networks/prune` | operator | yes | Unused networks. |
+| GET | `/api/hosts/{id}/build-cache` | operator | yes | Docker's build cache: `{"size", "reclaimable", "entries"}` (bytes; layers an image shares aren't counted). |
+| POST | `/api/hosts/{id}/build-cache/prune` | operator | yes | All build cache no running build uses (`docker builder prune -a`). Images and volumes stay. |
 | DELETE | `/api/hosts/{id}/volumes/{rid}` | admin | yes | Remove a volume (its data is gone). |
 | POST | `/api/hosts/{id}/volumes/prune` | admin | yes | Unused anonymous volumes; `?all=1` for named ones too, except network share volumes (listed under `kept`). |
 | POST | `/api/hosts/{id}/volumes/share` | admin | yes | Create a [network share volume](features.md#network-shares-smb-and-nfs), checked by mounting it once (below). |

@@ -97,6 +97,10 @@ func (d *SocketDocker) Operate(ctx context.Context, op wire.Operation) (any, err
 			_ = d.refreshUpdates(ctx, op.Auth) // the badge should go away now
 		}
 		return r, err
+	case wire.OpBuildCacheSize:
+		return d.buildCacheSize(ctx)
+	case wire.OpBuildCachePrune:
+		return d.pruneBuildCache(ctx)
 	case wire.OpNetworksPrune:
 		return d.prune(ctx, "/networks/prune", nil, "NetworksDeleted")
 	case wire.OpContainerExport:
@@ -782,4 +786,56 @@ func (d *SocketDocker) volumeSizes(ctx context.Context) map[string]int64 {
 		}
 	}
 	return out
+}
+
+// buildCacheEntry is one record of Docker's build cache.
+type buildCacheEntry struct {
+	Size   int64
+	InUse  bool
+	Shared bool
+}
+
+// buildCacheSize reads the build cache's size from Docker's records (it
+// doesn't walk any files, unlike container and volume sizes).
+func (d *SocketDocker) buildCacheSize(ctx context.Context) (wire.BuildCache, error) {
+	var raw struct{ BuildCache []buildCacheEntry }
+	if err := d.getJSON(ctx, "/system/df", url.Values{"type": {"build-cache"}}, &raw); err != nil {
+		return wire.BuildCache{}, err
+	}
+	return buildCacheTotals(raw.BuildCache), nil
+}
+
+func buildCacheTotals(entries []buildCacheEntry) wire.BuildCache {
+	var b wire.BuildCache
+	for _, e := range entries {
+		b.Entries++
+		// Shared entries are layers an image also holds: counting them
+		// would count that space twice, and pruning doesn't free it.
+		if e.Shared {
+			continue
+		}
+		b.Size += e.Size
+		if !e.InUse {
+			b.Reclaimable += e.Size
+		}
+	}
+	return b
+}
+
+// pruneBuildCache removes all build cache no running build uses, like
+// docker builder prune -a.
+func (d *SocketDocker) pruneBuildCache(ctx context.Context) (wire.PruneResult, error) {
+	resp, err := d.do(ctx, http.MethodPost, "/build/prune", url.Values{"all": {"true"}})
+	if err != nil {
+		return wire.PruneResult{}, err
+	}
+	defer resp.Body.Close()
+	var raw struct {
+		CachesDeleted  []string
+		SpaceReclaimed int64
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+		return wire.PruneResult{}, err
+	}
+	return wire.PruneResult{Deleted: len(raw.CachesDeleted), Reclaimed: raw.SpaceReclaimed}, nil
 }

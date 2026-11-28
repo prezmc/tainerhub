@@ -563,10 +563,13 @@ The **Prune** menu cleans up one host at a time: options are grouped under each 
 | Tab | Light option | Full option | Who |
 | --- | --- | --- | --- |
 | Images | **dangling**: untagged layers | **all unused**: every image not used by a container | operators and admins |
+| Images | **build cache**: what `docker build` keeps to speed up the next build | — | operators and admins |
 | Volumes | **anonymous**: unused anonymous volumes | **all unused**: every unused volume, including named ones, except [network shares](#network-shares-smb-and-nfs) | admins only |
 | Networks | **unused**: unused networks | — | operators and admins |
 
 The result tells you how many items were removed and how much space was freed.
+
+**Build cache** is under the Images tab's **Prune** menu. Builds run on the host (by TainerHub or from a shell) leave cache behind, often several gigabytes, and nothing else in TainerHub shows it. TainerHub first asks Docker how much a prune would free and shows that in the confirmation; if there's nothing to free, it says so instead. It removes all build cache no running build uses, like `docker builder prune -a`: images and volumes stay, and the next build on that host starts from scratch.
 
 Volumes that mount a network share are never pruned, even when no container uses them: they take no space on the host, and pruning one would only mean entering its address and password again. Delete one from its row when you no longer need it (the files on the NAS stay either way).
 
@@ -689,7 +692,7 @@ There are four roles. Each one can do everything the role below it can.
 | Start, stop, restart, pause, kill and remove containers | | ✓ | ✓ | ✓ |
 | Pull & recreate containers; check for image updates | | ✓ | ✓ | ✓ |
 | Deploy, pull & redeploy, start, stop, restart and take down saved stacks | | ✓ | ✓ | ✓ |
-| Pull and remove images; remove networks; prune images and networks | | ✓ | ✓ | ✓ |
+| Pull and remove images; remove networks; prune images, build cache and networks | | ✓ | ✓ | ✓ |
 | See environment values, label values, command arguments and health-check output | | | ✓ | ✓ |
 | Read and edit compose files and `.env`; create and delete stacks; take over projects | | | ✓ | ✓ |
 | Move stacks and standalone containers to another host | | | ✓ | ✓ |

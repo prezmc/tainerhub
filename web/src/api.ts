@@ -367,6 +367,13 @@ export interface NetworkRes {
   project?: string
   usedBy: string[]
 }
+/** Docker's build cache on a host, in bytes. */
+export interface BuildCacheRes {
+  size: number
+  /** What a prune frees: the cache no running build uses. */
+  reclaimable: number
+  entries: number
+}
 export interface PruneResult {
   deleted: number
   reclaimed: number

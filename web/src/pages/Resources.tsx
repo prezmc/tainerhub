@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, Boxes, Download, Eraser, FolderSymlink, HardDrive, Layers, Network, RefreshCw, Search, Trash2, WifiOff, type LucideIcon } from 'lucide-react'
-import { api, can, errorText, pullErrorText, size, timeAgo, type Host, type ImageRes, type NetworkRes, type PruneResult, type VolumeRes } from '../api'
+import { api, can, errorText, pullErrorText, size, timeAgo, type Host, type ImageRes, type BuildCacheRes, type NetworkRes, type PruneResult, type VolumeRes } from '../api'
 import { loadPref, savePref, useFleet } from '../fleet'
 import { Button, Card, EmptyState, ErrorNote, IconButton, Input, Menu, Modal, cx, useConfirm, useToast } from '../ui'
 import { useMe } from './AppLayout'
@@ -475,6 +475,7 @@ function PruneMenu({ tab, hosts }: { tab: Tab; hosts: Host[] }) {
   const qc = useQueryClient()
   const confirm = useConfirm()
   const m = useResourceMutation()
+  const toast = useToast()
   const allowed = tab === 'volumes' ? can(me.user, 'admin') : can(me.user, 'operator')
   if (!allowed || hosts.length === 0) return null
   const copy = {
@@ -525,6 +526,37 @@ function PruneMenu({ tab, hosts }: { tab: Tab; hosts: Host[] }) {
       },
     })
   }
+  // The build cache: layers docker build keeps to speed up the next build.
+  // Its size comes from Docker's records, so asking is cheap.
+  const goBuildCache = async (h: Host) => {
+    let bc: BuildCacheRes
+    try {
+      bc = await api<BuildCacheRes>(`/api/hosts/${h.id}/build-cache`)
+    } catch (e) {
+      toast('bad', `${h.name}: couldn't read the build cache: ${errorText(e)}`)
+      return
+    }
+    if (!bc.reclaimable) {
+      toast('good', `${h.name}: no unused build cache${bc.size ? ` (${size(bc.size)} is in use by a build running now)` : ''}`)
+      return
+    }
+    const ok = await confirm({
+      title: `Prune the build cache on ${h.name}?`,
+      body: (
+        <>
+          Frees about <b>{size(bc.reclaimable)}</b>: the layers <span className="mono">docker build</span> keeps to make the next build faster. Images and volumes stay; the next build on this host starts from scratch.
+        </>
+      ),
+      confirm: 'Prune',
+      danger: true,
+    })
+    if (!ok) return
+    m.mutate({
+      path: `/api/hosts/${h.id}/build-cache/prune`,
+      method: 'POST',
+      done: (r) => `${h.name}: freed ${size((r as PruneResult).reclaimed)} of build cache`,
+    })
+  }
   return (
     <Menu
       trigger={(toggle, menu) => (
@@ -537,6 +569,9 @@ function PruneMenu({ tab, hosts }: { tab: Tab; hosts: Host[] }) {
         return [
           { group: `On ${h.name}`, label: o.light.label, description: o.light.description, icon: Eraser, onClick: () => go(h, false) },
           ...(o.all ? [{ group: `On ${h.name}`, label: o.all.label, description: o.all.description, icon: Trash2, danger: true, onClick: () => go(h, true) }] : []),
+          ...(tab === 'images'
+            ? [{ group: `On ${h.name}`, label: 'Build cache', description: 'Layers docker build keeps to speed up the next build. Images stay. Shows how much it frees first.', icon: Eraser, onClick: () => goBuildCache(h) }]
+            : []),
         ]
       })}
     />

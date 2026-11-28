@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/prezmc/tainerhub/internal/wire"
 )
 
 // Sizes come from one /system/df call, are cached, and List reports them
@@ -109,5 +111,59 @@ func TestRefreshSizes(t *testing.T) {
 	// Once the measurement is older than maxAge, measure again.
 	if ok, err := d.RefreshSizes(ctx, 0); err != nil || !ok || dfs.Load() != 2 {
 		t.Fatalf("stale refresh: measured=%v err=%v df calls=%d", ok, err, dfs.Load())
+	}
+}
+
+// The build cache's size leaves out layers an image shares, and a prune
+// asks Docker to remove all unused cache and reports what it freed.
+func TestBuildCache(t *testing.T) {
+	dir, err := os.MkdirTemp("", "bc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "d.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pruneAll string
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /system/df", func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query()["type"]; len(got) != 1 || got[0] != "build-cache" {
+			t.Errorf("df asked for %v, want only the build cache", got)
+		}
+		w.Write([]byte(`{"BuildCache":[
+			{"ID":"a","Size":1000,"InUse":false,"Shared":false},
+			{"ID":"b","Size":500,"InUse":true,"Shared":false},
+			{"ID":"c","Size":9999,"InUse":false,"Shared":true}
+		]}`))
+	})
+	mux.HandleFunc("POST /build/prune", func(w http.ResponseWriter, r *http.Request) {
+		pruneAll = r.URL.Query().Get("all")
+		w.Write([]byte(`{"CachesDeleted":["a","x"],"SpaceReclaimed":1000}`))
+	})
+	srv := &http.Server{Handler: mux}
+	go srv.Serve(l)
+	t.Cleanup(func() { srv.Close() })
+
+	d := NewSocketDocker(sock)
+	ctx := context.Background()
+	got, err := d.Operate(ctx, wire.Operation{Kind: wire.OpBuildCacheSize})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (wire.BuildCache{Size: 1500, Reclaimable: 1000, Entries: 3}); got != want {
+		t.Errorf("size: got %+v, want %+v", got, want)
+	}
+	res, err := d.Operate(ctx, wire.Operation{Kind: wire.OpBuildCachePrune})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := res.(wire.PruneResult); p.Deleted != 2 || p.Reclaimed != 1000 {
+		t.Errorf("prune: got %+v", p)
+	}
+	if pruneAll != "true" {
+		t.Errorf("prune all=%q, want true (unused cache, not just dangling)", pruneAll)
 	}
 }

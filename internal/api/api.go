@@ -172,6 +172,12 @@ func (s *Server) routes() []route {
 		rt("DELETE /api/hosts/{id}/networks/{rid}", "operator", scopeHost, s.removeResource(wire.OpNetworkRemove)),
 		rt("POST /api/hosts/{id}/images/prune", "operator", scopeHost, s.prune(wire.OpImagesPrune)),
 		rt("POST /api/hosts/{id}/networks/prune", "operator", scopeHost, s.prune(wire.OpNetworksPrune)),
+		rt("GET /api/hosts/{id}/build-cache", "operator", scopeHost, func(w http.ResponseWriter, r *http.Request) {
+			s.runOp(w, r, wire.Operation{Kind: wire.OpBuildCacheSize}, "")
+		}),
+		rt("POST /api/hosts/{id}/build-cache/prune", "operator", scopeHost, func(w http.ResponseWriter, r *http.Request) {
+			s.runOp(w, r, wire.Operation{Kind: wire.OpBuildCachePrune}, "build cache")
+		}),
 		// volumes hold data: removing them is admin-only
 		rt("DELETE /api/hosts/{id}/volumes/{rid}", "admin", scopeHost, s.removeResource(wire.OpVolumeRemove)),
 		rt("POST /api/hosts/{id}/volumes/prune", "admin", scopeHost, s.prune(wire.OpVolumesPrune)),
