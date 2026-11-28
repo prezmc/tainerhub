@@ -197,12 +197,25 @@ type ContainerSize struct {
 	// network share's size isn't known). A volume another container also
 	// mounts counts for both.
 	Volumes int64 `json:"volumes,omitempty"`
+	// VolumeList is each volume it mounts and its size, adding up to
+	// Volumes. Missing from older agents.
+	VolumeList []VolumeSize `json:"volume_list,omitempty"`
 	At      int64 `json:"at"` // unix seconds of the measurement
 	// Folders are the host folders it bind-mounts, measured less often
 	// (every few hours, or when asked): only the folder's own disk, not a
 	// share mounted inside it. System paths (the Docker socket, /etc/…)
 	// aren't listed. Missing from older agents.
 	Folders []FolderSize `json:"folders,omitempty"`
+}
+
+// VolumeSize is a Docker volume a container mounts, and its size.
+type VolumeSize struct {
+	Name string `json:"name"`
+	// Bytes is nil when Docker didn't measure it, or it's a network share.
+	Bytes *int64 `json:"bytes,omitempty"`
+	// Network: it mounts a network share (or uses another driver), so its
+	// files aren't on this host's disk and aren't counted.
+	Network bool `json:"network,omitempty"`
 }
 
 // FolderSize is a host folder's disk use.

@@ -109,6 +109,28 @@ func TestRefreshSizes(t *testing.T) {
 		}
 	}
 
+	// Each volume is listed, with what isn't counted marked.
+	for _, c := range cs {
+		if c.ID != "c2" {
+			continue
+		}
+		got := map[string]string{}
+		for _, v := range c.Size.VolumeList {
+			switch {
+			case v.Network:
+				got[v.Name] = "network"
+			case v.Bytes == nil:
+				got[v.Name] = "unknown"
+			default:
+				got[v.Name] = fmt.Sprint(*v.Bytes)
+			}
+		}
+		want := map[string]string{"data": "1000000", "nas": "network", "unmeasured": "unknown", "plugin": "network"}
+		if fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Errorf("volume list %v, want %v", got, want)
+		}
+	}
+
 	// Once the measurement is older than maxAge, measure again.
 	if ok, err := d.RefreshSizes(ctx, 0); err != nil || !ok || dfs.Load() != 2 {
 		t.Fatalf("stale refresh: measured=%v err=%v df calls=%d", ok, err, dfs.Load())

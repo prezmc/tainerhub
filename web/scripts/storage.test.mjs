@@ -1,7 +1,7 @@
 // Tests for src/storage.ts (container disk use). Run with `npm test`.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { byStorage, bytes, folderNotes, folderText, storageDetail, storageIsPartial, storageOf } from '../src/storage.ts'
+import { byStorage, bytes, folderNotes, folderText, storageDetail, storageIsPartial, storageOf, storageRows } from '../src/storage.ts'
 
 test('formatting sizes', () => {
   assert.equal(bytes(undefined), '–')
@@ -68,4 +68,34 @@ test('network shares', () => {
   assert.equal(folderText(s.folders[0]), 'network share (cifs)')
   assert.deepEqual(folderNotes(s.folders[0]), ["On a network share, not this host's disk: not counted."])
   assert.deepEqual(folderNotes(s.folders[1]), ['A network share (nfs4) is mounted at media: not counted.', 'Another disk (xfs) is mounted at big: not counted.'])
+})
+
+test('the breakdown adds up to the total', () => {
+  const s = {
+    rw: 1_000_000_000,
+    volumes: 12_000_000_000,
+    at: 1,
+    volume_list: [
+      { name: 'small', bytes: 1_000_000_000 },
+      { name: 'clickhouse_data', bytes: 11_000_000_000 },
+      { name: 'nas', network: true },
+      { name: 'a'.repeat(64) },
+    ],
+    folders: [{ path: '/root/observe/init', bytes: 8_200, at: 1 }],
+  }
+  const rows = storageRows(s)
+  assert.deepEqual(
+    rows.map((r) => [r.label, r.text]),
+    [
+      ['Written by the container', '1.0 GB'],
+      ['volume clickhouse_data', '11 GB'],
+      ['volume small', '1.0 GB'],
+      [`unnamed volume ${'a'.repeat(12)}`, 'not measured'],
+      ['volume nas', 'network share'],
+      ['/root/observe/init', '8.2 KB'],
+    ],
+  )
+  assert.equal(rows.reduce((a, r) => a + r.bytes, 0), storageOf({ size: s }))
+  // Older agents send only the volumes' total: one line for it.
+  assert.deepEqual(storageRows({ rw: 5, volumes: 7, at: 1 }).map((r) => r.label), ['Written by the container', 'Volumes'])
 })

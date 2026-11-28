@@ -8,8 +8,19 @@ export interface ContainerSize {
   volumes?: number
   /** Unix seconds of the measurement. */
   at: number
+  /** Each volume it mounts, adding up to volumes (missing from older agents). */
+  volume_list?: VolumeSize[]
   /** Host folders it bind-mounts, measured every few hours (missing from older agents). */
   folders?: FolderSize[]
+}
+
+/** A Docker volume a container mounts. */
+export interface VolumeSize {
+  name: string
+  /** Missing when Docker didn't measure it, or it's a network share. */
+  bytes?: number
+  /** It mounts a network share (or another driver): not on this host's disk, not counted. */
+  network?: boolean
 }
 
 /** A host folder's disk use: only the folder's own disk, not a share mounted inside it. */
@@ -83,4 +94,65 @@ export function folderNotes(f: FolderSize): string[] {
   return (f.mounts ?? []).map((m) =>
     m.network ? `A network share (${m.type}) is mounted at ${m.path}: not counted.` : `Another disk (${m.type}) is mounted at ${m.path}: not counted.`,
   )
+}
+
+/** One line of the storage breakdown. */
+export interface StorageRow {
+  key: string
+  kind: 'rw' | 'volume' | 'folder'
+  label: string
+  /** The size as shown: "1.2 GB", "at least 3 GB", "network share", "not measured". */
+  text: string
+  /** Bytes counted in the total, for sorting. */
+  bytes: number
+  /** Unix seconds of a folder's own measurement. */
+  at?: number
+  notes: string[]
+  network?: boolean
+}
+
+/** A volume's name as shown: unnamed (anonymous) ones by their short ID. */
+export function volumeLabel(name: string): string {
+  return /^[0-9a-f]{64}$/.test(name) ? `unnamed volume ${name.slice(0, 12)}` : `volume ${name}`
+}
+
+/**
+ * Every part of a container's storage, so the lines add up to the total:
+ * what it wrote, each volume and each host folder, biggest first in each.
+ */
+export function storageRows(s: ContainerSize): StorageRow[] {
+  const desc = (a: StorageRow, b: StorageRow) => b.bytes - a.bytes || a.label.localeCompare(b.label)
+  const rows: StorageRow[] = [{ key: 'rw', kind: 'rw', label: 'Written by the container', text: bytes(s.rw), bytes: s.rw, notes: [] }]
+  if (s.volume_list) {
+    rows.push(
+      ...s.volume_list
+        .map((v): StorageRow => ({
+          key: 'v:' + v.name,
+          kind: 'volume',
+          label: volumeLabel(v.name),
+          text: v.network ? 'network share' : v.bytes === undefined ? 'not measured' : bytes(v.bytes),
+          bytes: v.bytes ?? 0,
+          notes: v.network ? ["Its files aren't on this host's disk: not counted."] : [],
+          network: v.network,
+        }))
+        .sort(desc),
+    )
+  } else if (s.volumes) {
+    rows.push({ key: 'volumes', kind: 'volume', label: 'Volumes', text: bytes(s.volumes), bytes: s.volumes, notes: [] })
+  }
+  rows.push(
+    ...(s.folders ?? [])
+      .map((f): StorageRow => ({
+        key: 'f:' + f.path,
+        kind: 'folder',
+        label: f.path,
+        text: folderText(f),
+        bytes: f.bytes ?? 0,
+        at: f.at,
+        notes: folderNotes(f),
+        network: !!f.network,
+      }))
+      .sort(desc),
+  )
+  return rows
 }

@@ -13,7 +13,7 @@ import { Badge, Button, ErrorNote, IconButton, StatusDot, cx, toneOf, useLayer, 
 import { useMe } from './AppLayout'
 import { ContainerMoveNotes, MoveContainerDialog, movable } from './MoveContainer'
 import { ContainerAutoUpdate } from '../autoupdatesui'
-import { bytes, folderNotes, folderText, storageDetail, storageIsPartial, storageOf } from '../storage'
+import { bytes, folderNotes, folderText, storageIsPartial, storageOf, storageRows } from '../storage'
 
 /** Slide-over with everything Docker knows about one container. */
 export function DetailsPanel({ container, onClose }: { container: Container; onClose: () => void }) {
@@ -126,7 +126,7 @@ export function DetailsPanel({ container, onClose }: { container: Container; onC
               />
             </div>
           )}
-          <div className="mt-3 rounded-md bg-white/[0.05] p-3 ring-1 ring-white/10" title="The agent measures disk use every half hour. Folders bind-mounted from the host aren't counted, and a volume shared with other containers counts for each.">
+          <div className="mt-3 rounded-md bg-white/[0.05] p-3 ring-1 ring-white/10" title="A volume or folder shared with other containers counts for each of them.">
             <div className="flex items-center justify-between text-xs text-ink-100/60">
               <span className="flex items-center gap-1.5">
                 <Database className="size-3.5" /> Storage
@@ -138,12 +138,10 @@ export function DetailsPanel({ container, onClose }: { container: Container; onC
             </div>
             <p className="mt-1.5 text-xs text-ink-100/50">
               {container.size
-                ? `${storageDetail(container.size)} · measured ${agoUnix(container.size.at)}`
+                ? `Measured ${agoUnix(container.size.at)}`
                 : "Not measured yet. The agent measures a minute after it starts, then every half hour. If this stays, update the host's agent on the Hosts page."}
             </p>
-            {container.size?.folders && container.size.folders.length > 0 && (
-              <FolderSizes c={container} operator={can(me.user, 'operator')} />
-            )}
+            {container.size && <StorageBreakdown c={container} operator={can(me.user, 'operator')} />}
           </div>
         </header>
 
@@ -388,8 +386,12 @@ function agoUnix(at: number): string {
   return timeAgo(new Date(at * 1000).toISOString())
 }
 
-/** The host folders a container bind-mounts, each with its size and when it was measured, and a button to measure them now. */
-function FolderSizes({ c, operator }: { c: Container; operator: boolean }) {
+/**
+ * Every part of a container's storage, adding up to the total: what it
+ * wrote, each volume and each host folder (with when folders were measured),
+ * and a button to measure the folders now.
+ */
+function StorageBreakdown({ c, operator }: { c: Container; operator: boolean }) {
   const qc = useQueryClient()
   const toast = useToast()
   const measure = useMutation({
@@ -397,18 +399,19 @@ function FolderSizes({ c, operator }: { c: Container; operator: boolean }) {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['containers'] }),
     onError: (e) => toast('bad', `Couldn't measure: ${errorText(e)}`),
   })
-  const folders = c.size?.folders ?? []
+  const rows = storageRows(c.size!)
+  const hasFolders = rows.some((r) => r.kind === 'folder')
   return (
     <div className="mt-2 border-t border-white/[0.07] pt-2 text-xs">
       <ul className="space-y-1">
-        {folders.map((f) => (
-          <li key={f.path} className="flex flex-wrap items-baseline gap-x-2">
-            <span className="mono min-w-0 flex-1 truncate text-ink-100/70" title={f.path}>
-              {f.path}
+        {rows.map((r) => (
+          <li key={r.key} className="flex flex-wrap items-baseline gap-x-2">
+            <span className={cx('min-w-0 flex-1 truncate text-ink-100/70', r.kind !== 'rw' && 'mono')} title={r.label}>
+              {r.label}
             </span>
-            <span className="mono text-white">{folderText(f)}</span>
-            {f.at ? <span className="w-full text-right text-ink-100/40 sm:w-auto">{f.network ? 'checked' : 'measured'} {agoUnix(f.at)}</span> : null}
-            {folderNotes(f).map((n) => (
+            <span className={cx('mono', r.network ? 'text-ink-100/50' : 'text-white')}>{r.text}</span>
+            {r.at ? <span className="w-full text-right text-ink-100/40 sm:w-auto">{r.network ? 'checked' : 'measured'} {agoUnix(r.at)}</span> : null}
+            {r.notes.map((n) => (
               <span key={n} className="w-full text-ink-100/50">
                 {n}
               </span>
@@ -416,19 +419,21 @@ function FolderSizes({ c, operator }: { c: Container; operator: boolean }) {
           </li>
         ))}
       </ul>
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-ink-100/40">
-        <span>Host folders are measured every 6 hours. Only this host's own disk counts, not network shares.</span>
-        {operator && (
-          <button
-            onClick={() => measure.mutate()}
-            disabled={measure.isPending}
-            className="flex items-center gap-1 font-medium text-lime-300 hover:text-lime-200 disabled:opacity-60"
-          >
-            <RotateCw className={cx('size-3', measure.isPending && 'animate-spin')} />
-            {measure.isPending ? 'Measuring…' : 'Measure now'}
-          </button>
-        )}
-      </div>
+      {hasFolders && (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-ink-100/40">
+          <span>Host folders are measured every 6 hours. Only this host's own disk counts, not network shares.</span>
+          {operator && (
+            <button
+              onClick={() => measure.mutate()}
+              disabled={measure.isPending}
+              className="flex items-center gap-1 font-medium text-lime-300 hover:text-lime-200 disabled:opacity-60"
+            >
+              <RotateCw className={cx('size-3', measure.isPending && 'animate-spin')} />
+              {measure.isPending ? 'Measuring…' : 'Measure now'}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   )
 }

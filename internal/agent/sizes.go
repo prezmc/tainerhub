@@ -72,24 +72,37 @@ type dfReport struct {
 
 // dfSizes works out each container's sizes from a /system/df report.
 func dfSizes(r dfReport, at time.Time) map[string]wire.ContainerSize {
-	vols := map[string]int64{}
+	vols := map[string]wire.VolumeSize{}
 	for _, v := range r.Volumes {
-		// A network share's size is the remote server's business, and
-		// walking it would be slow: leave it out.
-		if v.UsageData == nil || v.UsageData.Size < 0 || v.Driver != "local" || wire.ShareFromOptions(v.Driver, v.Options) != nil {
-			continue
+		vs := wire.VolumeSize{Name: v.Name}
+		switch {
+		case v.Driver != "local" || wire.ShareFromOptions(v.Driver, v.Options) != nil:
+			// A network share's size is the remote server's business, and
+			// walking it would be slow: leave it out.
+			vs.Network = true
+		case v.UsageData != nil && v.UsageData.Size >= 0:
+			n := v.UsageData.Size
+			vs.Bytes = &n
 		}
-		vols[v.Name] = v.UsageData.Size
+		vols[v.Name] = vs
 	}
 	out := make(map[string]wire.ContainerSize, len(r.Containers))
 	for _, c := range r.Containers {
 		s := wire.ContainerSize{RW: max(c.SizeRw, 0), At: at.Unix()}
 		seen := map[string]bool{}
 		for _, m := range c.Mounts {
-			if m.Type == "volume" && !seen[m.Name] {
-				seen[m.Name] = true
-				s.Volumes += vols[m.Name]
+			if m.Type != "volume" || seen[m.Name] {
+				continue
 			}
+			seen[m.Name] = true
+			vs, ok := vols[m.Name]
+			if !ok {
+				vs = wire.VolumeSize{Name: m.Name}
+			}
+			if vs.Bytes != nil {
+				s.Volumes += *vs.Bytes
+			}
+			s.VolumeList = append(s.VolumeList, vs)
 		}
 		out[c.ID] = s
 	}
