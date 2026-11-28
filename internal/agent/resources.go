@@ -97,6 +97,13 @@ func (d *SocketDocker) Operate(ctx context.Context, op wire.Operation) (any, err
 			_ = d.refreshUpdates(ctx, op.Auth) // the badge should go away now
 		}
 		return r, err
+	case wire.OpHostDirStat:
+		return d.StatHostDir(ctx, op.Target)
+	case wire.OpHostDirClear:
+		if !received.has(op.Target) {
+			return nil, fmt.Errorf("%s wasn't copied to this host by TainerHub since the agent started: not clearing it", op.Target)
+		}
+		return nil, d.ClearHostDir(ctx, op.Target)
 	case wire.OpBuildCacheSize:
 		return d.buildCacheSize(ctx)
 	case wire.OpBuildCachePrune:

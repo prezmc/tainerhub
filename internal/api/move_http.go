@@ -137,6 +137,16 @@ type moveInput struct {
 	// Outside lists the folders outside the stack's folder the admin has
 	// seen won't be copied; it must match what the check reports.
 	Outside []string `json:"outside"`
+	// Folders are host folders to copy (container moves only), each one
+	// that the check reports as copyable; Outside then lists the rest.
+	Folders []folderCopy `json:"folders,omitempty"`
+}
+
+// folderCopy is a host folder the admin chose to copy, and the subfolders
+// to leave out.
+type folderCopy struct {
+	Path    string   `json:"path"`
+	Exclude []string `json:"exclude,omitempty"`
 }
 
 // startMove answers POST /api/stacks/{sid}/move: it checks again and runs

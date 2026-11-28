@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -120,6 +121,9 @@ type Hello struct {
 	// ContainerMove says the agent can export a container's settings and
 	// create a container from them (OpContainerExport, OpContainerCreate).
 	ContainerMove bool `json:"container_move,omitempty"`
+	// HostDirTransfer says the agent can copy host folders (TransferHostDir,
+	// OpHostDirStat, OpHostDirClear). False from older agents.
+	HostDirTransfer bool `json:"host_dir_transfer,omitempty"`
 }
 
 // StackSupport reports the agent's compose setup. Error is set (and stacks
@@ -322,6 +326,12 @@ const (
 	// TransferStackDir is a stack's folder under the stacks directory (its
 	// relative bind mounts, such as ./data), named by the stack's name.
 	TransferStackDir = "stackdir"
+	// TransferHostDir is a folder of the host that a container bind-mounts,
+	// named by its absolute path. Only the folder's own filesystem is
+	// copied: a share mounted inside it arrives as an empty folder. Exclude
+	// leaves out subfolders. The receiver needs the path missing or holding
+	// no files (empty folders, such as mount points made ready, are fine).
+	TransferHostDir = "hostdir"
 )
 
 // TransferRoot is where helper containers mount the data, and so the
@@ -348,6 +358,61 @@ type TransferItem struct {
 	Name string `json:"name"` // volume name, or stack name for TransferStackDir
 	// Labels for the receiver to create the volume with (volumes only).
 	Labels map[string]string `json:"labels,omitempty"`
+	// Exclude lists subfolders to leave out, relative to the folder
+	// (TransferHostDir only), e.g. "cache".
+	Exclude []string `json:"exclude,omitempty"`
+}
+
+// MaxExcludes caps TransferItem.Exclude.
+const MaxExcludes = 32
+
+// SystemPath says whether a host path is the host's own plumbing (the
+// Docker socket, clock, devices, kernel files, system folders) rather than
+// an app's data.
+func SystemPath(src string) bool {
+	if src == "/" || strings.HasSuffix(src, ".sock") {
+		return true
+	}
+	for _, p := range []string{"/var/run", "/run", "/proc", "/sys", "/dev", "/etc", "/usr", "/lib", "/boot", "/bin", "/sbin", "/var/lib/docker"} {
+		if src == p || strings.HasPrefix(src, p+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidHostDir checks a host folder to copy: an absolute, clean path that
+// isn't one of the host's system folders.
+func ValidHostDir(p string) error {
+	if len(p) > 4096 || !strings.HasPrefix(p, "/") || path.Clean(p) != p || strings.ContainsAny(p, "\x00\n") {
+		return errors.New("invalid host folder")
+	}
+	if SystemPath(p) {
+		return fmt.Errorf("%s is a system folder: it isn't copied", p)
+	}
+	return nil
+}
+
+// ValidExcludes checks subfolders to leave out: relative, clean, inside the
+// folder.
+func ValidExcludes(ex []string) error {
+	if len(ex) > MaxExcludes {
+		return fmt.Errorf("at most %d folders can be left out", MaxExcludes)
+	}
+	for _, e := range ex {
+		if e == "" || len(e) > 1024 || strings.HasPrefix(e, "/") || path.Clean(e) != e || e == "." || e == ".." || strings.HasPrefix(e, "../") || strings.ContainsAny(e, "\x00\n") {
+			return fmt.Errorf("can't leave out %q: give a folder inside it, like cache or data/tmp", e)
+		}
+	}
+	return nil
+}
+
+// HostDirStat describes a host folder (OpHostDirStat).
+type HostDirStat struct {
+	Exists bool `json:"exists"`
+	Dir    bool `json:"dir"`
+	// Empty: it holds no files, only (empty) folders, if any.
+	Empty bool `json:"empty"`
 }
 
 // TransferResult is what each side saw of the tar stream.
@@ -399,6 +464,16 @@ func ValidTransferCommand(c TransferCommand) error {
 		}
 		if len(c.Item.Labels) > 0 {
 			return errors.New("a stack folder has no labels")
+		}
+	case TransferHostDir:
+		if err := ValidHostDir(c.Item.Name); err != nil {
+			return err
+		}
+		if len(c.Item.Labels) > 0 {
+			return errors.New("a host folder has no labels")
+		}
+		if err := ValidExcludes(c.Item.Exclude); err != nil {
+			return err
 		}
 	default:
 		return errors.New("unknown transfer item")
@@ -764,6 +839,12 @@ const (
 	// (PruneResult). Images and volumes are never touched.
 	OpBuildCacheSize  = "buildcache.size"
 	OpBuildCachePrune = "buildcache.prune"
+	// OpHostDirStat describes the host folder Target (HostDirStat).
+	OpHostDirStat = "hostdir.stat"
+	// OpHostDirClear deletes what's inside the host folder Target. The agent
+	// only does it for a folder it received in a transfer since it started,
+	// to undo a move.
+	OpHostDirClear = "hostdir.clear"
 	// OpContainerRemoveVolumes removes a container (even if running) with its
 	// anonymous volumes, then deletes the named volumes listed in Arg
 	// (comma-separated) that it mounted and nothing else uses.
@@ -1229,6 +1310,7 @@ var OpKinds = map[string]bool{
 	OpImagePull: true, OpImageRemove: true, OpImagesPrune: true,
 	OpVolumeRemove: true, OpVolumesPrune: true, OpNetworkRemove: true, OpNetworksPrune: true,
 	OpBuildCacheSize: false, OpBuildCachePrune: true,
+	OpHostDirStat: false, OpHostDirClear: true,
 	OpContainerRemoveVolumes: true, OpSelfUpdate: true,
 	OpImagesCheckUpdates: false, OpContainerRecreate: true,
 	OpDockerPlan: false, OpDockerUpgrade: true, OpHostOSStatus: false, OpHostOSUpgrade: true,
@@ -1261,6 +1343,10 @@ func ValidOperation(op Operation) error {
 	case OpContainerInspect, OpVolumeRemove, OpNetworkRemove, OpContainerRecreate, OpContainerExport:
 		if !ValidContainerRef(op.Target) {
 			return errors.New("invalid target")
+		}
+	case OpHostDirStat, OpHostDirClear:
+		if err := ValidHostDir(op.Target); err != nil {
+			return err
 		}
 	case OpImageRemove:
 		if !ValidImageID(op.Target) {

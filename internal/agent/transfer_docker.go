@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"archive/tar"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
+	"time"
 
 	"github.com/prezmc/tainerhub/internal/wire"
 )
@@ -44,7 +47,20 @@ type Transferer interface {
 // HelperMount is what a helper container mounts at /th-data.
 type HelperMount struct {
 	Volume string // a named volume, or
-	Bind   string // a host path
+	Bind   string // a host path, or
+	// HostDir is a host folder mounted without the filesystems mounted
+	// inside it (a network share, say), so only its own files are seen.
+	// It must exist.
+	HostDir string
+}
+
+// HostDirs is what copying host folders needs besides Transferer.
+type HostDirs interface {
+	StatHostDir(ctx context.Context, path string) (wire.HostDirStat, error)
+	// MakeHostDir creates a host folder (and its parents) owned by root.
+	MakeHostDir(ctx context.Context, path string) error
+	// ClearHostDir deletes what's inside a host folder, not the folder.
+	ClearHostDir(ctx context.Context, path string) error
 }
 
 type VolumeInfo struct {
@@ -71,19 +87,15 @@ func (d *SocketDocker) HelperImage(ctx context.Context) (string, error) {
 }
 
 func (d *SocketDocker) CreateHelper(ctx context.Context, image string, m HelperMount) (string, error) {
-	type mount struct {
-		Type          string
-		Source        string
-		Target        string
-		VolumeOptions *struct{ NoCopy bool } `json:",omitempty"`
-	}
-	var mt mount
+	var mt helperMount
 	switch {
-	case m.Volume != "" && m.Bind == "":
+	case m.Volume != "" && m.Bind == "" && m.HostDir == "":
 		// NoCopy: never seed the volume with the image's own files.
-		mt = mount{Type: "volume", Source: m.Volume, Target: "/" + wire.TransferRoot, VolumeOptions: &struct{ NoCopy bool }{true}}
-	case m.Bind != "" && m.Volume == "":
-		mt = mount{Type: "bind", Source: m.Bind, Target: "/" + wire.TransferRoot}
+		mt = helperMount{Type: "volume", Source: m.Volume, Target: "/" + wire.TransferRoot, VolumeOptions: &struct{ NoCopy bool }{true}}
+	case m.Bind != "" && m.Volume == "" && m.HostDir == "":
+		mt = helperMount{Type: "bind", Source: m.Bind, Target: "/" + wire.TransferRoot}
+	case m.HostDir != "" && m.Volume == "" && m.Bind == "":
+		mt = hostDirMount(m.HostDir)
 	default:
 		return "", errors.New("helper needs exactly one mount")
 	}
@@ -92,7 +104,7 @@ func (d *SocketDocker) CreateHelper(ctx context.Context, image string, m HelperM
 		"Entrypoint":      []string{"/nonexistent"}, // never started
 		"Labels":          map[string]string{helperLabel: "transfer"},
 		"NetworkDisabled": true,
-		"HostConfig":      map[string]any{"Mounts": []mount{mt}, "NetworkMode": "none"},
+		"HostConfig":      map[string]any{"Mounts": []helperMount{mt}, "NetworkMode": "none"},
 	}
 	resp, err := d.doBody(ctx, http.MethodPost, "/containers/create", nil, body)
 	if err != nil {
@@ -184,4 +196,92 @@ func dockerError(resp *http.Response) error {
 		e.Message = resp.Status
 	}
 	return fmt.Errorf("docker: %s", e.Message)
+}
+
+type helperMount struct {
+	Type          string
+	Source        string
+	Target        string
+	ReadOnly      bool                         `json:",omitempty"`
+	VolumeOptions *struct{ NoCopy bool }       `json:",omitempty"`
+	BindOptions   *struct{ NonRecursive bool } `json:",omitempty"`
+}
+
+// hostDirMount binds a host folder at /th-data without the mounts inside it.
+func hostDirMount(p string) helperMount {
+	return helperMount{Type: "bind", Source: p, Target: "/" + wire.TransferRoot, BindOptions: &struct{ NonRecursive bool }{true}}
+}
+
+// notFound says whether Docker refused a bind mount because its source
+// doesn't exist.
+func notFound(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "does not exist")
+}
+
+// StatHostDir looks at a host folder through a helper container (never
+// started) that mounts it, so the agent needs no access to the host's files.
+func (d *SocketDocker) StatHostDir(ctx context.Context, p string) (wire.HostDirStat, error) {
+	var st wire.HostDirStat
+	image, err := d.HelperImage(ctx)
+	if err != nil {
+		return st, err
+	}
+	id, err := d.CreateHelper(ctx, image, HelperMount{HostDir: p})
+	if notFound(err) {
+		return st, nil
+	}
+	if err != nil {
+		return st, fmt.Errorf("look at %s: %w", p, err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_ = d.RemoveContainer(ctx, id)
+	}()
+	st.Exists = true
+	r, err := d.ArchiveGet(ctx, id, "/"+wire.TransferRoot)
+	if err != nil {
+		return st, fmt.Errorf("look at %s: %w", p, err)
+	}
+	defer r.Close()
+	st.Dir, st.Empty, err = scanTar(r)
+	return st, err
+}
+
+// scanTar reads a helper's archive of th-data up to its first file: dir
+// says th-data is a folder, empty that it holds nothing but folders.
+func scanTar(r io.Reader) (dir, empty bool, err error) {
+	tr := tar.NewReader(r)
+	first := true
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return dir, dir, nil
+		}
+		if err != nil {
+			return false, false, fmt.Errorf("read archive: %w", err)
+		}
+		if first {
+			first = false
+			if h.Typeflag != tar.TypeDir {
+				return false, false, nil
+			}
+			dir = true
+			continue
+		}
+		if h.Typeflag != tar.TypeDir {
+			return true, false, nil
+		}
+	}
+}
+
+// MakeHostDir creates a host folder with a helper whose legacy -v style
+// bind mount makes Docker create the missing folder (owned by root).
+func (d *SocketDocker) MakeHostDir(ctx context.Context, p string) error {
+	return d.runHelper(ctx, nil, []string{p + ":/" + wire.TransferRoot}, "/tainerhub-agent", "noop-helper")
+}
+
+// ClearHostDir deletes everything inside a host folder (see RunCleanup).
+func (d *SocketDocker) ClearHostDir(ctx context.Context, p string) error {
+	return d.RunCleanup(ctx, p)
 }

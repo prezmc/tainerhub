@@ -256,7 +256,7 @@ export function Report({ rep, ack, setAck, est }: { rep: MoveReport; ack: boolea
               ctr ? 'Nothing to copy: it keeps no data in volumes.' : 'Nothing to copy: it keeps no data in volumes or its folder.'
             ) : (
               <>
-                Copy {rep.copy.map((c) => (c.kind === 'volume' ? (/^[0-9a-f]{64}$/.test(c.name) ? `its unnamed volume ${c.name.slice(0, 12)}` : `volume ${c.name}`) : 'its folder')).join(', ')}
+                Copy {rep.copy.map((c) => (c.kind === 'volume' ? (/^[0-9a-f]{64}$/.test(c.name) ? `its unnamed volume ${c.name.slice(0, 12)}` : `volume ${c.name}`) : c.kind === 'hostdir' ? `folder ${c.name}` : 'its folder')).join(', ')}
                 {rep.totalBytes > 0 && ` (${rep.sizeUnknown ? 'at least ' : ''}${size(rep.totalBytes)}${rep.diskFree ? `; ${size(rep.diskFree)} free on ${rep.toName}` : ''})`}.
               </>
             )}

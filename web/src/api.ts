@@ -497,6 +497,15 @@ export interface StackMove {
 }
 
 /** What moving a stack to a host would do, from GET /api/stacks/{id}/move. */
+export interface MoveFolder {
+  path: string
+  copyable: boolean
+  /** Why it can't be copied. */
+  reason?: string
+  /** The new host already has it, holding no files (only empty folders such as mount points). */
+  ready?: boolean
+}
+
 export interface MoveReport {
   fromName: string
   toName: string
@@ -504,7 +513,9 @@ export interface MoveReport {
   warnings: string[]
   /** Folders outside the stack's folder that aren't copied: the admin confirms them. */
   confirm: string[]
-  copy: { kind: 'volume' | 'stackdir'; name: string; size: number; partial?: boolean }[]
+  copy: { kind: 'volume' | 'stackdir' | 'hostdir'; name: string; size: number; partial?: boolean }[]
+  /** Container moves only: each host folder it mounts, and whether TainerHub can copy it (missing from older hubs). */
+  folders?: MoveFolder[]
   /** Volumes compose recreates on the new host; their data stays where it is (NFS and the like). */
   recreated: string[]
   totalBytes: number

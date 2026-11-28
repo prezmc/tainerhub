@@ -38,25 +38,88 @@ type ctrMoveEnv interface {
 // ctrMoveReport is the result of the checks, shown before the move starts.
 // It has the stack report's shape so the UI can show both alike.
 type ctrMoveReport struct {
-	From, To    string     `json:"-"`
-	FromName    string     `json:"fromName"`
-	ToName      string     `json:"toName"`
-	Container   string     `json:"container"`
-	Running     bool       `json:"running"`
-	Blockers    []string   `json:"blockers"`
-	Warnings    []string   `json:"warnings"`
-	Confirm     []string   `json:"confirm"` // host folders it mounts, which aren't copied
-	Copy        []moveItem `json:"copy"`
-	Recreated   []string   `json:"recreated"` // always empty for a container
-	Networks    []string   `json:"networks"`  // networks created on the target
-	TotalBytes  int64      `json:"totalBytes"`
-	SizeUnknown bool       `json:"sizeUnknown,omitempty"`
-	DiskFree    int64      `json:"diskFree,omitempty"`
-	Images      []string   `json:"images"`
+	From, To  string   `json:"-"`
+	FromName  string   `json:"fromName"`
+	ToName    string   `json:"toName"`
+	Container string   `json:"container"`
+	Running   bool     `json:"running"`
+	Blockers  []string `json:"blockers"`
+	Warnings  []string `json:"warnings"`
+	Confirm   []string `json:"confirm"` // host folders it mounts, which aren't copied unless chosen
+	// Folders says, for each host folder it mounts, whether TainerHub can
+	// copy it to the target (the admin chooses), and why not otherwise.
+	Folders     []moveFolder `json:"folders"`
+	Copy        []moveItem   `json:"copy"`
+	Recreated   []string     `json:"recreated"` // always empty for a container
+	Networks    []string     `json:"networks"`  // networks created on the target
+	TotalBytes  int64        `json:"totalBytes"`
+	SizeUnknown bool         `json:"sizeUnknown,omitempty"`
+	DiskFree    int64        `json:"diskFree,omitempty"`
+	Images      []string     `json:"images"`
 
+	copyDirs   []folderCopy // host folders the admin chose to copy
 	exp        wire.ContainerExport
 	createNets []wire.NetworkSpec
 	shared     map[string]bool // volumes other containers on the source use too
+}
+
+// moveFolder is a host folder a container mounts.
+type moveFolder struct {
+	Path     string `json:"path"`
+	Copyable bool   `json:"copyable"`
+	Reason   string `json:"reason,omitempty"` // why it can't be copied
+	// Ready: the target already has the folder (empty, or holding only
+	// empty folders such as mount points).
+	Ready bool `json:"ready,omitempty"`
+}
+
+// hostDirStat asks an agent about a host folder.
+func hostDirStat(ctx context.Context, env ctrMoveEnv, hostID, p string) (wire.HostDirStat, error) {
+	var st wire.HostDirStat
+	raw, err := env.operate(ctx, hostID, wire.Operation{Kind: wire.OpHostDirStat, Target: p})
+	if err != nil {
+		return st, err
+	}
+	err = json.Unmarshal(raw, &st)
+	return st, err
+}
+
+// checkFolder says whether host folder p can be copied from one host to
+// the other.
+func checkFolder(ctx context.Context, env ctrMoveEnv, rep *ctrMoveReport, canCopy bool, p string) moveFolder {
+	f := moveFolder{Path: p}
+	if !canCopy {
+		f.Reason = "Update the agents on both hosts to copy host folders."
+		return f
+	}
+	if err := wire.ValidHostDir(p); err != nil {
+		f.Reason = "It's part of the host's own system, so it's never copied."
+		return f
+	}
+	src, err := hostDirStat(ctx, env, rep.From, p)
+	switch {
+	case err != nil:
+		f.Reason = fmt.Sprintf("Couldn't look at it on %s: %v", rep.FromName, err)
+		return f
+	case !src.Exists:
+		f.Reason = fmt.Sprintf("It doesn't exist on %s.", rep.FromName)
+		return f
+	case !src.Dir:
+		f.Reason = "It's a file, not a folder: copy it by hand."
+		return f
+	}
+	dst, err := hostDirStat(ctx, env, rep.To, p)
+	switch {
+	case err != nil:
+		f.Reason = fmt.Sprintf("Couldn't look at it on %s: %v", rep.ToName, err)
+	case dst.Exists && !dst.Dir:
+		f.Reason = fmt.Sprintf("%s has a file at this path.", rep.ToName)
+	case dst.Exists && !dst.Empty:
+		f.Reason = fmt.Sprintf("%s already has files in it: it isn't overwritten.", rep.ToName)
+	default:
+		f.Copyable, f.Ready = true, dst.Exists
+	}
+	return f
 }
 
 // findContainer looks a container up by ID or name in a host's snapshot.
@@ -88,7 +151,7 @@ func publishedPorts(cs []wire.Container) map[string]bool {
 // to be aware of.
 func checkContainerMove(ctx context.Context, env ctrMoveEnv, from, ref, to string) ctrMoveReport {
 	rep := ctrMoveReport{From: from, To: to, Container: ref, Blockers: []string{}, Warnings: []string{}, Confirm: []string{},
-		Copy: []moveItem{}, Recreated: []string{}, Networks: []string{}, Images: []string{}, shared: map[string]bool{}}
+		Copy: []moveItem{}, Recreated: []string{}, Networks: []string{}, Images: []string{}, Folders: []moveFolder{}, shared: map[string]bool{}}
 	block := func(f string, a ...any) { rep.Blockers = append(rep.Blockers, fmt.Sprintf(f, a...)) }
 	warn := func(f string, a ...any) { rep.Warnings = append(rep.Warnings, fmt.Sprintf(f, a...)) }
 
@@ -245,8 +308,19 @@ func checkContainerMove(ctx context.Context, env ctrMoveEnv, from, ref, to strin
 		rep.Copy = append(rep.Copy, moveItem{Kind: wire.TransferVolume, Name: v.Name, Size: v.Size, labels: v.Labels})
 	}
 	rep.Confirm = append(rep.Confirm, exp.Binds...)
+	canCopy := fromHello.HostDirTransfer && toHello.HostDirTransfer
+	anyCopyable := false
+	for _, b := range exp.Binds {
+		f := checkFolder(ctx, env, &rep, canCopy, b)
+		anyCopyable = anyCopyable || f.Copyable
+		rep.Folders = append(rep.Folders, f)
+	}
 	if len(rep.Confirm) > 0 {
-		warn("It uses folders of the host. They aren't copied: %s needs its own copy at the same paths.", toName)
+		if anyCopyable {
+			warn("It uses folders of the host. Choose which to copy to %s; the others need their own copy at the same paths there.", toName)
+		} else {
+			warn("It uses folders of the host. They aren't copied: %s needs its own copy at the same paths.", toName)
+		}
 	}
 	if exp.Devices {
 		warn("It uses devices of the host (a USB stick or GPU, say). %s needs the same devices.", toName)
@@ -338,6 +412,29 @@ func (m *ctrMover) run(ctx context.Context) error {
 		m.say("  done: %s, %d files", humanBytes(res.Bytes), res.Files)
 	}
 
+	// Host folders the admin chose, after the volumes.
+	for _, f := range r.copyDirs {
+		it := moveItem{Kind: wire.TransferHostDir, Name: f.Path, Size: -1, exclude: f.Exclude}
+		left := ""
+		if len(f.Exclude) > 0 {
+			left = ", leaving out " + strings.Join(f.Exclude, ", ")
+		}
+		m.say("Copying folder %s%s…", f.Path, left)
+		var last time.Time
+		res, err := m.env.copy(ctx, r.From, r.To, wire.TransferItem{Kind: wire.TransferHostDir, Name: f.Path, Exclude: f.Exclude}, copyLimit(it), func(n int64) {
+			if time.Since(last) >= 5*time.Second {
+				last = time.Now()
+				m.say("  %s copied", humanBytes(n))
+			}
+		})
+		m.copied = append(m.copied, it)
+		if err != nil {
+			return m.rollback(ctx, fmt.Errorf("copy folder %s: %w", f.Path, err))
+		}
+		m.bytes += res.Bytes
+		m.say("  done: %s, %d files", humanBytes(res.Bytes), res.Files)
+	}
+
 	// 3. Create on the target and wait for it.
 	if len(r.Networks) > 0 {
 		m.say("Creating network %s on %s…", strings.Join(r.Networks, ", "), r.ToName)
@@ -361,12 +458,15 @@ func (m *ctrMover) run(ctx context.Context) error {
 	// 4. Done: the old copy's data stays on the source.
 	left := &store.MoveLeftovers{HostID: r.From}
 	for _, it := range m.copied {
-		if r.shared[it.Name] {
-			continue // other containers there still use it
+		if it.Kind == wire.TransferHostDir || r.shared[it.Name] {
+			continue // a folder stays (see below); other containers still use a shared volume
 		}
 		left.Volumes = append(left.Volumes, it.Name)
 	}
 	m.say("Removing the old container on %s (its volumes stay there as a backup)…", r.FromName)
+	for _, f := range r.copyDirs {
+		m.say("Folder %s stays on %s too: delete it there yourself once you no longer need it.", f.Path, r.FromName)
+	}
 	if err := m.env.action(ctx, r.From, r.exp.ID, wire.ActionRemove); err != nil {
 		m.say("Couldn't remove it: %v. Delete the old copy here, or remove it on %s by hand.", err, r.FromName)
 		left.Container = name
@@ -398,6 +498,13 @@ func (m *ctrMover) rollback(ctx context.Context, cause error) error {
 		}
 	}
 	for _, it := range m.copied {
+		if it.Kind == wire.TransferHostDir {
+			// It was missing or empty before the move: empty it again.
+			if _, err := m.env.operate(ctx, r.To, wire.Operation{Kind: wire.OpHostDirClear, Target: it.Name}); err != nil {
+				m.say("Couldn't empty folder %s on %s again: %v. Delete what's in it by hand.", it.Name, r.ToName, err)
+			}
+			continue
+		}
 		_, err := m.env.operate(ctx, r.To, wire.Operation{Kind: wire.OpVolumeRemove, Target: it.Name})
 		if err != nil && strings.Contains(strings.ToLower(err.Error()), "no such volume") {
 			err = nil // the receiver already removed its partial copy
@@ -444,6 +551,9 @@ func (m *ctrMover) record(ctx context.Context, cause error, left *store.MoveLeft
 func (m *ctrMover) volumesOn(host string, items []moveItem) *store.MoveLeftovers {
 	l := &store.MoveLeftovers{HostID: host}
 	for _, it := range items {
+		if it.Kind != wire.TransferVolume {
+			continue
+		}
 		l.Volumes = append(l.Volumes, it.Name)
 	}
 	return l

@@ -657,6 +657,7 @@ func (a *Agent) session(parent context.Context, cert tls.Certificate) error {
 	hello.AgentVersion = a.cfg.Version
 	_, hello.Transfer = a.cfg.Docker.(Transferer)
 	_, hello.ContainerMove = a.cfg.Docker.(ContainerMover)
+	_, hello.HostDirTransfer = a.cfg.Docker.(HostDirs)
 	if a.cfg.Stacks != nil {
 		sup := a.cfg.Stacks.Supported(ctx)
 		hello.Stacks = &sup
@@ -944,7 +945,7 @@ func (s *session) handle(c wire.Command) {
 		go func() {
 			timeout := time.Minute
 			switch c.Op.Kind {
-			case wire.OpImagePull, wire.OpImagesPrune, wire.OpBuildCachePrune, wire.OpContainerRecreate, wire.OpImagesCheckUpdates, wire.OpDockerPlan, wire.OpDockerUpgrade, wire.OpHostOSStatus, wire.OpHostOSUpgrade, wire.OpStackDirRemove, wire.OpContainerExport, wire.OpContainerCreate:
+			case wire.OpImagePull, wire.OpImagesPrune, wire.OpBuildCachePrune, wire.OpHostDirClear, wire.OpContainerRecreate, wire.OpImagesCheckUpdates, wire.OpDockerPlan, wire.OpDockerUpgrade, wire.OpHostOSStatus, wire.OpHostOSUpgrade, wire.OpStackDirRemove, wire.OpContainerExport, wire.OpContainerCreate:
 				timeout = 15 * time.Minute // pulls and registry round trips
 			}
 			ctx, cancel := context.WithTimeout(s.ctx, timeout)

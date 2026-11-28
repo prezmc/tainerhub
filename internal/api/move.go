@@ -43,11 +43,12 @@ type moveEnv interface {
 
 // moveItem is one thing a move copies.
 type moveItem struct {
-	Kind    string            `json:"kind"` // wire.TransferVolume or wire.TransferStackDir
+	Kind    string            `json:"kind"` // wire.TransferVolume, TransferStackDir or TransferHostDir
 	Name    string            `json:"name"`
 	Size    int64             `json:"size"`              // bytes, -1 if unknown
 	Partial bool              `json:"partial,omitempty"` // size is a lower bound
 	labels  map[string]string // volume labels to recreate it with
+	exclude []string          // subfolders left out (host folders)
 }
 
 // moveReport is the result of the checks, shown before the move starts.

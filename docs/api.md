@@ -245,7 +245,8 @@ Public `POST`s still need `X-TainerHub: 1`. Sign-in endpoints are rate limited (
 - `remove` force-removes. The agent refuses to stop, kill, pause or remove TainerHub's own containers (`502` with the reason).
 - `recreate` returns `{"status": "updated" | "current", "oldImage", "newImage"}`.
 - `remove-with-volumes` body: `{"volumes": ["name", ...]}` (up to 32). Returns `{"anonymous", "removed", "kept": [{"name", "reason"}]}`.
-- Move body: `hostId` (target), `outside` (the host folders the check listed, to confirm you've seen them; must match the check). `409` with `{"error", "report"}` if the check finds blockers.
+- Move check: the report's `folders` lists each host folder the container mounts as `{"path", "copyable", "reason"?, "ready"?}`: whether TainerHub can copy it to the target (both agents new enough, a folder rather than a file or system path, missing on the target or holding no files), why not, and whether the target already has it empty.
+- Move body: `hostId` (target), `folders` (optional: host folders to copy, `[{"path", "exclude": ["cache", ...]}]`, each one the check reports `copyable`; `exclude` lists subfolders to leave out, up to 32), `outside` (the other host folders the check listed, to confirm you've seen they aren't copied; with `folders` it must match the check's `confirm` minus those). `409` with `{"error", "report"}` if the check finds blockers.
 - Exec body: `shell` (`auto`, `bash`, `sh`, `ash`, `zsh`, or a command), `cols`, `rows`.
 
 ### Stacks

@@ -11,17 +11,7 @@ import (
 
 // systemBind says whether a bind source is the host's own plumbing (the
 // Docker socket, clock, devices, kernel files) rather than an app's data.
-func systemBind(src string) bool {
-	if src == "/" || strings.HasSuffix(src, ".sock") {
-		return true
-	}
-	for _, p := range []string{"/var/run", "/run", "/proc", "/sys", "/dev", "/etc", "/usr", "/lib", "/boot", "/var/lib/docker"} {
-		if src == p || strings.HasPrefix(src, p+"/") {
-			return true
-		}
-	}
-	return false
-}
+func systemBind(src string) bool { return wire.SystemPath(src) }
 
 // binds answers OpBindsList from Docker's container list (which carries
 // each container's mounts), so it costs one request.

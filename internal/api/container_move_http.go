@@ -94,9 +94,20 @@ func (s *Server) startContainerMove(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": rep.Blockers[0], "report": rep})
 		return
 	}
+	copyDirs, msg := chosenFolders(rep, in.Folders)
+	if msg != "" {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": msg, "report": rep})
+		return
+	}
+	rep.copyDirs = copyDirs
 	seen := slices.Clone(in.Outside)
 	slices.Sort(seen)
-	want := slices.Clone(rep.Confirm)
+	var want []string
+	for _, p := range rep.Confirm {
+		if !slices.ContainsFunc(copyDirs, func(f folderCopy) bool { return f.Path == p }) {
+			want = append(want, p)
+		}
+	}
 	slices.Sort(want)
 	if !slices.Equal(seen, want) {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "the host folders it uses changed; check again", "report": rep})
@@ -120,7 +131,7 @@ func (s *Server) startContainerMove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := rep.FromName + "/" + rep.Container
-	s.record(r, &u, "container.move_started", target, map[string]any{"to": rep.ToName, "bytes": rep.TotalBytes, "networks": rep.Networks})
+	s.record(r, &u, "container.move_started", target, map[string]any{"to": rep.ToName, "bytes": rep.TotalBytes, "networks": rep.Networks, "folders": copyDirs})
 	ip := s.Auth.ClientIP(r)
 	m := &ctrMover{
 		env: regEnv{s}, rec: ctrStoreRecorder{st: s.Store, move: mv}, out: jobWriter{j}, rep: rep,
@@ -233,4 +244,35 @@ func (s *Server) removeContainerLeftovers(w http.ResponseWriter, r *http.Request
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// chosenFolders checks the host folders an admin chose to copy against the
+// check: each must be one the check found copyable, once, with valid
+// subfolders to leave out. It returns them or why not.
+func chosenFolders(rep ctrMoveReport, in []folderCopy) ([]folderCopy, string) {
+	var out []folderCopy
+	seen := map[string]bool{}
+	for _, f := range in {
+		i := slices.IndexFunc(rep.Folders, func(m moveFolder) bool { return m.Path == f.Path })
+		switch {
+		case i < 0:
+			return nil, "the host folders it uses changed; check again"
+		case !rep.Folders[i].Copyable:
+			return nil, fmt.Sprintf("%s can't be copied: %s", f.Path, rep.Folders[i].Reason)
+		case seen[f.Path]:
+			return nil, fmt.Sprintf("%s is listed twice", f.Path)
+		}
+		seen[f.Path] = true
+		ex := make([]string, 0, len(f.Exclude))
+		for _, e := range f.Exclude {
+			if e = strings.Trim(strings.TrimSpace(e), "/"); e != "" && !slices.Contains(ex, e) {
+				ex = append(ex, e)
+			}
+		}
+		if err := wire.ValidExcludes(ex); err != nil {
+			return nil, err.Error()
+		}
+		out = append(out, folderCopy{Path: f.Path, Exclude: ex})
+	}
+	return out, ""
 }

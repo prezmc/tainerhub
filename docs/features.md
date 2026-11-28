@@ -82,7 +82,11 @@ If any step from 2 on fails, TainerHub removes what reached the new host (the co
 Details:
 
 - **Unnamed volumes** (from the image's `VOLUME` lines, or `-v /path`) are copied too. On the new host they keep their name and the container mounts them by it, so the data comes along.
-- **Host folders** (`-v /srv/app:/app`) aren't copied. The dialog lists them; tick that the new host has its own copy at the same paths.
+- **Host folders** (`-v /srv/app:/app`) are listed with a box to tick to **copy** each one to the new host, after the volumes, with owners and permissions. Under a ticked folder, **Leave out** takes subfolders to skip, separated by commas (`cache, logs/old`): handy for an app's cache, which it rebuilds. The rest are up to you: tick that the new host has its own copy at the same paths.
+  - Only the folder's own disk is copied: a share mounted inside it (SMB, NFS) arrives as an empty folder, so mount it on the new host too.
+  - The new host must not have files at that path yet. A missing folder is created (owned by root); one that holds only empty folders, such as mount points you made ready, is fine. A folder with files, a file, or a system path (`/etc`, `/var/lib/docker`, the Docker socket) can't be copied, and the dialog says why.
+  - The old folder stays on the old host as a backup; delete it there yourself when you no longer need it. If the move fails, what reached the new host is deleted again.
+  - Sizes aren't measured beforehand, so the room check doesn't count folders. Both hosts need an agent from this version or later; with an older one, folders are listed but can't be ticked.
 - **Volumes that keep their data elsewhere** (NFS, CIFS, other drivers) aren't copied: the new host must already have a volume of that name.
 - **Volumes other containers also use** are copied, and the others keep using the old host's copy, which then isn't offered for deletion.
 - **Networks**: Docker's own (`bridge`, `host`, `none`) are used as they are. Other networks the new host already has are joined. A missing bridge network is created with the same settings (and the same address range only if the container has a fixed IP). Other missing networks (overlay, macvlan) block the move: create them on the new host first.

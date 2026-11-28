@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/prezmc/tainerhub/internal/wire"
@@ -44,6 +45,9 @@ func (t *transferRunner) run(ctx context.Context, c wire.TransferCommand) (wire.
 	}
 	if c.Item.Kind == wire.TransferStackDir && t.stacksDir == "" {
 		return wire.TransferResult{}, errors.New("stacks aren't set up on this host")
+	}
+	if _, ok := t.docker.(HostDirs); c.Item.Kind == wire.TransferHostDir && !ok {
+		return wire.TransferResult{}, errors.New("this agent can't copy host folders")
 	}
 	if c.Role == wire.TransferSend {
 		return t.send(ctx, c)
@@ -75,6 +79,15 @@ func (t *transferRunner) send(ctx context.Context, c wire.TransferCommand) (wire
 			return wire.TransferResult{}, fmt.Errorf("the stack folder %s doesn't exist on this host", dir)
 		}
 		m.Bind = dir
+	case wire.TransferHostDir:
+		st, err := t.docker.(HostDirs).StatHostDir(ctx, c.Item.Name)
+		if err != nil {
+			return wire.TransferResult{}, err
+		}
+		if !st.Exists || !st.Dir {
+			return wire.TransferResult{}, fmt.Errorf("the folder %s doesn't exist on this host", c.Item.Name)
+		}
+		m.HostDir = c.Item.Name
 	}
 	helper, cleanup, err := t.helper(ctx, m)
 	if err != nil {
@@ -93,7 +106,14 @@ func (t *transferRunner) send(ctx context.Context, c wire.TransferCommand) (wire
 	pr, pw := io.Pipe()
 	files := make(chan int, 1)
 	go func() {
-		n, err := filterTar(src, pw, c.Item.Kind == wire.TransferStackDir)
+		var skip []string
+		switch c.Item.Kind {
+		case wire.TransferStackDir:
+			skip = []string{stagingDir} // the stack folder's own staging folder
+		case wire.TransferHostDir:
+			skip = c.Item.Exclude
+		}
+		n, err := filterTar(src, pw, skip)
 		files <- n
 		_ = pw.CloseWithError(err)
 	}()
@@ -167,6 +187,32 @@ func (t *transferRunner) receive(ctx context.Context, c wire.TransferCommand) (r
 		finish = func() error {
 			_ = os.Remove(final) // an empty folder left from before
 			return os.Rename(incoming, final)
+		}
+	case wire.TransferHostDir:
+		hd := t.docker.(HostDirs)
+		p := c.Item.Name
+		st, err := hd.StatHostDir(ctx, p)
+		if err != nil {
+			return res, err
+		}
+		switch {
+		case st.Exists && !st.Dir:
+			return res, fmt.Errorf("%s already exists on this host and isn't a folder", p)
+		case st.Exists && !st.Empty:
+			return res, fmt.Errorf("the folder %s already has files on this host", p)
+		case !st.Exists:
+			if err := hd.MakeHostDir(ctx, p); err != nil {
+				return res, fmt.Errorf("create %s: %w", p, err)
+			}
+		}
+		received.add(p) // the hub may ask to clear it if the move fails later
+		m.HostDir = p
+		undo = func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			defer cancel()
+			if err := hd.ClearHostDir(ctx, p); err != nil {
+				t.warn("couldn't remove a partly copied folder; delete what's in it by hand", "path", p, "err", err)
+			}
 		}
 	}
 	defer func() {
@@ -316,13 +362,15 @@ func checkTar(r io.Reader, w io.Writer) (int, error) {
 	})
 }
 
-// filterTar is checkTar for the sending side; with skipStaging it also leaves
-// out the stack folder's own staging folder.
-func filterTar(r io.Reader, w io.Writer, skipStaging bool) (int, error) {
-	staging := wire.TransferRoot + "/" + stagingDir
+// filterTar is checkTar for the sending side. It also leaves out the
+// subfolders in skip (relative to the data), with everything in them.
+func filterTar(r io.Reader, w io.Writer, skip []string) (int, error) {
 	return copyTar(r, w, func(h *tar.Header) (bool, error) {
-		if skipStaging && (h.Name == staging || strings.HasPrefix(h.Name, staging+"/")) {
-			return false, nil
+		name := strings.TrimSuffix(h.Name, "/")
+		for _, s := range skip {
+			if s = wire.TransferRoot + "/" + s; name == s || strings.HasPrefix(name, s+"/") {
+				return false, nil
+			}
 		}
 		if h.Typeflag == tar.TypeLink {
 			if _, err := entryName(h.Linkname); err != nil {
@@ -454,4 +502,26 @@ func hubError(resp *http.Response) error {
 		msg = resp.Status
 	}
 	return fmt.Errorf("hub: %s", msg)
+}
+
+// received remembers the host folders this agent received in a transfer
+// since it started: OpHostDirClear only clears those, so a move that fails
+// after the copy can be undone, but no other folder can be emptied that way.
+var received = receivedDirs{m: map[string]bool{}}
+
+type receivedDirs struct {
+	mu sync.Mutex
+	m  map[string]bool
+}
+
+func (r *receivedDirs) add(p string) {
+	r.mu.Lock()
+	r.m[p] = true
+	r.mu.Unlock()
+}
+
+func (r *receivedDirs) has(p string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.m[p]
 }

@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRightLeft } from 'lucide-react'
-import { api, ApiError, bytes, errorText, type Container, type MoveReport, type StackMove } from '../api'
-import { Button, ErrorNote, Modal } from '../ui'
+import { api, ApiError, bytes, errorText, type Container, type MoveFolder, type MoveReport, type StackMove } from '../api'
+import { Button, ErrorNote, Input, Modal } from '../ui'
+import { excludeList } from '../movefolders'
 import { useFleet } from '../fleet'
 import { ownContainer } from '../own'
 import { usePlacement } from '../placement'
@@ -18,6 +19,8 @@ export function MoveContainerDialog({ c, onClose }: { c: Container; onClose: () 
   const [to, setTo] = useState('')
   const [ack, setAck] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Host folders to copy, by path, with the subfolders to leave out as typed.
+  const [folders, setFolders] = useState<Record<string, string>>({})
   const openJob = useOpenJob()
   const qc = useQueryClient()
   const others = (placement.data?.hosts ?? []).filter((p) => !p.current)
@@ -27,7 +30,10 @@ export function MoveContainerDialog({ c, onClose }: { c: Container; onClose: () 
       if (best) setTo(best.hostId)
     }
   }, [placement.data]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => setAck(false), [to])
+  useEffect(() => {
+    setAck(false)
+    setFolders({})
+  }, [to])
 
   const base = `/api/hosts/${c.hostId}/containers/${encodeURIComponent(c.id)}/move`
   const check = useQuery({
@@ -38,8 +44,19 @@ export function MoveContainerDialog({ c, onClose }: { c: Container; onClose: () 
     retry: false,
   })
   const rep = check.data
+  const chosen = Object.keys(folders).filter((p) => rep?.folders?.some((f) => f.path === p && f.copyable))
+  // The report as it will run: chosen folders are copied, the rest confirmed.
+  const shown = rep && {
+    ...rep,
+    confirm: rep.confirm.filter((p) => !chosen.includes(p)),
+    copy: [...rep.copy, ...chosen.map((p) => ({ kind: 'hostdir' as const, name: p, size: -1 }))],
+  }
   const move = useMutation({
-    mutationFn: () => api<{ jobId: string }>(base, { method: 'POST', body: { hostId: to, outside: rep?.confirm ?? [] } }),
+    mutationFn: () =>
+      api<{ jobId: string }>(base, {
+        method: 'POST',
+        body: { hostId: to, outside: shown?.confirm ?? [], folders: chosen.map((p) => ({ path: p, exclude: excludeList(folders[p]) })) },
+      }),
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ['container-moves'] })
       openJob(res.jobId)
@@ -53,7 +70,7 @@ export function MoveContainerDialog({ c, onClose }: { c: Container; onClose: () 
       setError(errorText(e))
     },
   })
-  const ready = rep && rep.blockers.length === 0 && (rep.confirm.length === 0 || ack)
+  const ready = shown && shown.blockers.length === 0 && (shown.confirm.length === 0 || ack)
   const est = rep && rep.running ? duration(rep.totalBytes / COPY_BYTES_PER_SEC + 20) : null
 
   return (
@@ -80,7 +97,19 @@ export function MoveContainerDialog({ c, onClose }: { c: Container; onClose: () 
             <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-100/50">What happens</h3>
             {check.isFetching && !rep && <p className="text-xs text-ink-100/50">Checking both hosts…</p>}
             {check.isError && <ErrorNote error={errorText(check.error)} />}
-            {rep && <Report rep={rep} ack={ack} setAck={setAck} est={est} />}
+            {rep && rep.blockers.length === 0 && (rep.folders ?? []).length > 0 && (
+              <Folders
+                list={rep.folders!}
+                toName={rep.toName}
+                fromName={rep.fromName}
+                chosen={folders}
+                set={(next) => {
+                  setFolders(next)
+                  setAck(false)
+                }}
+              />
+            )}
+            {shown && <Report rep={shown} ack={ack} setAck={setAck} est={est} />}
           </div>
         )}
 
@@ -124,6 +153,57 @@ export function ContainerMoveNotes({ c }: { c: Container }) {
       {shown.map((m) => (
         <MoveNote key={m.id} m={m} hosts={hosts} refresh={['container-moves']} />
       ))}
+    </div>
+  )
+}
+
+/** The host folders a container mounts: tick one to copy it, and name subfolders to leave out (a cache, say). */
+function Folders({ list, toName, fromName, chosen, set }: { list: MoveFolder[]; toName: string; fromName: string; chosen: Record<string, string>; set: (v: Record<string, string>) => void }) {
+  return (
+    <div className="space-y-2 rounded-[3px] bg-white/[0.03] p-3 text-xs ring-1 ring-inset ring-white/[0.08]">
+      <p className="font-medium text-white">Host folders</p>
+      <p className="text-ink-100/60">
+        Copy a folder to {toName} along with the container, or leave it for {toName} to have its own copy. A share mounted inside a folder isn't copied: mount it on {toName} too. Copied folders stay on {fromName} as a backup.
+      </p>
+      {list.map((f) => {
+        const on = f.path in chosen
+        return (
+          <div key={f.path} className="space-y-1.5 border-t border-white/[0.06] pt-2 first-of-type:border-0">
+            <label className={f.copyable ? 'flex items-start gap-2.5' : 'flex items-start gap-2.5 opacity-60'}>
+              <input
+                type="checkbox"
+                disabled={!f.copyable}
+                checked={on}
+                onChange={(e) => {
+                  const next = { ...chosen }
+                  if (e.target.checked) next[f.path] = ''
+                  else delete next[f.path]
+                  set(next)
+                }}
+                className="mt-0.5 accent-lime-400"
+              />
+              <span className="min-w-0">
+                <span className="mono block break-all text-ink-100/90">{f.path}</span>
+                <span className="block text-ink-100/50">
+                  {f.copyable ? (f.ready ? `Copy it into the empty folder on ${toName}.` : `Copy it to ${toName}.`) : f.reason}
+                </span>
+              </span>
+            </label>
+            {on && (
+              <div className="pl-6">
+                <Input
+                  value={chosen[f.path]}
+                  onChange={(e) => set({ ...chosen, [f.path]: e.target.value })}
+                  placeholder="cache, logs/old"
+                  aria-label={`Subfolders of ${f.path} to leave out`}
+                  hint="Leave out (optional): subfolders inside it, separated by commas, such as a cache the app rebuilds."
+                  className="mono"
+                />
+              </div>
+            )}
+          </div>
+        )
+      })}
     </div>
   )
 }

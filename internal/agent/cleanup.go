@@ -68,31 +68,45 @@ func fillVolumes(in *wire.StackInspect, vols map[string]VolumeUsage) {
 // RunCleanup deletes everything inside a host folder by running a helper
 // container (the agent's image, `tainerhub-agent rm-helper`) with the folder
 // mounted. Unlike the agent, the helper keeps Docker's default capabilities,
-// so it can delete files that belong to other users.
+// so it can delete files that belong to other users. Filesystems mounted
+// inside the folder (a network share, say) aren't mounted in the helper, so
+// their files are never touched.
 func (d *SocketDocker) RunCleanup(ctx context.Context, hostPath string) error {
+	return d.runHelper(ctx, []helperMount{hostDirMount(hostPath)}, nil, "/tainerhub-agent", "rm-helper")
+}
+
+// runHelper runs a helper container from the agent's image with the given
+// mounts and legacy binds, waits for it and removes it.
+func (d *SocketDocker) runHelper(ctx context.Context, mounts []helperMount, binds []string, entrypoint ...string) error {
 	image, err := d.HelperImage(ctx)
 	if err != nil {
 		return err
 	}
+	hc := map[string]any{
+		"NetworkMode": "none",
+		"SecurityOpt": []string{"no-new-privileges:true"},
+	}
+	if len(mounts) > 0 {
+		hc["Mounts"] = mounts
+	}
+	if len(binds) > 0 {
+		hc["Binds"] = binds
+	}
 	body := map[string]any{
 		"Image":           image,
-		"Entrypoint":      []string{"/tainerhub-agent", "rm-helper"},
+		"Entrypoint":      entrypoint,
 		"Labels":          map[string]string{helperLabel: "cleanup"},
 		"NetworkDisabled": true,
-		"HostConfig": map[string]any{
-			"Mounts":      []map[string]string{{"Type": "bind", "Source": hostPath, "Target": "/" + wire.TransferRoot}},
-			"NetworkMode": "none",
-			"SecurityOpt": []string{"no-new-privileges:true"},
-		},
+		"HostConfig":      hc,
 	}
 	resp, err := d.doBody(ctx, http.MethodPost, "/containers/create", nil, body)
 	if err != nil {
-		return fmt.Errorf("create cleanup helper: %w", err)
+		return fmt.Errorf("create helper: %w", err)
 	}
 	var created struct{ Id string }
 	err = jsonDecode(resp, &created)
 	if err != nil || created.Id == "" {
-		return fmt.Errorf("create cleanup helper: %v", err)
+		return fmt.Errorf("create helper: %v", err)
 	}
 	id := created.Id
 	defer func() {
@@ -101,13 +115,13 @@ func (d *SocketDocker) RunCleanup(ctx context.Context, hostPath string) error {
 		_ = d.RemoveContainer(ctx, id)
 	}()
 	if resp, err := d.do(ctx, http.MethodPost, "/containers/"+id+"/start", nil); err != nil {
-		return fmt.Errorf("start cleanup helper: %w", err)
+		return fmt.Errorf("start helper: %w", err)
 	} else {
 		resp.Body.Close()
 	}
 	resp, err = d.do(ctx, http.MethodPost, "/containers/"+id+"/wait", nil)
 	if err != nil {
-		return fmt.Errorf("wait for cleanup helper: %w", err)
+		return fmt.Errorf("wait for helper: %w", err)
 	}
 	var waited struct {
 		StatusCode int
@@ -117,7 +131,7 @@ func (d *SocketDocker) RunCleanup(ctx context.Context, hostPath string) error {
 		return err
 	}
 	if waited.StatusCode != 0 {
-		return fmt.Errorf("cleanup helper exited with code %d", waited.StatusCode)
+		return fmt.Errorf("helper exited with code %d", waited.StatusCode)
 	}
 	return nil
 }
