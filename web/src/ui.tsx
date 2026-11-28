@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useId,
   useRef,
   useState,
@@ -592,9 +593,16 @@ export type MenuTriggerProps = { 'aria-haspopup': 'menu'; 'aria-expanded': boole
 
 export function Menu({ trigger, items }: { trigger: (toggle: () => void, props: MenuTriggerProps) => ReactNode; items: MenuItem[] }) {
   const [open, setOpen] = useState(false)
+  // The menu hangs left from its button; one near the screen's left edge
+  // (a wrapped toolbar on a phone) would run off it, so it hangs right instead.
+  const [leftAligned, setLeftAligned] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const id = useId()
+  useLayoutEffect(() => {
+    if (!open) return setLeftAligned(false)
+    if (!leftAligned && (list.current?.getBoundingClientRect().left ?? 0) < 8) setLeftAligned(true)
+  }, [open, leftAligned])
   const triggerEl = () => ref.current?.querySelector<HTMLElement>('[aria-haspopup]') ?? null
   const close = useCallback((refocus: boolean) => {
     setOpen(false)
@@ -631,8 +639,9 @@ export function Menu({ trigger, items }: { trigger: (toggle: () => void, props: 
           role="menu"
           onKeyDown={onKey}
           className={cx(
-            'absolute right-0 top-9 z-40 max-h-[70vh] overflow-y-auto rounded-[3px] bg-panel p-1 shadow-2xl shadow-black/50 ring-1 ring-line animate-[pop_120ms_ease-out]',
+            'absolute top-9 z-40 max-h-[70vh] overflow-y-auto rounded-[3px] bg-panel p-1 shadow-2xl shadow-black/50 ring-1 ring-line animate-[pop_120ms_ease-out]',
             items.some((i) => i.description) ? 'w-80 max-w-[calc(100vw-2rem)]' : 'min-w-44',
+            leftAligned ? 'left-0' : 'right-0',
           )}
         >
           {items
