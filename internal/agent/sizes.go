@@ -61,10 +61,11 @@ type dfReport struct {
 		}
 	}
 	Volumes []struct {
-		Name      string
-		Driver    string
-		Options   map[string]string
-		UsageData *struct {
+		Name       string
+		Driver     string
+		Mountpoint string
+		Options    map[string]string
+		UsageData  *struct {
 			Size int64 // -1 when Docker didn't measure it
 		}
 	}
@@ -83,6 +84,9 @@ func dfSizes(r dfReport, at time.Time) map[string]wire.ContainerSize {
 		case v.UsageData != nil && v.UsageData.Size >= 0:
 			n := v.UsageData.Size
 			vs.Bytes = &n
+		}
+		if !vs.Network {
+			vs.Path = v.Mountpoint // a share's mount point says nothing useful
 		}
 		vols[v.Name] = vs
 	}

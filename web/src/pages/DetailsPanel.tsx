@@ -411,6 +411,11 @@ function StorageBreakdown({ c, operator }: { c: Container; operator: boolean }) 
             </span>
             <span className={cx('mono', r.network ? 'text-ink-100/50' : 'text-white')}>{r.text}</span>
             {r.at ? <span className="w-full text-right text-ink-100/40 sm:w-auto">{r.network ? 'checked' : 'measured'} {agoUnix(r.at)}</span> : null}
+            {r.path && (
+              <span className="mono w-full break-all pl-3 text-ink-100/40" title="Where Docker keeps this volume's files on the host">
+                {r.path}
+              </span>
+            )}
             {r.notes.map((n) => (
               <span key={n} className="w-full text-ink-100/50">
                 {n}

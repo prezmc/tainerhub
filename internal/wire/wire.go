@@ -211,6 +211,9 @@ type ContainerSize struct {
 // VolumeSize is a Docker volume a container mounts, and its size.
 type VolumeSize struct {
 	Name string `json:"name"`
+	// Path is where Docker keeps its files on the host
+	// (/var/lib/docker/volumes/<name>/_data by default).
+	Path string `json:"path,omitempty"`
 	// Bytes is nil when Docker didn't measure it, or it's a network share.
 	Bytes *int64 `json:"bytes,omitempty"`
 	// Network: it mounts a network share (or uses another driver), so its

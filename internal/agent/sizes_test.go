@@ -39,7 +39,7 @@ func TestRefreshSizes(t *testing.T) {
 				{"Id":"c2","SizeRw":0,"Mounts":[{"Type":"volume","Name":"data"},{"Type":"volume","Name":"nas"},{"Type":"volume","Name":"unmeasured"},{"Type":"volume","Name":"plugin"}]}
 			],
 			"Volumes":[
-				{"Name":"data","Driver":"local","UsageData":{"Size":1000000,"RefCount":2}},
+				{"Name":"data","Driver":"local","Mountpoint":"/var/lib/docker/volumes/data/_data","UsageData":{"Size":1000000,"RefCount":2}},
 				{"Name":"nas","Driver":"local","Options":{"type":"nfs","o":"addr=192.0.2.1","device":":/export"},"UsageData":{"Size":99999999}},
 				{"Name":"unmeasured","Driver":"local","UsageData":{"Size":-1}},
 				{"Name":"plugin","Driver":"someplugin","UsageData":{"Size":5}}
@@ -126,6 +126,11 @@ func TestRefreshSizes(t *testing.T) {
 			}
 		}
 		want := map[string]string{"data": "1000000", "nas": "network", "unmeasured": "unknown", "plugin": "network"}
+		for _, v := range c.Size.VolumeList {
+			if want := map[string]string{"data": "/var/lib/docker/volumes/data/_data"}[v.Name]; v.Path != want {
+				t.Errorf("%s path %q, want %q", v.Name, v.Path, want)
+			}
+		}
 		if fmt.Sprint(got) != fmt.Sprint(want) {
 			t.Errorf("volume list %v, want %v", got, want)
 		}

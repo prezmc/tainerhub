@@ -158,7 +158,7 @@ Click a container's name, or **More actions → Details**, to open the details p
 - **Live CPU and memory**.
 - **Storage**: the disk space the container uses, for example **13 GB**, with a line for every part of it, biggest first, so the lines add up to the total ("Written by the container 1.0 GB", "volume clickhouse_data 12 GB", "/root/app/init 8.2 KB"). The parts are:
   - the container's own writable layer (what it wrote outside its volumes and folders, not the image),
-  - each Docker volume it mounts, by name (unnamed ones by their short ID); a network share volume says **network share** and isn't counted,
+  - each Docker volume it mounts, by name (unnamed ones by their short ID), with the folder where Docker keeps its files on the host (`/var/lib/docker/volumes/<name>/_data` by default); a network share volume says **network share** and isn't counted,
   - the host folders it bind-mounts (`-v /opt/app:/data`), listed one by one with their size and **when each was last measured**. Only this host's own disk counts:
     - a folder that is itself on a network share (SMB/CIFS, NFS, SSHFS and the like) shows **network share (cifs)** and isn't measured, and its bind mount under **Mounts** gets a **network share** badge;
     - a share or another disk mounted inside a folder is named under it ("A network share (nfs4) is mounted at media: not counted").

@@ -17,6 +17,8 @@ export interface ContainerSize {
 /** A Docker volume a container mounts. */
 export interface VolumeSize {
   name: string
+  /** Where Docker keeps its files on the host. */
+  path?: string
   /** Missing when Docker didn't measure it, or it's a network share. */
   bytes?: number
   /** It mounts a network share (or another driver): not on this host's disk, not counted. */
@@ -109,6 +111,8 @@ export interface StorageRow {
   at?: number
   notes: string[]
   network?: boolean
+  /** A volume's folder on the host. */
+  path?: string
 }
 
 /** A volume's name as shown: unnamed (anonymous) ones by their short ID. */
@@ -134,6 +138,7 @@ export function storageRows(s: ContainerSize): StorageRow[] {
           bytes: v.bytes ?? 0,
           notes: v.network ? ["Its files aren't on this host's disk: not counted."] : [],
           network: v.network,
+          path: v.path,
         }))
         .sort(desc),
     )

@@ -77,7 +77,7 @@ test('the breakdown adds up to the total', () => {
     at: 1,
     volume_list: [
       { name: 'small', bytes: 1_000_000_000 },
-      { name: 'clickhouse_data', bytes: 11_000_000_000 },
+      { name: 'clickhouse_data', bytes: 11_000_000_000, path: '/var/lib/docker/volumes/clickhouse_data/_data' },
       { name: 'nas', network: true },
       { name: 'a'.repeat(64) },
     ],
@@ -96,6 +96,7 @@ test('the breakdown adds up to the total', () => {
     ],
   )
   assert.equal(rows.reduce((a, r) => a + r.bytes, 0), storageOf({ size: s }))
+  assert.equal(rows[1].path, '/var/lib/docker/volumes/clickhouse_data/_data')
   // Older agents send only the volumes' total: one line for it.
   assert.deepEqual(storageRows({ rw: 5, volumes: 7, at: 1 }).map((r) => r.label), ['Written by the container', 'Volumes'])
 })
