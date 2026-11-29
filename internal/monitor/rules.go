@@ -112,9 +112,8 @@ func (m *Monitor) Check(ctx context.Context) {
 		}
 		m.seen[h.ID] = heard
 		if r.Offline.On {
-			// Back once it has stayed connected a couple of minutes, so a
-			// flaky link doesn't send a message pair every time.
-			use(finding{rule: "offline", hostID: h.ID, host: h.Name, cond: clear, ended: a.ConnectedAt, clearIn: 2 * time.Minute})
+			// Back as soon as it reconnects.
+			use(finding{rule: "offline", hostID: h.ID, host: h.Name, cond: clear, ended: a.ConnectedAt})
 		}
 		if st.Hello != nil && st.Hello.MemTotal > 0 {
 			m.memTotal[h.ID] = st.Hello.MemTotal

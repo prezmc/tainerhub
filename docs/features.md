@@ -703,7 +703,7 @@ To keep the noise down:
 
 - An alert is **one incident** from when the problem starts until it clears: one message when it starts, one when it clears, nothing in between.
 - A problem that clears and **comes back within 30 minutes** reopens the same incident, with a new message (you were told it was over).
-- **Host offline** counts from the last time the hub heard from the agent (agents check in every 20 seconds), so the alert comes 5 minutes after a server goes quiet, even one switched off without closing its connection. It counts as back once the agent has stayed connected for 2 minutes.
+- **Host offline** counts from the last time the hub heard from the agent (agents check in every 20 seconds), so the alert comes 5 minutes after a server goes quiet, even one switched off without closing its connection. It clears as soon as the agent reconnects.
 - Most alerts clear only once the problem is clearly gone (for example a disk alert set at 10% clears at 12% free), so a value hovering at the line doesn't flap.
 - No **Host offline** alerts for 10 minutes after the hub restarts (or is updated), while agents reconnect. A host that never connected isn't reported.
 - While a host is offline, its containers' alerts stay as they were: nothing is known about them.

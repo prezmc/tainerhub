@@ -154,13 +154,24 @@ func (m *Monitor) Run(ctx context.Context) {
 	defer t.Stop()
 	lastRollup := time.Time{}
 	lastPurge := time.Time{}
+	hosts := m.connectedHosts()
 	for {
+		changed := m.Reg.Changed() // subscribe before comparing, so no change is missed
 		select {
 		case <-ctx.Done():
 			m.flush(context.WithoutCancel(ctx), true)
 			return
+		case <-changed:
+			// A host connecting clears its "offline" alert now, not at the
+			// next check. Other changes (snapshots) wait for the tick.
+			if now := m.connectedHosts(); now != hosts {
+				hosts = now
+				m.Check(ctx)
+			}
+			continue
 		case <-t.C:
 		}
+		hosts = m.connectedHosts()
 		now := m.clock()
 		m.flush(ctx, false)
 		if now.Sub(lastRollup) >= time.Hour || (lastRollup.Hour() != now.Hour() && now.Minute() >= 2) {
@@ -179,6 +190,17 @@ func (m *Monitor) Run(ctx context.Context) {
 		}
 		m.Check(ctx)
 	}
+}
+
+// connectedHosts lists the hosts with an agent connected, as one string to
+// compare.
+func (m *Monitor) connectedHosts() string {
+	var b strings.Builder
+	for _, a := range m.Reg.All() {
+		b.WriteString(a.HostID)
+		b.WriteByte(',')
+	}
+	return b.String()
 }
 
 // RulesNow returns the current rules (loading them the first time).

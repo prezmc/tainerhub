@@ -302,12 +302,12 @@ func TestOfflineCountsFromLastMessage(t *testing.T) {
 	if len(is) != 1 || !is[0].OpenedAt.Equal(off) || len(ms) != 1 {
 		t.Fatalf("%+v %+v", is, ms)
 	}
-	// Back: cleared once it has stayed connected 2 minutes; off again
-	// soon after: a new message, since it was said to be back.
+	// Back: cleared at once; off again soon after: a new message, since it
+	// was said to be back.
 	a = x.connect(hostA)
 	back := x.now
 	x.m.heard = func(*registry.Agent) time.Time { return x.now }
-	x.advance(2*time.Minute + TickEvery)
+	x.advance(TickEvery)
 	if is = x.incidents(); is[0].ResolvedAt == nil || is[0].ResolvedAt.Sub(back) > TickEvery {
 		t.Fatalf("not cleared, or wrong end: %+v", is[0])
 	}
@@ -332,11 +332,7 @@ func TestOfflineWaitsForGraceAndClears(t *testing.T) {
 		t.Fatalf("incidents %+v", is)
 	}
 	x.connect(hostA)
-	x.advance(time.Minute)
-	if is = x.incidents(); is[0].ResolvedAt != nil {
-		t.Fatal("cleared before staying connected 2 minutes")
-	}
-	x.advance(time.Minute + TickEvery)
+	x.advance(TickEvery)
 	if is = x.incidents(); is[0].ResolvedAt == nil {
 		t.Fatal("reconnecting didn't clear it")
 	}
@@ -763,4 +759,32 @@ func TestSendErrorsHideTheURL(t *testing.T) {
 	if strings.Join(got, ",") != "/moved,/ok,/s3cret-path" {
 		t.Errorf("requests %v (redirects mustn't be followed)", got)
 	}
+}
+
+// A host reconnecting clears its offline alert straight away, not at the
+// next 30-second check.
+func TestReconnectClearsAtOnce(t *testing.T) {
+	db := newMemStore()
+	seen := time.Now().Add(-time.Hour)
+	db.hosts = []store.Host{{ID: hostA, Name: "nas", EnrolledAt: &seen, LastSeenAt: &seen}}
+	opened := time.Now().Add(-10 * time.Minute)
+	db.incidents = []*store.Incident{{ID: 1, Rule: "offline", Key: incidentKey("offline", hostA, ""), Severity: "problem", HostID: hostA, Host: "nas", Title: "nas is offline", OpenedAt: opened, UpdatedAt: opened}}
+	reg := registry.New()
+	m := &Monitor{DB: db, Reg: reg, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go m.Run(ctx)
+	time.Sleep(50 * time.Millisecond)
+	reg.Attach(hostA, "nas", func() {})
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		db.mu.Lock()
+		done := db.incidents[0].ResolvedAt != nil
+		db.mu.Unlock()
+		if done {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("still open 3 s after the agent reconnected")
 }
