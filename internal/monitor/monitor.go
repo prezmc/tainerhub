@@ -95,6 +95,7 @@ type Monitor struct {
 	pending  map[string]time.Time       // condition true since (not open yet)
 	clearing map[string]time.Time       // open incident's condition false since
 	state    map[string]string          // host/container: last state seen
+	seen     map[string]time.Time       // host: last check that found its agent connected
 	dies     map[string][]time.Time     // host/container: recent "die" events
 	ooms     map[string]time.Time       // host/container: last "oom" event
 	lows     map[string]map[string]int64
@@ -127,6 +128,7 @@ func (m *Monitor) init() {
 	m.pending = map[string]time.Time{}
 	m.clearing = map[string]time.Time{}
 	m.state = map[string]string{}
+	m.seen = map[string]time.Time{}
 	m.dies = map[string][]time.Time{}
 	m.ooms = map[string]time.Time{}
 	m.fcast = map[string]*forecast{}

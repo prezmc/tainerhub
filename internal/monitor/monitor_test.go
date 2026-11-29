@@ -307,6 +307,27 @@ func TestOfflineWaitsForGraceAndClears(t *testing.T) {
 	}
 }
 
+// The hosts table's last-seen time is from when the agent connected,
+// hours ago: going offline must still wait the rule's minutes, and say
+// how long it's really been.
+func TestOfflineCountsFromLastSeenConnected(t *testing.T) {
+	x := newRig(t)
+	tenHours := x.now.Add(-10 * time.Hour)
+	x.db.hosts[0].LastSeenAt = &tenHours
+	a := x.connect(hostA)
+	x.advance(StartGrace + time.Minute)
+	x.reg.Detach(a)
+	x.advance(4 * time.Minute)
+	if len(x.incidents()) != 0 {
+		t.Fatal("offline alert before 5 minutes")
+	}
+	x.advance(2 * time.Minute)
+	is := x.incidents()
+	if len(is) != 1 || !strings.Contains(is[0].Detail, "for 5 minutes") {
+		t.Fatalf("%+v", is)
+	}
+}
+
 func TestNeverConnectedHostIsNotOffline(t *testing.T) {
 	x := newRig(t)
 	x.db.hosts[0].EnrolledAt, x.db.hosts[0].LastSeenAt = nil, nil

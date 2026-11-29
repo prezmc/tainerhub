@@ -99,6 +99,7 @@ func (m *Monitor) Check(ctx context.Context) {
 			continue
 		}
 		connected[h.ID] = true
+		m.seen[h.ID] = now
 		if r.Offline.On {
 			use(finding{rule: "offline", hostID: h.ID, host: h.Name, cond: clear})
 		}
@@ -186,7 +187,15 @@ func (m *Monitor) offline(h store.Host, r Rules, now time.Time) finding {
 		f.cond = hold // never connected: nothing to miss
 		return f
 	}
-	since := *h.LastSeenAt
+	// The hosts table's time is written when an agent connects and after
+	// it disconnects (and the list here is read every few minutes), so
+	// while it was connected it's hours old: the last check that found it
+	// connected is the better time.
+	seen := *h.LastSeenAt
+	if t := m.seen[h.ID]; t.After(seen) {
+		seen = t
+	}
+	since := seen
 	if since.Before(m.started) {
 		// It may have been fine while the hub was down; count from the start.
 		since = m.started
@@ -200,7 +209,7 @@ func (m *Monitor) offline(h store.Host, r Rules, now time.Time) finding {
 		f.cond = active
 	}
 	f.title = h.Name + " is offline"
-	f.detail = "TainerHub hasn't heard from its agent for " + human(now.Sub(*h.LastSeenAt)) + "."
+	f.detail = "TainerHub hasn't heard from its agent for " + human(now.Sub(seen)) + "."
 	return f
 }
 
