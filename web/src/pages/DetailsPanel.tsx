@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowRightLeft, Clock, Cpu, Database, Eye, EyeOff, HardDrive, HeartPulse, Network, Play, Plug, RotateCw, ScrollText, Settings2, Square, SquareTerminal, Tag, Trash2, Variable, X, type LucideIcon } from 'lucide-react'
+import { ArrowRightLeft, ChartLine, Clock, Cpu, Database, Eye, EyeOff, HardDrive, HeartPulse, Network, Play, Plug, RotateCw, ScrollText, Settings2, Square, SquareTerminal, Tag, Trash2, Variable, X, type LucideIcon } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api, can, errorText, isStoppable, mem, timeAgo, type Container, type ContainerDetail, type Host } from '../api'
 import { addressText, loopback, portMappings } from '../ports'
@@ -13,6 +13,7 @@ import { Badge, Button, ErrorNote, IconButton, StatusDot, cx, toneOf, useLayer, 
 import { useMe } from './AppLayout'
 import { ContainerMoveNotes, MoveContainerDialog, movable } from './MoveContainer'
 import { ContainerAutoUpdate } from '../autoupdatesui'
+import { TrendCharts } from '../chart'
 import { bytes, folderNotes, folderText, storageIsPartial, storageOf, storageRows } from '../storage'
 
 /** Slide-over with everything Docker knows about one container. */
@@ -148,6 +149,9 @@ export function DetailsPanel({ container, onClose }: { container: Container; onC
         <div className="flex-1 space-y-4 overflow-y-auto p-6">
           {q.isPending && <p className="text-sm text-ink-100/60">Loading details…</p>}
           <ErrorNote error={q.isError ? errorText(q.error) : null} />
+          <Section icon={ChartLine} title="History" collapsible defaultOpen>
+            <TrendCharts hostId={container.hostId} container={container.name} />
+          </Section>
           {d && (
             <>
               <Section icon={Settings2} title="Overview">
@@ -274,8 +278,8 @@ function Gauge({ icon: Icon, label, value, pct }: { icon: LucideIcon; label: str
   )
 }
 
-function Section({ icon: Icon, title, right, children, collapsible }: { icon: LucideIcon; title: string; right?: ReactNode; children: ReactNode; collapsible?: boolean }) {
-  const [open, setOpen] = useState(!collapsible)
+function Section({ icon: Icon, title, right, children, collapsible, defaultOpen }: { icon: LucideIcon; title: string; right?: ReactNode; children: ReactNode; collapsible?: boolean; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(!collapsible || !!defaultOpen)
   return (
     <section className="rounded-md bg-white/[0.04] p-4 ring-1 ring-white/10">
       {/* The header's own controls (e.g. "Show values") sit beside the toggle,

@@ -580,7 +580,7 @@ func TestStreamsEndWhenScopeNarrows(t *testing.T) {
 }
 
 func TestScopedFleetFrameEncodesLikeTheFeed(t *testing.T) {
-	p := fleetPayload{Hosts: []hostView{}, Containers: []containerView{}, Activity: []registry.Activity{}}
+	p := fleetPayload{Hosts: []hostView{}, Containers: []containerView{}, Activity: []registry.Activity{}, Alerts: []store.Incident{}}
 	all, _ := json.Marshal(p)
 	frame := scopedFleetFrame(store.User{Scoped: true}, p)
 	if string(frame) != "event: fleet\ndata: "+string(all)+"\n\n" {

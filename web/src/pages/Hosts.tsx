@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Clock, Cpu, Ellipsis, KeyRound, Layers, MemoryStick, Pencil, Plus, Server, ShieldCheck, Trash2 } from 'lucide-react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ChartLine, Clock, Cpu, Ellipsis, KeyRound, Layers, MemoryStick, Pencil, Plus, Server, ShieldCheck, Trash2 } from 'lucide-react'
 import { api, bytes, can, errorText, hostAddress, stackProblem, timeAgo, type Host, type JoinTokenResponse } from '../api'
 import { Badge, Button, Card, CopyButton, EmptyState, ErrorNote, IconButton, Input, Menu, Modal, PageHeader, StatusDot, cx, useConfirm, useToast } from '../ui'
 import { useMe } from './AppLayout'
@@ -12,6 +12,8 @@ import { HostPortsButton } from './HostPorts'
 // Admins only: load the updates card when it's shown.
 const UpdatesCard = lazy(() => import('./Updates').then((m) => ({ default: m.UpdatesCard })))
 import { LoadBars } from '../placement'
+import { Sparkline, TrendCharts } from '../chart'
+import { freshness, type TrendSeries } from '../trends'
 import { directAlternative, joinCommand } from '../join'
 
 export function HostsPage() {
@@ -23,6 +25,8 @@ export function HostsPage() {
   // Adding, renaming and removing hosts is hub-wide: admins with every host.
   const hostsAdmin = hubAdmin(me.user)
   const hosts = useHostsQuery()
+  // Each host's last 2 days for the small charts (one request for all).
+  const trends = useQuery({ queryKey: ['host-trends'], queryFn: () => api<Record<string, TrendSeries>>('/api/trends/hosts?range=2d&points=96'), refetchInterval: 300000 })
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState('')
   // Agents dial the hub directly (not through a reverse proxy) on port 7443.
@@ -131,6 +135,7 @@ export function HostsPage() {
             <HostCard
               key={h.id}
               h={h}
+              trend={trends.data?.[h.id]}
               admin={hostsAdmin}
               onToken={() => openAdd(h)}
               onRemove={() => askRemove(h)}
@@ -219,7 +224,8 @@ export function HostsPage() {
   )
 }
 
-function HostCard({ h, admin, onToken, onRemove, onRename }: { h: Host; admin: boolean; onToken: () => void; onRemove: () => void; onRename: () => void }) {
+function HostCard({ h, trend, admin, onToken, onRemove, onRename }: { h: Host; trend?: TrendSeries; admin: boolean; onToken: () => void; onRemove: () => void; onRename: () => void }) {
+  const [history, setHistory] = useState(false)
   const stopped = h.containers - h.running
   const pct = h.containers ? Math.round((h.running / h.containers) * 100) : 0
   return (
@@ -285,6 +291,7 @@ function HostCard({ h, admin, onToken, onRemove, onRename }: { h: Host; admin: b
             <Fact icon={ShieldCheck} tint="text-emerald-400" label="Docker" value={h.hello.docker_version} />
           </dl>
           {h.load && <LoadBars load={h.load} memTotal={h.hello.mem_total} />}
+          <HostSparks h={h} trend={trend} onOpen={() => setHistory(true)} />
           {stackProblem(h) && (
             <p className="mt-4 flex items-start gap-2 rounded-[3px] bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-100 ring-1 ring-inset ring-amber-500/20">
               <Layers className="mt-0.5 size-3.5 shrink-0" />
@@ -298,7 +305,39 @@ function HostCard({ h, admin, onToken, onRemove, onRename }: { h: Host; admin: b
           {h.enrolledAt ? 'Agent offline. Check docker logs tainerhub-agent on this host.' : 'Run the agent with its join token to connect.'}
         </div>
       )}
+      {!h.online && h.enrolledAt && trend && <HostSparks h={h} trend={trend} onOpen={() => setHistory(true)} />}
+      <Modal open={history} onClose={() => setHistory(false)} title={`${h.name}: history`} wide>
+        {history && <TrendCharts hostId={h.id} />}
+      </Modal>
     </Card>
+  )
+}
+
+/** The last 2 days of CPU, memory and disk, and a button for the full charts. */
+function HostSparks({ h, trend, onOpen }: { h: Host; trend?: TrendSeries; onOpen: () => void }) {
+  return (
+    <div className="mt-4 border-t border-white/[0.06] pt-3">
+      <div className="flex items-center justify-between text-xs text-ink-100/50">
+        <span title={trend ? freshness(trend) : undefined}>Last 2 days</span>
+        <button onClick={onOpen} className="flex items-center gap-1 text-lime-300 hover:text-lime-200 hover:underline" aria-label={`${h.name}: history charts`}>
+          <ChartLine className="size-3.5" /> History
+        </button>
+      </div>
+      <div className="mt-1.5 grid grid-cols-3 gap-3 text-[10px] text-ink-100/50">
+        {(
+          [
+            ['cpu', 'CPU', true],
+            ['mem', 'Memory', false],
+            ['disk', 'Disk used', false],
+          ] as const
+        ).map(([m, label, percent]) => (
+          <div key={m} className="min-w-0">
+            <div>{label}</div>
+            <Sparkline s={trend} metric={m} percent={percent} label={`${h.name} ${label.toLowerCase()} over the last 2 days`} />
+          </div>
+        ))}
+      </div>
+    </div>
   )
 }
 

@@ -2,7 +2,7 @@
 
 A tour of every page in TainerHub.
 
-The menu across the top has **Overview**, **Containers**, **Stacks**, **Resources** and **Hosts** for everyone. Admins also see **Audit**, and admins with every host also see **Users** and **Settings**. Your account menu (the badge with your initials, top right) has **Account & sign-in** and **Sign out**.
+The menu across the top has **Overview**, **Containers**, **Stacks**, **Resources** and **Hosts** for everyone. Admins also see **Audit**, and admins with every host also see **Users** and **Settings**. The bell opens [Alerts](#alerts) and shows how many problems are open. Your account menu (the badge with your initials, top right) has **Account & sign-in** and **Sign out**.
 
 What you can do on each page depends on your role: see [Roles](#roles). Scripts can do the same through the API with an [API token](#api-tokens). On a phone, see [Phone layout](#phone-layout).
 
@@ -100,6 +100,7 @@ A volume or folder used by several containers counts for each. Measuring reads f
 
 Below that, the panel shows:
 
+- **History**: charts of the container's CPU, memory and storage. See [History charts](#history-charts).
 - **Overview**: image and image ID, when it was created and started (or exited), restart policy (with a warning if it's `no`), the command, and resource limits or the privileged flag when set.
 - **Health check**: current status and recent results, if the container has one.
 - **Ports**: each published port as host address and port → container port, for example `8080 → 80/tcp` (all addresses) or `127.0.0.1:9000 → 9000/udp` (this host only), with a link to open it. Exposed ports that aren't published come after. A stopped container shows the ports it will take when it starts.
@@ -579,6 +580,7 @@ One card per server, with the [update card](#update-card) above them for admins.
 - **N ports in use** (see below),
 - CPU cores, memory and Docker version,
 - bars for CPU and memory use (averaged over the last 15 minutes) and the disk where stacks are kept,
+- **Last 2 days**: small charts of CPU, memory and disk use. **History** opens the full [charts](#history-charts),
 - **Stacks unavailable** with the reason, if the agent can't run stacks.
 
 <img src="images/hosts-cards.png" width="900" alt="Host cards for nas, pi and server-1, each with running and stopped counts, ports in use, cores, memory, Docker version and bars for CPU, memory and disk use">
@@ -661,6 +663,74 @@ Switching takes effect at once and survives restarts. Use **Use Docker instead**
 
 Agents sample stats every 10 seconds while someone has TainerHub open, and once a minute otherwise.
 
+## History charts
+
+TainerHub keeps a history of each host's and container's use and draws it as charts: on each host card (**History**) and in a container's [details panel](#details-panel).
+
+- **Hosts**: CPU (share of all cores), memory in use, and space used on the disk with the stacks folder. A dashed line marks the disk's size.
+- **Containers**: CPU (% of one core, like `docker stats`), memory, and storage (what it wrote, its volumes and folders). A dashed line marks a memory limit when the container is close to it.
+
+Pick **2 days** (a point every 5 minutes), **30 days** (hourly) or **1 year** (daily). Hover or tap a chart for the value at that time and, for longer periods, the peak. The line above the charts says how fresh the data is, for example **up to date** or **updated 40 min ago**. A gap in a line means the host was offline or the container didn't exist.
+
+The history is built from the figures agents already send, so it adds no work on your servers. While nobody has TainerHub open, agents send a reading every 5 minutes, so a 5-minute point is one reading rather than an average. Containers are followed by name, so a container keeps its history when it's updated or recreated. Storage changes only when it's measured (every half hour).
+
+The hub keeps 5-minute points for 2 days, hourly points for 30 days and daily points for a year, in its database. For 10 hosts and 100 containers that's about 180,000 rows (roughly 30 MB), written in one batch every 5 minutes.
+
+## Alerts
+
+<img src="images/alerts.png" width="800" alt="The Alerts page: two open alerts, web-unhealthy on server-1 is unhealthy and crashy keeps restarting, and an earlier alert that cleared">
+
+The bell at the top opens **Alerts**: problems TainerHub noticed, open ones first, then what happened earlier (kept for 90 days). The bell shows how many are open. You see the alerts for the hosts you can see.
+
+TainerHub checks every 30 seconds, from what agents already send, for:
+
+| Alert | When | Default |
+| --- | --- | --- |
+| **Host offline** | TainerHub hasn't heard from a host's agent | for 5 minutes |
+| **Disk almost full** | little free space on the disk with the stacks folder | under 10% free, for 10 minutes |
+| **Disk filling up** | at the last 3 days' rate, the disk will be full soon | within 7 days |
+| **Host CPU busy** | CPU averaged over 15 minutes | over 90% |
+| **Host low on memory** | memory available, averaged over 15 minutes | under 10% |
+| **Restart loop** | a container stops 3 times in 10 minutes, or Docker keeps restarting it for 10 minutes | on |
+| **Unhealthy** | a container's health check keeps failing | for 5 minutes |
+| **Stopped unexpectedly** | a running container exits with an error code, and nobody stopped it through TainerHub | on |
+| **Storage growing fast** | a container's storage grows within 24 hours by | 10 GB, or doubles to over 5 GB |
+| **Near memory limit** | a container uses most of its memory limit for 15 minutes | over 90% |
+| **Update failed** | an [automatic update](#automatic-updates) fails or is rolled back, or updating an agent, Docker Engine or OS packages fails | on |
+| **Automatic update done** | a notice each time an automatic update replaces a container | off |
+
+To keep the noise down:
+
+- An alert is **one incident** from when the problem starts until it clears: one message when it starts, one when it clears, nothing in between.
+- A problem that clears and **comes back within 30 minutes** reopens the same incident, and messages about it starting go out at most **once an hour**.
+- Most alerts clear only once the problem is clearly gone (for example a disk alert set at 10% clears at 12% free), so a value hovering at the line doesn't flap.
+- No **Host offline** alerts for 10 minutes after the hub restarts, while agents reconnect. A host that never connected isn't reported.
+- While a host is offline, its containers' alerts stay as they were: nothing is known about them.
+- A container that's removed clears its alerts.
+
+**Update failed** has no way of clearing on its own until the next update works, so admins can click **Dismiss**. Unless dismissed, it closes by itself after 7 days.
+
+Alerts starting and clearing are recorded in the [audit log](#audit-log) (`alert.opened`, `alert.resolved`).
+
+### Where alerts go
+
+Admins with every host choose where alerts are sent, and which alerts to watch for, under **Settings → Alerts**. Click **Add channel**, pick the type, paste the address and click **Send test** to check it arrives:
+
+| Type | Address | Token |
+| --- | --- | --- |
+| **ntfy** | the topic, for example `https://ntfy.sh/my-servers` | optional: an access token (`tk_…`) or `user:password` |
+| **Gotify** | the server, for example `http://192.168.1.10:8080` | the application's token |
+| **Discord** | the channel's webhook URL | |
+| **Slack** | an incoming webhook URL (Mattermost's work too) | |
+| **Apprise** | an [Apprise API](https://github.com/caronc/apprise-api) `/notify/<key>` address, which reaches email, Telegram, Pushover, Matrix and many more | optional |
+| **Webhook (JSON)** | any URL; TainerHub posts `event` (`problem`, `recovery`, `info` or `test`), `title`, `message`, `rule`, `host`, `target`, `incidentId`, `url` and `at` | optional, sent as `Authorization: Bearer` |
+
+Untick **Also send a message when a problem clears** for problems only. The switch on each channel pauses it. Each channel shows when it last sent a message, or why the last try failed. A failed message is tried twice more (after 20 seconds and 2 minutes).
+
+Addresses and tokens often hold a secret (a Discord webhook URL is enough to post to the channel), so they're stored encrypted, like [registry logins](#private-registries), and never shown again: only the address's server is. Adding or changing a channel needs a [recent sign-in](#the-fresh-sign-in-rule). Messages link to TainerHub when HTTPS is set up (they use its public address).
+
+Under **What to watch**, switch alerts on or off and change their numbers, then click **Save rules**. Turning an alert off closes its open incidents without a message.
+
 ## Users and roles
 
 <img src="images/users.png" width="900" alt="The Users page: Alex (owner), Jordan (operator, all hosts) and Sam (viewer, limited to nas), a pending invite and three API tokens">
@@ -702,6 +772,7 @@ There are four roles. Each can do everything the one before it can.
 | New container | | | ✓ | ✓ |
 | Move stacks and standalone containers to another host | | | ✓ | ✓ |
 | Turn automatic updates on or off for a stack or container | | | ✓ | ✓ |
+| Dismiss an **Update failed** alert | | | ✓ | ✓ |
 | Delete and prune volumes; remove a container with its volumes | | | ✓ | ✓ |
 | Create [network share volumes](#network-shares-smb-and-nfs) and install the host's mount tools | | | ✓ | ✓ |
 | Open a terminal in a container | | | ✓ | ✓ |
@@ -710,7 +781,7 @@ There are four roles. Each can do everything the one before it can.
 | Add, rename and remove hosts; create join tokens | | | ✓ | ✓ |
 | Invite users, change roles and hosts, remove users (lower roles only) | | | ✓ | ✓ |
 | See and revoke API tokens of users with a lower role | | | ✓ | ✓ |
-| Settings: HTTPS, passkeys, automatic update window, registry logins | | | ✓ | ✓ |
+| Settings: HTTPS, passkeys, alerts, automatic update window, registry logins | | | ✓ | ✓ |
 | Manage admins | | | | ✓ |
 
 The owner is the account created at setup. There is one owner, and nobody else can change or remove it. These rules are enforced by the hub's API, not just hidden in the UI. To script TainerHub, see the [API guide](api.md).
@@ -729,6 +800,7 @@ For someone limited to some hosts:
 - **Their API tokens follow** the same hosts, and changes apply at once.
 - **Changes apply at once.** Log streams and terminals on a host they lose close within a minute.
 - **The audit log** shows them their own actions and entries about their hosts.
+- **Alerts and history charts** show only their hosts. Where alerts are sent is hub-wide, so channels get every host's alerts.
 
 **An admin limited to some hosts is a host admin.** On their hosts they can do everything an admin can: edit stacks, open terminals, delete volumes, move things between their hosts, and update the agent, Docker Engine and OS packages. Hub-wide things stay with admins who have every host: **Users**, **Settings**, everyone's API tokens, adding, renaming and removing hosts, and updating TainerHub itself.
 
@@ -753,7 +825,8 @@ It records, among other things:
 - TainerHub, Docker Engine and OS package updates, mount tools installed, and stats-source changes,
 - automatic update settings, opt-ins and every update they make,
 - users invited, joined, changed and removed, and API tokens created and revoked,
-- registry logins and HTTPS and sign-in settings.
+- registry logins and HTTPS and sign-in settings,
+- alerts starting and clearing, alert rules, and channels added, changed and removed.
 
 Failed sign-ins that hit the rate limit aren't logged, so a flood of attempts can't fill the log.
 
@@ -763,9 +836,10 @@ The hub deletes entries older than 365 days. To change that, set `TAINERHUB_AUDI
 
 <img src="images/settings-https.png" width="900" alt="Settings: HTTPS &amp; passkeys, with the steps for Nginx Proxy Manager">
 
-Admins with every host: **Settings**. It has three parts.
+Admins with every host: **Settings**. It has four parts.
 
 - **HTTPS and passkeys.** Whether HTTPS and passkeys are on, and four steps to set them up through your reverse proxy. Once HTTPS is on, a switch makes **accounts with a passkey use it on the secure address**, and a warning appears if no trusted proxy is set. Turning HTTPS on or off and changing the switch need a [recent sign-in](#the-fresh-sign-in-rule). See [HTTPS and passkeys](https-and-passkeys.md).
+- **Alerts.** Where alerts are sent and which to watch for. See [Where alerts go](#where-alerts-go).
 - **Automatic updates.** The window and the recent results. See [Automatic updates](#automatic-updates).
 - **Container registries.** Logins for private images (below).
 

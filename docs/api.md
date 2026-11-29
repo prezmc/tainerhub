@@ -160,7 +160,7 @@ Open streams re-check your access about once a minute. If the token is revoked o
 
 | Stream | Events |
 | --- | --- |
-| `GET /api/events` (fleet) | `fleet`: `{"hosts": [...], "containers": [...], "activity": [...]}`. The whole fleet, sent on connect and again whenever anything changes (changes are batched over 250 ms). `hosts` and `containers` are the same shapes as `GET /api/hosts` and `GET /api/containers`; `activity` is the 40 most recent events: `{"at", "kind": "container"\|"host"\|"user", "action", "hostId", "host", "container", "actor"}`. |
+| `GET /api/events` (fleet) | `fleet`: `{"hosts": [...], "containers": [...], "activity": [...], "alerts": [...]}`. The whole fleet, sent on connect and again whenever anything changes (changes are batched over 250 ms). `hosts` and `containers` are the same shapes as `GET /api/hosts` and `GET /api/containers`; `activity` is the 40 most recent events: `{"at", "kind": "container"\|"host"\|"user", "action", "hostId", "host", "container", "actor"}`; `alerts` is the open incidents (same shape as `GET /api/incidents`). |
 | `GET /api/hosts/{id}/containers/{cid}/logs` | `log`: a JSON string with a chunk of output (may hold several lines, or part of one). `error`: a JSON string. `end`: `{}` when the logs stop (the container exited, or `follow=0` reached the end). Query: `tail` (lines of history, default 300, at most 10000), `follow=0` to stop after the history. |
 | `GET /api/jobs/{jid}` | `job`: `{"id", "stackId", "stack", "host", "action", "actor", "startedAt"}` first. `output`: a JSON string of output. `done`: `{"ok": true\|false, "error": "..."}`, then the stream ends. |
 | `GET /api/exec/{eid}` (terminal, admin) | `ready`: `{}`. `out`: base64-encoded terminal bytes (not JSON). `end`: `{}` or `{"error": "..."}`. Closing the stream closes the terminal. |
@@ -370,6 +370,30 @@ Prune returns `{"deleted", "reclaimed" (bytes), "kept": [{"name", "reason"}]}`. 
 
 - **User:** `id`, `username`, `displayName`, `role` (`viewer`, `operator`, `admin`, `owner`), `createdAt`, `hasPassword`, `manageable` (you may change or remove them). **Invite:** `id`, `role`, `note`, `createdBy`, `createdAt`, `expiresAt`, `usedAt`.
 - You can't manage yourself, the owner, or anyone of your rank or above, nor give a role above your own.
+
+### Trends and alerts
+
+| Method | Path | Role | Token | Notes |
+| --- | --- | --- | --- | --- |
+| GET | `/api/hosts/{id}/trends` | viewer | yes | A host's history. Query: `range` = `2d` (default), `30d` or `1y`. |
+| GET | `/api/hosts/{id}/containers/{name}/trends` | viewer | yes | A container's history, by **name** (it survives recreating the container). Same query. |
+| GET | `/api/trends/hosts` | viewer | yes | Every host's history at once, keyed by host ID. Query: `range`, `points` (at most this many per host, 10 to 300, default 96). |
+| GET | `/api/incidents` | viewer | yes | Alerts: open ones first, then newest. Query: `limit` (default 200, at most 1000). |
+| POST | `/api/incidents/{iid}/dismiss` | admin | yes | Close an open **Update failed** alert. Other alerts clear by themselves: `409`. |
+| GET | `/api/notifications` | admin | yes | `{"rules", "channels", "kinds"}`. Admins with every host. |
+| PUT | `/api/notifications/rules` | admin | yes | Body: the rules (below). Returns them. |
+| POST | `/api/notifications/channels` | admin | **no** | Add a channel. Needs a recent sign-in. |
+| PUT | `/api/notifications/channels/{nid}` | admin | **no** | Change a channel: any of the fields below; an empty `url` or `token` keeps the saved one, `clearToken: true` removes the token. Needs a recent sign-in. |
+| DELETE | `/api/notifications/channels/{nid}` | admin | yes | `204`. |
+| POST | `/api/notifications/channels/{nid}/test` | admin | yes | Send a test message now: `{"ok": true}` or `{"ok": false, "error"}`. |
+| POST | `/api/notifications/test` | admin | yes | Send a test to a channel before saving it. Body: `kind`, `url`, `token`. |
+
+- **History:** `{"range", "step", "points": [...], "live"}`. `step` is the seconds each point covers (5 minutes, an hour or a day, or a multiple when points were merged to keep at most 300). Each point: `t` (Unix seconds, the period's start), and when known `cpu` and `cpuMax` (average and peak: a host's share of all cores, 0-100, or a container's % of one core), `mem` and `memMax` (bytes in use), `memTotal` (a host's memory, or a container's memory limit if it has one), `disk` (a host's bytes used on the disk with the stacks folder, or a container's storage) and `diskTotal` (that disk's size). `live`: the last point is the current, unfinished period.
+- **Incident:** `{"id", "rule", "severity": "problem"|"info", "hostId", "host", "target", "title", "detail", "openedAt", "updatedAt", "resolvedAt", "resolvedBy", "reopened"}`. `resolvedAt` is `null` while it's open. `resolvedBy` is empty when it cleared by itself, a username when dismissed, or `expired`, `alert turned off` or `host removed`. `rule` is one of the rule names below.
+- **Rules:** `{"<rule>": {"on": bool, "value": number}}` for `offline` (minutes), `diskLow` (% free), `diskForecast` (days), `storageGrowth` (GB in 24 hours), `restartLoop`, `unhealthy` (minutes), `stopped`, `updateFailed`, `updateApplied`, `cpuHigh` (%), `memLow` (% available) and `memLimit` (% of the limit). `400` for a number out of range.
+- **Channel:** `{"id", "name", "kind", "target", "hasToken", "recoveries", "enabled", "createdBy", "createdAt", "updatedAt", "lastSentAt", "lastError"}`. `kind` is `ntfy`, `gotify`, `discord`, `slack`, `apprise` or `json`. `target` is the address's scheme and server only: the address and token are never returned. To add one, send `name`, `kind`, `url`, optional `token`, `recoveries` (default `true`) and `enabled` (default `true`).
+
+See [Alerts](features.md#alerts) and [History charts](features.md#history-charts).
 
 ### Audit
 

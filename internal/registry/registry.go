@@ -73,6 +73,10 @@ type Registry struct {
 	agents map[string]*Agent
 	// OnEvent, if set, is called for every Docker event an agent reports.
 	OnEvent func(hostID string, ev wire.DockerEvent)
+	// OnSnapshot, if set, is called for every snapshot an agent sends, on
+	// the connection's goroutine: it must be quick. Set it before agents
+	// connect.
+	OnSnapshot func(hostID string, s *wire.Snapshot)
 	// AddAuth, if set, attaches the registry logins a command that pulls
 	// images needs, just before it is sent (see api's addRegistryAuth). Set
 	// it before agents connect.
@@ -451,6 +455,9 @@ func (a *Agent) Handle(m wire.AgentMessage, onEvent func(string, wire.DockerEven
 	a.mu.Unlock()
 	if m.Snapshot != nil && a.reg != nil {
 		a.reg.recordLoad(a.HostID, m.Snapshot.Host, time.Now())
+		if a.reg.OnSnapshot != nil {
+			a.reg.OnSnapshot(a.HostID, m.Snapshot)
+		}
 	}
 	if changed && a.notify != nil {
 		a.notify()
@@ -484,6 +491,9 @@ func (a *Agent) HandleSnapshot(s *wire.Snapshot, sum [32]byte) {
 	a.mu.Unlock()
 	if a.reg != nil {
 		a.reg.recordLoad(a.HostID, s.Host, time.Now())
+		if a.reg.OnSnapshot != nil {
+			a.reg.OnSnapshot(a.HostID, s)
+		}
 	}
 	if changed && a.notify != nil {
 		a.notify()

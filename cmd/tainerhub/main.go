@@ -23,6 +23,7 @@ import (
 	"github.com/prezmc/tainerhub/internal/api"
 	"github.com/prezmc/tainerhub/internal/auth"
 	"github.com/prezmc/tainerhub/internal/gateway"
+	"github.com/prezmc/tainerhub/internal/monitor"
 	"github.com/prezmc/tainerhub/internal/pki"
 	"github.com/prezmc/tainerhub/internal/registry"
 	"github.com/prezmc/tainerhub/internal/store"
@@ -199,9 +200,18 @@ func run(log *slog.Logger) error {
 	}
 
 	reg := registry.New()
+	// Trends and alerts, from what agents already send (see the monitor package).
+	mon := &monitor.Monitor{DB: st, Reg: reg, Log: log.With("component", "monitor"),
+		Audit: func(e store.AuditEntry) {
+			if err := st.Audit(context.WithoutCancel(ctx), e); err != nil {
+				log.Warn("audit write failed", "err", err)
+			}
+		}}
 	reg.OnEvent = func(hostID string, ev wire.DockerEvent) {
 		log.Debug("docker event", "host_id", hostID, "action", ev.Action, "container", ev.Name)
+		mon.Event(hostID, ev)
 	}
+	reg.OnSnapshot = mon.Snapshot
 	gwStore := &hostWatchStore{Store: st}
 	gw := &gateway.Gateway{CA: ca, Store: gwStore, Reg: reg, Log: log.With("component", "gateway")}
 
@@ -222,6 +232,16 @@ func run(log *slog.Logger) error {
 
 	apiSrv := &api.Server{Store: st, Auth: authSvc, Reg: reg, CA: ca, Log: log.With("component", "api"), AgentAddr: cfg.AgentAddr, Web: web.Dist(), DataDir: cfg.DataDir,
 		HTTPS: api.HTTPSConfig{EnvPublicURL: cfg.PublicURL, EnvTrusted: cfg.Trusted, HTTPPort: httpPort(cfg.HTTPAddr)}}
+	apiSrv.Mon = mon
+	mon.Changed = apiSrv.AlertsChanged
+	mon.Unseal = apiSrv.Unseal
+	mon.Link = func() string {
+		if u := authSvc.PublicURL(); u != nil {
+			return u.String()
+		}
+		return ""
+	}
+	go mon.Run(ctx)
 	// Commands that pull images carry the saved registry logins they need.
 	reg.AddAuth = apiSrv.AddRegistryAuth
 	gwStore.changed = apiSrv.HostsChanged // set before the gateway starts serving

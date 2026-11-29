@@ -6,6 +6,7 @@ import { cx, useConfirm, useToast } from './ui'
 import { ownConsequence, ownContainer, ownServerCommands, type OwnContainer } from './own'
 import { networkUsers, sharedNetConsequence } from './sharednet'
 import { byStorage } from './storage'
+import type { Incident } from './alerts'
 
 /** Actions that leave a container down (the agent's self-guard covers these, plus recreate). */
 const takesDown = (a: Action) => a === 'stop' || a === 'kill' || a === 'pause' || a === 'remove' || a === 'recreate'
@@ -32,6 +33,21 @@ export const useLive = () => useContext(LiveContext)
 export function useHostsQuery() {
   const live = useLive()
   return useQuery({ queryKey: ['hosts'], queryFn: () => api<Host[]>('/api/hosts'), refetchInterval: live ? false : 30000 })
+}
+
+/**
+ * The open problems (incidents), kept fresh by the live stream; polled
+ * only while it's down.
+ */
+export function useOpenAlerts(): Incident[] {
+  const live = useLive()
+  const q = useQuery({
+    queryKey: ['alerts'],
+    queryFn: async () => (await api<Incident[]>('/api/incidents?limit=100')).filter((i) => !i.resolvedAt && i.severity === 'problem'),
+    refetchInterval: live ? false : 60000,
+    staleTime: live ? Infinity : 0,
+  })
+  return q.data ?? []
 }
 
 /** Live data: kept fresh by the SSE stream in AppLayout; polling is only a fallback while it's down. */

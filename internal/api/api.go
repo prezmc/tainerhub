@@ -24,6 +24,7 @@ import (
 
 	"github.com/prezmc/tainerhub/internal/auth"
 	"github.com/prezmc/tainerhub/internal/gateway"
+	"github.com/prezmc/tainerhub/internal/monitor"
 	"github.com/prezmc/tainerhub/internal/pki"
 	"github.com/prezmc/tainerhub/internal/registry"
 	"github.com/prezmc/tainerhub/internal/store"
@@ -70,6 +71,11 @@ type Server struct {
 	autoDB   autoUpdateStore // automatic updates and stack jobs (see autoupdate.go)
 
 	autoUp autoUpdater // automatic updates: window schedule and runs
+
+	// Mon keeps trends and raises alerts (see alerts.go); nil in tests
+	// that don't need it.
+	Mon     *monitor.Monitor
+	alertDB alertStore // test hook; nil uses s.Store
 }
 
 var roleRank = auth.RoleRank
@@ -148,6 +154,12 @@ func (s *Server) routes() []route {
 		rt("GET /api/stacks", "viewer", scopeFiltered, s.listStacks),
 		rt("GET /api/stacks/{sid}", "viewer", scopeStack, s.getStack),
 		stream("GET /api/jobs/{jid}", "viewer", scopeFiltered, s.jobStream),
+		// trends and alerts (see alerts.go)
+		rt("GET /api/hosts/{id}/trends", "viewer", scopeHost, s.hostTrend),
+		rt("GET /api/hosts/{id}/containers/{cid}/trends", "viewer", scopeHost, s.containerTrend),
+		rt("GET /api/trends/hosts", "viewer", scopeFiltered, s.hostTrends),
+		rt("GET /api/incidents", "viewer", scopeFiltered, s.listIncidents),
+		rt("POST /api/incidents/{iid}/dismiss", "admin", scopeFiltered, s.dismissIncident),
 
 		// operators
 		rt("POST /api/hosts/{id}/containers/{cid}/{action}", "operator", scopeHost, s.containerAction),
@@ -239,6 +251,14 @@ func (s *Server) routes() []route {
 		rt("PUT /api/registries/{rid}", "admin", scopeHub, s.updateRegistry),
 		rt("DELETE /api/registries/{rid}", "admin", scopeHub, s.deleteRegistry),
 		rt("POST /api/registries/{rid}/test", "admin", scopeHub, s.testRegistry),
+		// alert rules and channels; adding or changing a channel needs a fresh sign-in
+		rt("GET /api/notifications", "admin", scopeHub, s.getNotifications),
+		rt("PUT /api/notifications/rules", "admin", scopeHub, s.putAlertRules),
+		rt("POST /api/notifications/channels", "admin", scopeHub, s.addChannel),
+		rt("PUT /api/notifications/channels/{nid}", "admin", scopeHub, s.updateChannel),
+		rt("DELETE /api/notifications/channels/{nid}", "admin", scopeHub, s.deleteChannel),
+		rt("POST /api/notifications/channels/{nid}/test", "admin", scopeHub, s.testChannel),
+		rt("POST /api/notifications/test", "admin", scopeHub, s.testNewChannel),
 		// terminals: admin-only (a shell sees everything in the container).
 		// A terminal belongs to the user who opened it (on a host they reach).
 		rt("POST /api/hosts/{id}/containers/{cid}/exec", "admin", scopeHost, s.execOpen),
@@ -426,6 +446,7 @@ func (s *Server) audit(w http.ResponseWriter, r *http.Request) {
 // writeAudit saves an entry made outside a request (background jobs,
 // automatic updates).
 func (s *Server) writeAudit(ctx context.Context, e store.AuditEntry) {
+	s.alertFromAudit(ctx, e)
 	if s.audited != nil {
 		s.audited(e)
 		return
@@ -439,6 +460,7 @@ func (s *Server) record(r *http.Request, u *store.User, action, target string, d
 	e := auditEntry(r, u, action, target, detail)
 	e.IP = s.Auth.ClientIP(r)
 	e.HostIDs = accessFrom(r).hosts
+	s.alertFromAudit(r.Context(), e)
 	if s.audited != nil {
 		s.audited(e)
 		return

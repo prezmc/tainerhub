@@ -196,7 +196,7 @@ func (f *fleetFeed) hostRows(ctx context.Context) ([]store.Host, error) {
 func (s *Server) fleetFeed() *fleetFeed {
 	s.fleetOnce.Do(func() {
 		s.fleet = newFleetFeed(s.Reg, s.aus().ListHosts, func(hs []store.Host) any {
-			return fleetPayload{Hosts: s.hostViewsFrom(hs), Containers: s.containerViews(), Activity: s.Reg.Activity(40)}
+			return fleetPayload{Hosts: s.hostViewsFrom(hs), Containers: s.containerViews(), Activity: s.Reg.Activity(40), Alerts: s.openIncidents()}
 		})
 	})
 	return s.fleet
@@ -211,6 +211,7 @@ type fleetPayload struct {
 	Hosts      []hostView          `json:"hosts"`
 	Containers []containerView     `json:"containers"`
 	Activity   []registry.Activity `json:"activity"`
+	Alerts     []store.Incident    `json:"alerts"` // open incidents (see alerts.go)
 }
 
 // scopedFleetFrame is the fleet message for a user limited to some hosts:
@@ -223,6 +224,7 @@ func scopedFleetFrame(u store.User, data any) []byte {
 	p.Hosts = visible(u, p.Hosts, func(h hostView) string { return h.ID })
 	p.Containers = visible(u, p.Containers, func(c containerView) string { return c.HostID })
 	p.Activity = visible(u, p.Activity, func(a registry.Activity) string { return a.HostID })
+	p.Alerts = visible(u, p.Alerts, func(i store.Incident) string { return i.HostID })
 	b, err := json.Marshal(p)
 	if err != nil {
 		return nil

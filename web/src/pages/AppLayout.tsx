@@ -1,7 +1,9 @@
 import { Link, Navigate, Outlet, useNavigate } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
-import { Fingerprint, LogOut, Search, TriangleAlert } from 'lucide-react'
+import { Bell, Fingerprint, LogOut, Search, TriangleAlert } from 'lucide-react'
+import type { Incident } from '../alerts'
+import { useOpenAlerts } from '../fleet'
 import { api, ApiError, can, errorText, type Activity, type Container, type Host, type Me } from '../api'
 import { hubAdmin } from '../hostscope'
 import { DetailsContext, LiveContext, LogsContext, PaletteContext, TerminalContext } from '../fleet'
@@ -31,7 +33,7 @@ function useFleetStream() {
     const connect = () => {
       es = new EventSource('/api/events')
       es.addEventListener('fleet', (e) => {
-        let d: { hosts: Host[]; containers: Container[]; activity: Activity[] }
+        let d: { hosts: Host[]; containers: Container[]; activity: Activity[]; alerts?: Incident[] }
         try {
           d = JSON.parse((e as MessageEvent).data)
         } catch {
@@ -40,6 +42,7 @@ function useFleetStream() {
         qc.setQueryData(['hosts'], d.hosts)
         qc.setQueryData(['containers'], d.containers)
         qc.setQueryData(['activity'], d.activity)
+        qc.setQueryData(['alerts'], d.alerts ?? [])
         setLive(true)
         delay = 1000
       })
@@ -178,7 +181,7 @@ export function AppLayout() {
                   <span className="truncate">
                     Search or run a command, e.g. <span className="mono text-lime-300">restart pihole</span>
                   </span>
-                  <span className="ml-auto hidden sm:block">
+                  <span className="ml-auto hidden xl:block">
                     <Kbd>⌘K</Kbd>
                   </span>
                 </button>
@@ -186,6 +189,7 @@ export function AppLayout() {
                   className={cx('hidden size-2 rounded-full lg:block', live ? 'bg-emerald-400' : 'animate-pulse bg-amber-400')}
                   title={live ? 'Live: receiving updates from the hub' : 'Reconnecting to the live update stream'}
                 />
+                <AlertBell />
                 <Menu
                   trigger={(toggle, menu) => (
                     <button
@@ -250,4 +254,23 @@ function LiveDetails({ c, onClose }: { c: Container; onClose: () => void }) {
     (x) => x.hostId === c.hostId && x.id === c.id,
   )
   return <DetailsPanel container={live ?? c} onClose={onClose} />
+}
+
+/** The bell in the menu bar: how many problems are open now. */
+function AlertBell() {
+  const open = useOpenAlerts()
+  const n = open.length
+  const label = n === 0 ? 'Alerts: nothing wrong right now' : `Alerts: ${n} open problem${n === 1 ? '' : 's'}`
+  return (
+    <Link
+      to="/alerts"
+      aria-label={label}
+      title={label}
+      className={cx('relative flex size-9 items-center justify-center rounded-[2px] ring-1 transition', n ? 'bg-amber-400/10 text-amber-200 ring-amber-400/40 hover:bg-amber-400/20' : 'text-ink-100/60 ring-line hover:text-white')}
+      activeProps={{ className: 'ring-lime-400/60' }}
+    >
+      <Bell className="size-4" />
+      {n > 0 && <span className="mono absolute -right-1.5 -top-1.5 min-w-[18px] rounded-full bg-amber-400 px-1 text-center text-[11px] font-bold leading-[18px] text-ink-950">{n > 99 ? '99+' : n}</span>}
+    </Link>
+  )
 }

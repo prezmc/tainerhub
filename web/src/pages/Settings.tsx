@@ -4,6 +4,7 @@ import { CircleCheck, CircleAlert, ExternalLink, Lock, LockOpen, ShieldCheck } f
 import { api, errorText } from '../api'
 import { Badge, Button, Card, CopyButton, ErrorNote, Input, PageHeader, useConfirm, useToast } from '../ui'
 import { RegistriesCard } from '../registries'
+import { AlertsCard } from '../alertsui'
 import { AutoUpdatesCard, Switch } from '../autoupdatesui'
 
 type HTTPSSettings = {
@@ -108,6 +109,7 @@ export function SettingsPage() {
     return (
       <div className="max-w-4xl space-y-6">
         <PageHeader title="Settings" />
+        <AlertsCard />
         <AutoUpdatesCard />
         <RegistriesCard />
       </div>
@@ -283,6 +285,7 @@ export function SettingsPage() {
         )
       )}
 
+      <AlertsCard />
       <AutoUpdatesCard />
       <RegistriesCard />
     </div>
