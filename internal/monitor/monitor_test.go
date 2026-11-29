@@ -316,15 +316,64 @@ func TestOfflineCountsFromLastSeenConnected(t *testing.T) {
 	x.db.hosts[0].LastSeenAt = &tenHours
 	a := x.connect(hostA)
 	x.advance(StartGrace + time.Minute)
+	lastSeen := x.now
 	x.reg.Detach(a)
+	x.messages()
 	x.advance(4 * time.Minute)
 	if len(x.incidents()) != 0 {
 		t.Fatal("offline alert before 5 minutes")
 	}
 	x.advance(2 * time.Minute)
+	is, ms := x.incidents(), x.messages()
+	if len(is) != 1 || !is[0].OpenedAt.Equal(lastSeen) {
+		t.Fatalf("began %v, want %v (the last check that saw it connected)", is[0].OpenedAt, lastSeen)
+	}
+	if len(ms) != 1 || !strings.HasSuffix(ms[0].Body, "It began 5 minutes ago.") || !ms[0].At.Equal(lastSeen) {
+		t.Fatalf("%+v", ms)
+	}
+}
+
+// An incident starts when the problem began and ends when it went away,
+// not when the rule's wait ran out.
+func TestIncidentTimesAreWhenThingsHappened(t *testing.T) {
+	x := newRig(t)
+	x.connect(hostA)
+	x.snap(hostA, running("web", "Up (healthy)"))
+	x.advance(time.Minute)
+	sick := x.now
+	x.m.Event(hostA, wire.DockerEvent{Type: "container", Action: "health_status: unhealthy", Name: "web"})
+	x.advance(2 * time.Minute) // the next snapshot comes later
+	x.snap(hostA, running("web", "Up (unhealthy)"))
+	x.advance(4 * time.Minute)
 	is := x.incidents()
-	if len(is) != 1 || !strings.Contains(is[0].Detail, "for 5 minutes") {
-		t.Fatalf("%+v", is)
+	if len(is) != 1 || !is[0].OpenedAt.Equal(sick) {
+		t.Fatalf("began %v, want %v (the health event)", is[0].OpenedAt, sick)
+	}
+	x.messages()
+	x.snap(hostA, running("web", "Up (healthy)"))
+	well := x.now
+	x.advance(3 * time.Minute) // clears after a minute's wait
+	is, ms := x.incidents(), x.messages()
+	if is[0].ResolvedAt == nil || is[0].ResolvedAt.Sub(well) > TickEvery {
+		t.Fatalf("ended %v, want about %v", is[0].ResolvedAt, well)
+	}
+	if len(ms) != 1 || !ms[0].At.Equal(*is[0].ResolvedAt) || !strings.HasPrefix(ms[0].Body, "It lasted "+human(is[0].ResolvedAt.Sub(sick))) {
+		t.Fatalf("%+v", ms)
+	}
+}
+
+func TestStoppedBeganWhenItExited(t *testing.T) {
+	x := newRig(t)
+	x.connect(hostA)
+	x.snap(hostA, running("a", "Up"))
+	x.advance(TickEvery)
+	died := x.now
+	x.m.Event(hostA, wire.DockerEvent{Type: "container", Action: "die", Name: "a"})
+	x.advance(3 * time.Minute)
+	x.snap(hostA, wire.Container{Name: "a", State: "exited", Status: "Exited (2) 3 minutes ago"})
+	x.advance(TickEvery)
+	if is := x.incidents(); len(is) != 1 || !is[0].OpenedAt.Equal(died) {
+		t.Fatalf("%+v, want began %v", is, died)
 	}
 }
 

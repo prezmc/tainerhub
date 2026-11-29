@@ -101,7 +101,7 @@ func (m *Monitor) Check(ctx context.Context) {
 		connected[h.ID] = true
 		m.seen[h.ID] = now
 		if r.Offline.On {
-			use(finding{rule: "offline", hostID: h.ID, host: h.Name, cond: clear})
+			use(finding{rule: "offline", hostID: h.ID, host: h.Name, cond: clear, ended: a.ConnectedAt})
 		}
 		st := a.Status()
 		if st.Hello != nil && st.Hello.MemTotal > 0 {
@@ -114,7 +114,7 @@ func (m *Monitor) Check(ctx context.Context) {
 			continue
 		}
 		fresh[h.ID] = true
-		for _, f := range m.containerRules(h, st.Containers, r, now) {
+		for _, f := range m.containerRules(h, st.Containers, st.SnapshotAt, r, now) {
 			use(f)
 		}
 	}
@@ -167,6 +167,12 @@ func (m *Monitor) Check(ctx context.Context) {
 			delete(m.dies, k)
 		}
 	}
+	for k := range m.sick {
+		host, _, _ := strings.Cut(k, "/")
+		if !known[host] {
+			delete(m.sick, k)
+		}
+	}
 	for k, t := range m.ooms {
 		if now.Sub(t) > 15*time.Minute {
 			delete(m.ooms, k)
@@ -209,7 +215,8 @@ func (m *Monitor) offline(h store.Host, r Rules, now time.Time) finding {
 		f.cond = active
 	}
 	f.title = h.Name + " is offline"
-	f.detail = "TainerHub hasn't heard from its agent for " + human(now.Sub(seen)) + "."
+	f.detail = "TainerHub has lost contact with its agent."
+	f.began = seen
 	return f
 }
 
@@ -261,8 +268,7 @@ func (m *Monitor) hostRules(h store.Host, r Rules, now time.Time) []finding {
 			}
 			d := max(int(days+0.5), 1)
 			f.title = fmt.Sprintf("Disk on %s may fill up in about %d day%s", h.Name, d, plural(d))
-			f.detail = fmt.Sprintf("Free space fell by %s a day over the last %s; %s is left. At that rate it runs out around %s.",
-				Bytes(int64(-fc.perDay)), human(fc.span), Bytes(free), now.Add(time.Duration(days*24*float64(time.Hour))).Format("2 January"))
+			f.detail = fmt.Sprintf("Free space fell by about %s a day over %s, and %s is left.", Bytes(int64(-fc.perDay)), human(fc.span), Bytes(free))
 		}
 		out = append(out, f)
 	}
@@ -278,7 +284,7 @@ func (m *Monitor) hostRules(h store.Host, r Rules, now time.Time) []finding {
 				f.cond = band
 			}
 			f.title = h.Name + " is very busy"
-			f.detail = fmt.Sprintf("CPU averaged %.0f%% over the last 15 minutes.", *l.CPU)
+			f.detail = fmt.Sprintf("CPU averaged %.0f%% over 15 minutes.", *l.CPU)
 		}
 		out = append(out, f)
 	}
@@ -295,7 +301,7 @@ func (m *Monitor) hostRules(h store.Host, r Rules, now time.Time) []finding {
 				f.cond = band
 			}
 			f.title = h.Name + " is low on memory"
-			f.detail = fmt.Sprintf("Only %.0f%% of its memory is available (%s of %s), on average over the last 15 minutes.", avail, Bytes(l.MemAvailable), Bytes(total))
+			f.detail = fmt.Sprintf("Only %.0f%% of its memory was available (%s of %s), on average over 15 minutes.", avail, Bytes(l.MemAvailable), Bytes(total))
 		}
 		out = append(out, f)
 	}
@@ -319,7 +325,7 @@ func normalStop(code int) bool { return code == 0 || code == 143 || code == 130 
 
 // containerRules: restart loops, health, unexpected stops, memory limits
 // and storage growth for one host's containers.
-func (m *Monitor) containerRules(h store.Host, cs []wire.Container, r Rules, now time.Time) []finding {
+func (m *Monitor) containerRules(h store.Host, cs []wire.Container, snapAt time.Time, r Rules, now time.Time) []finding {
 	var out []finding
 	hostMem := m.memTotal[h.ID]
 	for i := range cs {
@@ -336,6 +342,9 @@ func (m *Monitor) containerRules(h store.Host, cs []wire.Container, r Rules, now
 			n10 := 0
 			for _, t := range m.dies[k] {
 				if now.Sub(t) <= 10*time.Minute {
+					if n10 == 0 {
+						f.began = t // the first stop of the run
+					}
 					n10++
 				}
 			}
@@ -351,9 +360,9 @@ func (m *Monitor) containerRules(h store.Host, cs []wire.Container, r Rules, now
 				f.cond = band
 			}
 			f.title = who + " keeps restarting"
-			f.detail = fmt.Sprintf("It stopped %d time%s in the last 10 minutes.", n10, plural(n10))
+			f.detail = fmt.Sprintf("It stopped %d time%s within 10 minutes.", n10, plural(n10))
 			if n10 < 3 {
-				f.detail = "Docker has been restarting it for over 10 minutes."
+				f.detail, f.began = "Docker keeps restarting it.", time.Time{}
 			}
 			out = append(out, f)
 		}
@@ -362,11 +371,17 @@ func (m *Monitor) containerRules(h store.Host, cs []wire.Container, r Rules, now
 			f.rule, f.sustain, f.clearIn = "unhealthy", minutes(r.Unhealthy.Value), time.Minute
 			if c.State == "running" && strings.Contains(c.Status, "(unhealthy)") {
 				f.cond = active
+				f.began = m.sick[k] // when Docker said so, if the hub heard
+			} else if t, ok := m.sick[k]; ok && t.After(snapAt) {
+				// Docker said unhealthy after this snapshot was taken: wait
+				// for the next one.
+				f.cond = hold
 			} else {
 				f.cond = clear
+				delete(m.sick, k)
 			}
 			f.title = who + " is unhealthy"
-			f.detail = "Its health check has been failing for at least " + human(minutes(r.Unhealthy.Value)) + "."
+			f.detail = "Its health check keeps failing."
 			out = append(out, f)
 		}
 		if r.Stopped.On {
@@ -381,6 +396,9 @@ func (m *Monitor) containerRules(h store.Host, cs []wire.Container, r Rules, now
 				f.cond = active
 			default:
 				f.cond = band // stays open while it's still stopped
+			}
+			if ds := m.dies[k]; len(ds) > 0 {
+				f.began = ds[len(ds)-1] // when it exited, if the hub heard
 			}
 			f.title = who + " stopped unexpectedly"
 			switch {
@@ -432,7 +450,7 @@ func (m *Monitor) containerRules(h store.Host, cs []wire.Container, r Rules, now
 					f.cond = band
 				}
 				f.title = fmt.Sprintf("%s grew by %s in a day", who, Size(grew))
-				f.detail = fmt.Sprintf("Its storage (what it wrote, its volumes and folders) went from %s to %s in the last 24 hours.", Size(low), Size(cur))
+				f.detail = fmt.Sprintf("Its storage (what it wrote, its volumes and folders) went from %s to %s within a day.", Size(low), Size(cur))
 			}
 			out = append(out, f)
 		}

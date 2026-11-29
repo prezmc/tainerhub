@@ -708,6 +708,8 @@ To keep the noise down:
 - While a host is offline, its containers' alerts stay as they were: nothing is known about them.
 - A container that's removed clears its alerts.
 
+An alert's times are when the problem **began and ended**, not when its wait ran out: an unhealthy container's alert opens after 5 minutes but says it started when Docker first reported it unhealthy. TainerHub uses Docker's own events where it can (a container exiting or failing its health check), the last time it reached a host's agent for **Host offline**, and otherwise the first check that saw the problem. Messages say how long ago it began ("It began 6 minutes ago") rather than a clock time, so they read right in any time zone; the Alerts page shows times in your browser's.
+
 **Update failed** has no way of clearing on its own until the next update works, so admins can click **Dismiss**. Unless dismissed, it closes by itself after 7 days.
 
 Alerts starting and clearing are recorded in the [audit log](#audit-log) (`alert.opened`, `alert.resolved`).

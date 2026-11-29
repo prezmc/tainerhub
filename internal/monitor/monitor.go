@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -97,6 +98,7 @@ type Monitor struct {
 	state    map[string]string          // host/container: last state seen
 	seen     map[string]time.Time       // host: last check that found its agent connected
 	dies     map[string][]time.Time     // host/container: recent "die" events
+	sick     map[string]time.Time       // host/container: when its health check last turned unhealthy
 	ooms     map[string]time.Time       // host/container: last "oom" event
 	lows     map[string]map[string]int64
 	lowsAt   time.Time
@@ -130,6 +132,7 @@ func (m *Monitor) init() {
 	m.state = map[string]string{}
 	m.seen = map[string]time.Time{}
 	m.dies = map[string][]time.Time{}
+	m.sick = map[string]time.Time{}
 	m.ooms = map[string]time.Time{}
 	m.fcast = map[string]*forecast{}
 	if m.queue == nil {
@@ -269,6 +272,11 @@ type finding struct {
 	clearIn time.Duration // how long it must be gone before the incident clears
 	title   string
 	detail  string
+	// began: when the problem really began, if known better than "the
+	// first check that saw it" (an event's time, the last check that found
+	// a host connected). ended: likewise for when it went away.
+	began time.Time
+	ended time.Time
 }
 
 func (f finding) key() string { return incidentKey(f.rule, f.hostID, f.target) }
@@ -285,8 +293,11 @@ func (m *Monitor) apply(ctx context.Context, f finding, now time.Time) {
 		since, ok := m.pending[k]
 		if !ok {
 			since = now
-			m.pending[k] = now
 		}
+		if !f.began.IsZero() && f.began.Before(since) && !f.began.After(now) {
+			since = f.began
+		}
+		m.pending[k] = since
 		if inc != nil {
 			// Keep the text current; a figure that changes every check
 			// (a CPU average) is saved at most every few minutes.
@@ -298,7 +309,7 @@ func (m *Monitor) apply(ctx context.Context, f finding, now time.Time) {
 			return
 		}
 		if now.Sub(since) >= f.sustain {
-			m.start(ctx, f, now)
+			m.start(ctx, f, since, now)
 		}
 	case clear, band:
 		delete(m.pending, k)
@@ -309,16 +320,21 @@ func (m *Monitor) apply(ctx context.Context, f finding, now time.Time) {
 		since, ok := m.clearing[k]
 		if !ok {
 			since = now
-			m.clearing[k] = now
+			if !f.ended.IsZero() && f.ended.Before(now) && f.ended.After(inc.OpenedAt) {
+				since = f.ended
+			}
+			m.clearing[k] = since
 		}
 		if now.Sub(since) >= f.clearIn {
-			m.resolve(ctx, inc, "", false, now)
+			// It ended when it was first seen gone, not after the wait.
+			m.resolveAt(ctx, inc, "", false, since, now)
 		}
 	}
 }
 
-// start opens an incident, or reopens one that cleared a moment ago.
-func (m *Monitor) start(ctx context.Context, f finding, now time.Time) {
+// start opens an incident for a problem that began at began, or reopens
+// one that cleared a moment ago (keeping when it first began).
+func (m *Monitor) start(ctx context.Context, f finding, began, now time.Time) {
 	k := f.key()
 	inc := m.recent[k]
 	if inc != nil {
@@ -328,7 +344,7 @@ func (m *Monitor) start(ctx context.Context, f finding, now time.Time) {
 		inc.Title, inc.Detail, inc.Host, inc.UpdatedAt = f.title, f.detail, f.host, now
 	} else {
 		inc = &store.Incident{Rule: f.rule, Key: k, Severity: "problem", HostID: f.hostID, Host: f.host, Target: f.target,
-			Title: f.title, Detail: f.detail, OpenedAt: now, UpdatedAt: now}
+			Title: f.title, Detail: f.detail, OpenedAt: began, UpdatedAt: now}
 	}
 	m.open[k] = inc
 	m.told[k] = false
@@ -356,15 +372,29 @@ func (m *Monitor) announce(inc *store.Incident, now time.Time) {
 	m.sendStart(inc, now)
 }
 
+// sendStart says the incident started, and how long ago the problem began
+// (details hold no times, so they never go stale or need a time zone).
 func (m *Monitor) sendStart(inc *store.Incident, now time.Time) {
-	m.send(Message{Event: EventProblem, Title: inc.Title, Body: inc.Detail, Rule: inc.Rule, Host: inc.Host, Target: inc.Target, IncidentID: inc.ID, At: now})
+	body := inc.Detail
+	if ago := now.Sub(inc.OpenedAt); ago >= time.Minute {
+		body = strings.TrimSpace(body + " It began " + human(ago) + " ago.")
+	}
+	m.send(Message{Event: EventProblem, Title: inc.Title, Body: body, Rule: inc.Rule, Host: inc.Host, Target: inc.Target, IncidentID: inc.ID, At: inc.OpenedAt})
 }
 
 // resolve ends an incident. by is who dismissed it or why it closed ("" when
 // the problem went away); quiet sends no message.
 func (m *Monitor) resolve(ctx context.Context, inc *store.Incident, by string, quiet bool, now time.Time) {
+	m.resolveAt(ctx, inc, by, quiet, now, now)
+}
+
+// resolveAt ends an incident whose problem went away at ended.
+func (m *Monitor) resolveAt(ctx context.Context, inc *store.Incident, by string, quiet bool, ended, now time.Time) {
 	k := inc.Key
-	t := now
+	if ended.Before(inc.OpenedAt) {
+		ended = inc.OpenedAt
+	}
+	t := ended
 	inc.ResolvedAt, inc.ResolvedBy, inc.UpdatedAt = &t, by, now
 	delete(m.open, k)
 	delete(m.clearing, k)
@@ -373,11 +403,13 @@ func (m *Monitor) resolve(ctx context.Context, inc *store.Incident, by string, q
 		m.recent[k] = inc
 	}
 	if m.told[k] && !quiet {
-		body := "It lasted " + human(now.Sub(inc.OpenedAt)) + "."
+		body := "It lasted " + human(ended.Sub(inc.OpenedAt)) + "."
 		if by != "" {
-			body = "Dismissed by " + by + " after " + human(now.Sub(inc.OpenedAt)) + "."
+			body = "Dismissed by " + by + " after " + human(ended.Sub(inc.OpenedAt)) + "."
+		} else if ago := now.Sub(ended); ago >= time.Minute {
+			body += " It ended " + human(ago) + " ago."
 		}
-		m.send(Message{Event: EventRecovery, Title: "Resolved: " + inc.Title, Body: body, Rule: inc.Rule, Host: inc.Host, Target: inc.Target, IncidentID: inc.ID, At: now})
+		m.send(Message{Event: EventRecovery, Title: "Resolved: " + inc.Title, Body: body, Rule: inc.Rule, Host: inc.Host, Target: inc.Target, IncidentID: inc.ID, At: ended})
 	}
 	delete(m.told, k)
 	m.save(ctx, inc)
@@ -452,7 +484,9 @@ func (m *Monitor) Event(hostID string, ev wire.DockerEvent) {
 	if ev.Name == "" || (ev.Type != "" && ev.Type != "container") {
 		return
 	}
-	if ev.Action != "die" && ev.Action != "oom" {
+	switch ev.Action {
+	case "die", "oom", "health_status: unhealthy", "health_status: healthy":
+	default:
 		return
 	}
 	now := m.clock()
@@ -460,8 +494,19 @@ func (m *Monitor) Event(hostID string, ev wire.DockerEvent) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.init()
-	if ev.Action == "oom" {
+	// Times are when the hub got the event (agents send them at once), so
+	// an agent's clock being off doesn't matter.
+	switch ev.Action {
+	case "oom":
 		m.ooms[k] = now
+		return
+	case "health_status: unhealthy":
+		if _, ok := m.sick[k]; !ok {
+			m.sick[k] = now
+		}
+		return
+	case "health_status: healthy":
+		delete(m.sick, k)
 		return
 	}
 	ds := append(m.dies[k], now)
@@ -503,7 +548,7 @@ func (m *Monitor) UpdateResult(ctx context.Context, hostID, host, what, kind str
 			m.changed()
 			return
 		}
-		m.start(ctx, f, now)
+		m.start(ctx, f, now, now)
 		return
 	}
 	if inc := m.open[k]; inc != nil {
