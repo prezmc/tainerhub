@@ -135,6 +135,7 @@ func newRig(t *testing.T) *rig {
 	x.db.hosts = []store.Host{{ID: hostA, Name: "nas", EnrolledAt: &seen, LastSeenAt: &seen}}
 	x.m = &Monitor{DB: x.db, Reg: x.reg, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), now: func() time.Time { return x.now }}
 	x.m.queue = make(chan Message, 100)
+	x.m.heard = func(*registry.Agent) time.Time { return x.now } // agents keep pinging
 	return x
 }
 
@@ -270,18 +271,51 @@ func TestUnhealthyOpensOnceThenClearsAndReopens(t *testing.T) {
 	if is[0].ResolvedAt == nil || len(ms) != 1 || ms[0].Event != EventRecovery || !strings.HasPrefix(ms[0].Title, "Resolved: ") {
 		t.Fatalf("after recovery: %+v %+v", is, ms)
 	}
-	// Back within 30 minutes: the same incident, and no second message
-	// within the hour.
+	// Back within 30 minutes: the same incident, and, having said it was
+	// over, a message that it's back.
 	x.snap(hostA, running("web", "Up 1 hour (unhealthy)"))
 	x.advance(6 * time.Minute)
 	is, ms = x.incidents(), x.messages()
-	if len(is) != 1 || is[0].ResolvedAt != nil || is[0].Reopened != 1 || len(ms) != 0 {
+	if len(is) != 1 || is[0].ResolvedAt != nil || is[0].Reopened != 1 || len(ms) != 1 || ms[0].Event != EventProblem {
 		t.Fatalf("reopen: %+v %+v", is, ms)
 	}
-	// Still broken an hour after the last message: it's said again.
 	x.advance(Cooldown)
-	if ms = x.messages(); len(ms) != 1 || ms[0].Event != EventProblem {
-		t.Fatalf("after the cooldown: %+v", ms)
+	if ms = x.messages(); len(ms) != 0 {
+		t.Fatalf("repeated while open: %+v", ms)
+	}
+}
+
+// A host switched off without closing its connection stays connected
+// until the hub gives up on it 90 s later: the wait counts from the last
+// time it was heard from.
+func TestOfflineCountsFromLastMessage(t *testing.T) {
+	x := newRig(t)
+	a := x.connect(hostA)
+	x.advance(StartGrace + time.Minute)
+	off := x.now
+	x.m.heard = func(*registry.Agent) time.Time { return off }
+	x.messages()
+	x.advance(90 * time.Second)
+	x.reg.Detach(a)
+	x.advance(3*time.Minute + 30*time.Second) // 5 minutes after it went quiet
+	is, ms := x.incidents(), x.messages()
+	if len(is) != 1 || !is[0].OpenedAt.Equal(off) || len(ms) != 1 {
+		t.Fatalf("%+v %+v", is, ms)
+	}
+	// Back: cleared once it has stayed connected 2 minutes; off again
+	// soon after: a new message, since it was said to be back.
+	a = x.connect(hostA)
+	back := x.now
+	x.m.heard = func(*registry.Agent) time.Time { return x.now }
+	x.advance(2*time.Minute + TickEvery)
+	if is = x.incidents(); is[0].ResolvedAt == nil || is[0].ResolvedAt.Sub(back) > TickEvery {
+		t.Fatalf("not cleared, or wrong end: %+v", is[0])
+	}
+	x.reg.Detach(a)
+	x.advance(6 * time.Minute)
+	ms = x.messages()
+	if len(ms) != 2 || ms[0].Event != EventRecovery || ms[1].Event != EventProblem {
+		t.Fatalf("%+v", ms)
 	}
 }
 
@@ -298,7 +332,11 @@ func TestOfflineWaitsForGraceAndClears(t *testing.T) {
 		t.Fatalf("incidents %+v", is)
 	}
 	x.connect(hostA)
-	x.advance(TickEvery)
+	x.advance(time.Minute)
+	if is = x.incidents(); is[0].ResolvedAt != nil {
+		t.Fatal("cleared before staying connected 2 minutes")
+	}
+	x.advance(time.Minute + TickEvery)
 	if is = x.incidents(); is[0].ResolvedAt == nil {
 		t.Fatal("reconnecting didn't clear it")
 	}

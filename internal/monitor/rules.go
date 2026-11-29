@@ -99,11 +99,23 @@ func (m *Monitor) Check(ctx context.Context) {
 			continue
 		}
 		connected[h.ID] = true
-		m.seen[h.ID] = now
-		if r.Offline.On {
-			use(finding{rule: "offline", hostID: h.ID, host: h.Name, cond: clear, ended: a.ConnectedAt})
-		}
+		// When the hub last heard from it (agents ping every 20 s). An
+		// agent switched off without closing its connection stays
+		// connected until the hub gives up on it (90 s of silence), so
+		// "connected" alone would start the offline wait late.
 		st := a.Status()
+		heard := now
+		if m.heard != nil {
+			heard = m.heard(a)
+		} else if t := st.LastSeen; !t.IsZero() && t.Before(now) {
+			heard = t
+		}
+		m.seen[h.ID] = heard
+		if r.Offline.On {
+			// Back once it has stayed connected a couple of minutes, so a
+			// flaky link doesn't send a message pair every time.
+			use(finding{rule: "offline", hostID: h.ID, host: h.Name, cond: clear, ended: a.ConnectedAt, clearIn: 2 * time.Minute})
+		}
 		if st.Hello != nil && st.Hello.MemTotal > 0 {
 			m.memTotal[h.ID] = st.Hello.MemTotal
 		}

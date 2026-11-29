@@ -10,7 +10,7 @@
 // incident once it has lasted its rule's time, sends one message, and
 // sends one more when it clears. A problem that comes back within
 // ReopenWindow reopens the same incident, and at most one message about
-// an incident starting goes out per Cooldown.
+// an incident starting goes out per Cooldown, unless it was said to be over.
 package monitor
 
 import (
@@ -77,6 +77,7 @@ type Monitor struct {
 
 	now    func() time.Time
 	loadOf func(hostID string) *registry.HostLoad // test hook; nil uses Reg.Load
+	heard  func(a *registry.Agent) time.Time      // test hook; nil uses the agent's last message
 
 	mu      sync.Mutex
 	started time.Time
@@ -409,6 +410,8 @@ func (m *Monitor) resolveAt(ctx context.Context, inc *store.Incident, by string,
 		} else if ago := now.Sub(ended); ago >= time.Minute {
 			body += " It ended " + human(ago) + " ago."
 		}
+		// Having said it's over, say so if it comes back, however soon.
+		inc.NotifiedAt = nil
 		m.send(Message{Event: EventRecovery, Title: "Resolved: " + inc.Title, Body: body, Rule: inc.Rule, Host: inc.Host, Target: inc.Target, IncidentID: inc.ID, At: ended})
 	}
 	delete(m.told, k)

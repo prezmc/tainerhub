@@ -145,7 +145,7 @@ function RulesForm({ rules }: { rules: Rules }) {
     >
       <h3 className="text-sm font-semibold text-white">What to watch</h3>
       <p className="mb-2 text-xs text-ink-100/50">
-        Checked every 30 seconds from what agents already send. A problem that clears and comes back within 30 minutes counts as the same one, and repeats are sent at most once an hour.
+        Checked every 30 seconds from what agents already send. One message when a problem starts and one when it clears; a problem that comes back within 30 minutes counts as the same one.
       </p>
       <div className="grid gap-4 lg:grid-cols-3">
         {groups.map((g) => (
