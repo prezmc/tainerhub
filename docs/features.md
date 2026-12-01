@@ -932,6 +932,21 @@ The verbs are `start`, `stop`, `restart`, `pause`, `unpause`, `kill`, `remove`, 
 <img src="images/mobile-containers.png" width="260" alt="The Containers page on a phone, with each container as a card">
 </p>
 
-TainerHub works in a phone's browser. The menu becomes a row you swipe sideways, below the logo and search box. Two-column pages such as the Overview stack into one column, and the Containers list shows each container as a card with its buttons underneath. Everything else works as on a computer, including logs and the command palette (tap the search box).
+TainerHub works in a phone's browser. The menu becomes a tab bar along the bottom of the screen (swipe it sideways if your role shows more pages than fit). Two-column pages such as the Overview stack into one column, and the Containers list shows each container as a card with its buttons underneath. Everything else works as on a computer, including logs and the command palette (tap the search box).
+
+### Install it as an app
+
+TainerHub can go on your home screen and open in its own window, without the browser's address bar:
+
+- **iPhone and iPad:** open TainerHub in Safari, tap **Share**, then **Add to Home Screen**.
+- **Android, and Chrome or Edge on a computer:** use **Install app** (or **Add to Home screen**) in the browser's menu.
+
+The app opens at the Overview with the TainerHub icon, and keeps you signed in as the browser does. It's the same web UI the hub serves, so it updates with the hub and needs nothing installed on your servers. It needs the hub to be reachable: it doesn't work offline and doesn't keep copies of your data on the device.
+
+### Tablets and foldables
+
+On a touch screen at least 768 pixels wide (a tablet, or a foldable such as iPhone Duo opened up), the screen splits in two. The page stays on the left and a container's details open in the right half instead of covering the page, so you can go down the list and see each one beside it. On the Containers page the right half waits for you to pick a container. On a foldable the split follows the fold.
+
+The layout follows the hinge as you move it: fold the phone shut and the outer screen gets the phone layout (bottom tab bar, details as a full-screen panel); open it and the two halves come back. Half-open works like open, on the inner screen. A computer with a mouse keeps the slide-over details panel whatever its window size.
 
 To reach TainerHub from outside your home network, use a VPN or [HTTPS through your reverse proxy](https-and-passkeys.md). Don't expose port 8585.

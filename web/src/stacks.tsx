@@ -213,7 +213,7 @@ export function JobPanel({ jobId, onClose }: { jobId: string; onClose: () => voi
     )
 
   return (
-    <div ref={panel} className="fixed inset-x-0 bottom-0 z-[45] mx-auto flex h-[46vh] max-w-[1500px] flex-col rounded-t-md border-t-2 border-lime-400 bg-panel shadow-[0_-20px_60px_-10px_rgba(0,0,0,0.8)] ring-1 ring-white/15 animate-[drawer_200ms_ease-out]">
+    <div ref={panel} className="fixed inset-x-0 bottom-0 z-[45] mx-auto flex h-[46vh] max-w-[1500px] flex-col rounded-t-md border-t-2 border-lime-400 bg-panel shadow-[0_-20px_60px_-10px_rgba(0,0,0,0.8)] ring-1 ring-white/15 safe-bottom animate-[drawer_200ms_ease-out]">
       <div className="flex flex-wrap items-center gap-3 border-b border-white/[0.06] px-5 py-3">
         {state === 'gone' ? <CircleX className="size-5 text-ink-100/40" /> : icon}
         <div className="min-w-0">

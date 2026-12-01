@@ -2,9 +2,18 @@
 <html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- viewport-fit=cover: draw under the notch and home bar; the layout pads with env(safe-area-inset-*) -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0a1210" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <!-- Installable web app: Add to Home Screen on iPhone and iPad, Install in Chrome and Edge -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="TainerHub" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>TainerHub</title>
   </head>
   <body class="text-zinc-100 antialiased">

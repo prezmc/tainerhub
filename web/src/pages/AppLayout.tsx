@@ -1,7 +1,8 @@
-import { Link, Navigate, Outlet, useNavigate } from '@tanstack/react-router'
+import { Link, Navigate, Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
-import { Bell, Fingerprint, LogOut, Search, TriangleAlert } from 'lucide-react'
+import { Bell, Boxes, Database, Fingerprint, Layers, LayoutDashboard, LogOut, PanelRight, ScrollText, Search, Server, Settings, TriangleAlert, Users, type LucideIcon } from 'lucide-react'
+import { ScreenContext, useScreenLayout } from '../screenui'
 import type { Incident } from '../alerts'
 import { useOpenAlerts } from '../fleet'
 import { api, ApiError, can, errorText, type Activity, type Container, type Host, type Me } from '../api'
@@ -80,12 +81,32 @@ function NavPill({ to, label, exact }: { to: NavTo; label: string; exact?: boole
   )
 }
 
+/** One tab in the bottom tab bar (phone width, or a foldable folded shut). */
+function TabLink({ to, label, icon: Icon, exact }: { to: NavTo; label: string; icon: LucideIcon; exact?: boolean }) {
+  return (
+    <Link
+      to={to}
+      activeOptions={{ exact }}
+      className="flex min-w-[68px] flex-1 flex-col items-center gap-1 px-1 pb-1.5 pt-2 font-display text-[10.5px] font-medium uppercase tracking-[0.08em] text-ink-100/55"
+      activeProps={{ className: '!text-lime-300' }}
+    >
+      <Icon className="size-5" />
+      {label}
+    </Link>
+  )
+}
+
+/** Tab bar height without the home indicator's inset (matches TabLink). */
+const TABBAR_H = 58
+
 export function AppLayout() {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const toast = useToast()
   const me = useQuery({ queryKey: ['me'], queryFn: () => api<Me>('/api/me') })
   const live = useFleetStream()
+  const screen = useScreenLayout()
+  const path = useRouterState({ select: (s) => s.location.pathname })
   const [logsFor, setLogsFor] = useState<Container | null>(null)
   const [detailsFor, setDetailsFor] = useState<Container | null>(null)
   const [paletteOpen, setPaletteOpen] = useState(false)
@@ -123,6 +144,14 @@ export function AppLayout() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
+  // Toasts and other things pinned to the bottom sit above the tab bar.
+  useEffect(() => {
+    document.documentElement.style.setProperty('--tabbar-h', screen.compact ? `${TABBAR_H}px` : '0px')
+    return () => {
+      document.documentElement.style.removeProperty('--tabbar-h')
+    }
+  }, [screen.compact])
+
   if (me.isPending) return <div className="flex min-h-screen items-center justify-center text-sm text-ink-100/60">Loading…</div>
   if (me.isError && me.error instanceof ApiError && me.error.status === 401) {
     // Back to this page after signing in (Login only follows same-site paths).
@@ -149,7 +178,22 @@ export function AppLayout() {
     .slice(0, 2)
     .toUpperCase()
 
+  // Opened up (a foldable's inner screen, a tablet): container details dock
+  // in the right pane, and the Containers page keeps that pane ready.
+  const sidePane = screen.twoPane && (detailsFor || path === '/containers')
+  const nav = [
+    { to: '/' as const, label: 'Overview', icon: LayoutDashboard, exact: true, show: true },
+    { to: '/containers' as const, label: 'Containers', icon: Boxes, show: true },
+    { to: '/stacks' as const, label: 'Stacks', icon: Layers, show: true },
+    { to: '/resources' as const, label: 'Resources', icon: Database, show: true },
+    { to: '/hosts' as const, label: 'Hosts', icon: Server, show: true },
+    { to: '/users' as const, label: 'Users', icon: Users, show: hubAdmin(me.data.user) },
+    { to: '/audit' as const, label: 'Audit', icon: ScrollText, show: can(me.data.user, 'admin') },
+    { to: '/settings' as const, label: 'Settings', icon: Settings, show: hubAdmin(me.data.user) },
+  ].filter((n) => n.show)
+
   return (
+    <ScreenContext.Provider value={screen}>
     <MeContext.Provider value={me.data}>
       <LiveContext.Provider value={live}>
       <LogsContext.Provider value={openLogs}>
@@ -157,29 +201,38 @@ export function AppLayout() {
         <TerminalContext.Provider value={openTerminal}>
         <DetailsContext.Provider value={setDetailsFor}>
         <PaletteContext.Provider value={openPalette}>
-          <div className={cx('min-h-screen', (logsFor || jobId) && 'pb-[48vh]', termFor && 'pb-[54vh]')}>
-            <header className="sticky top-0 z-30 border-b border-line bg-canvas/85 backdrop-blur-md">
-              <div className="mx-auto flex max-w-[1500px] flex-wrap items-center gap-3 px-4 py-3 sm:px-8">
+          <div
+            className={cx('safe-x min-h-screen', (logsFor || jobId) && 'pb-[48vh]', termFor && 'pb-[54vh]')}
+            style={{
+              paddingRight: sidePane ? screen.width - screen.pageEnd : undefined,
+              paddingBottom: screen.compact && !(logsFor || jobId || termFor) ? `calc(${TABBAR_H}px + var(--safe-bottom))` : undefined,
+            }}
+          >
+            <header className="safe-top sticky top-0 z-30 border-b border-line bg-canvas/85 backdrop-blur-md">
+              <div className={cx('mx-auto flex max-w-[1500px] flex-wrap items-center gap-3 py-3', screen.compact ? 'px-4' : 'px-4 sm:px-8')}>
                 <Link to="/" aria-label="TainerHub home">
                   <Logo />
                 </Link>
-                <nav className="order-3 flex w-full gap-0.5 overflow-x-auto lg:order-none lg:ml-4 lg:w-auto">
-                  <NavPill to="/" label="Overview" exact />
-                  <NavPill to="/containers" label="Containers" />
-                  <NavPill to="/stacks" label="Stacks" />
-                  <NavPill to="/resources" label="Resources" />
-                  <NavPill to="/hosts" label="Hosts" />
-                  {hubAdmin(me.data.user) && <NavPill to="/users" label="Users" />}
-                  {can(me.data.user, 'admin') && <NavPill to="/audit" label="Audit" />}
-                  {hubAdmin(me.data.user) && <NavPill to="/settings" label="Settings" />}
-                </nav>
+                {!screen.compact && (
+                  <nav className={cx('order-3 flex w-full gap-0.5 overflow-x-auto', !sidePane && 'lg:order-none lg:ml-4 lg:w-auto')}>
+                    {nav.map((n) => (
+                      <NavPill key={n.to} to={n.to} label={n.label} exact={n.exact} />
+                    ))}
+                  </nav>
+                )}
                 <button
                   onClick={openPalette}
                   className="group ml-auto flex min-w-0 flex-1 items-center gap-2 rounded-[2px] bg-ink-950/70 px-3.5 py-2 text-left text-sm text-ink-100/55 ring-1 ring-line transition hover:ring-lime-400/40 lg:ml-0 lg:max-w-xl"
                 >
                   <Search className="size-4 shrink-0" />
                   <span className="truncate">
-                    Search or run a command, e.g. <span className="mono text-lime-300">restart pihole</span>
+                    {screen.compact || sidePane ? (
+                      'Search or run a command'
+                    ) : (
+                      <>
+                        Search or run a command, e.g. <span className="mono text-lime-300">restart pihole</span>
+                      </>
+                    )}
                   </span>
                   <span className="ml-auto hidden xl:block">
                     <Kbd>⌘K</Kbd>
@@ -224,10 +277,20 @@ export function AppLayout() {
                 )}
               </div>
             )}
-            <main className="mx-auto max-w-[1500px] px-4 py-8 sm:px-8">
+            <main className={cx('mx-auto max-w-[1500px]', screen.compact ? 'px-4 py-5' : 'px-4 py-8 sm:px-8')}>
               <Outlet />
             </main>
           </div>
+          {screen.compact && (
+            <nav aria-label="Main" className="safe-x safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-line bg-canvas/90 backdrop-blur-md">
+              <div className="flex overflow-x-auto" style={{ height: TABBAR_H }}>
+                {nav.map((n) => (
+                  <TabLink key={n.to} to={n.to} label={n.label} icon={n.icon} exact={n.exact} />
+                ))}
+              </div>
+            </nav>
+          )}
+          {sidePane && !detailsFor && <EmptyPane left={screen.paneStart} />}
           {detailsFor && <LiveDetails c={detailsFor} onClose={() => setDetailsFor(null)} />}
           {logsFor && <LogsPanel container={logsFor} onClose={() => setLogsFor(null)} />}
           {jobId && <JobPanel jobId={jobId} onClose={() => setJobId(null)} />}
@@ -245,6 +308,17 @@ export function AppLayout() {
       </LogsContext.Provider>
       </LiveContext.Provider>
     </MeContext.Provider>
+    </ScreenContext.Provider>
+  )
+}
+
+/** The right pane on the Containers page, opened up, before a container is picked. */
+function EmptyPane({ left }: { left: number }) {
+  return (
+    <aside className="safe-top fixed inset-y-0 right-0 z-20 flex flex-col items-center justify-center gap-3 border-l border-line bg-panel/40 p-8 text-center" style={{ left, paddingRight: 'calc(2rem + var(--safe-right))' }}>
+      <PanelRight className="size-8 text-ink-100/30" />
+      <p className="max-w-xs text-sm text-ink-100/50">Pick a container to see its details here.</p>
+    </aside>
   )
 }
 

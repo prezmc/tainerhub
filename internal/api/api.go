@@ -1556,6 +1556,12 @@ func (s *Server) spa() http.Handler {
 						if s.servePrecompressed(w, r, p) {
 							return
 						}
+					} else {
+						// favicon, app icons, web app manifest: fixed names, so revalidate
+						w.Header().Set("Cache-Control", "no-cache")
+					}
+					if path.Ext(p) == ".webmanifest" { // not in Go's built-in MIME table
+						w.Header().Set("Content-Type", "application/manifest+json")
 					}
 					files.ServeHTTP(w, r)
 					return

@@ -11,6 +11,7 @@ import { useFleet } from '../fleet'
 import { networkOwner, networkUsers } from '../sharednet'
 import { Badge, Button, ErrorNote, IconButton, StatusDot, cx, toneOf, useLayer, useToast } from '../ui'
 import { useMe } from './AppLayout'
+import { useScreen } from '../screenui'
 import { ContainerMoveNotes, MoveContainerDialog, movable } from './MoveContainer'
 import { ContainerAutoUpdate } from '../autoupdatesui'
 import { TrendCharts } from '../chart'
@@ -26,8 +27,12 @@ export function DetailsPanel({ container, onClose }: { container: Container; onC
   const shared = { owner: container.networkOf ? (networkOwner(container, fleet.containers)?.name ?? container.networkOf.slice(0, 12)) : undefined, users: networkUsers(container, fleet.containers) }
   const q = useContainerDetail(container, 15000)
 
+  // Opened up (a foldable's inner screen, a tablet), the panel docks in the
+  // right pane beside the page instead of covering it.
+  const screen = useScreen()
+  const docked = screen.twoPane
   const layer = useRef<HTMLDivElement>(null)
-  useLayer(true, layer, onClose, { modal: true })
+  useLayer(true, layer, onClose, { modal: !docked })
 
   const d = q.data?.detail
   const running = container.state === 'running'
@@ -37,14 +42,18 @@ export function DetailsPanel({ container, onClose }: { container: Container; onC
   const [moving, setMoving] = useState(false)
 
   return createPortal(
-    <div ref={layer} className="fixed inset-0 z-40">
-      <div className="absolute inset-0 bg-black/50" onClick={onClose} />
+    <div ref={layer} className={cx('fixed inset-y-0 right-0 z-40', !docked && 'left-0')} style={docked ? { left: screen.paneStart } : undefined}>
+      {!docked && <div className="absolute inset-0 bg-black/50" onClick={onClose} />}
       <aside
-        role="dialog"
-        aria-modal="true"
+        role={docked ? 'complementary' : 'dialog'}
+        aria-modal={docked ? undefined : true}
         tabIndex={-1}
         aria-label={`${container.name} details`}
-        className="absolute inset-y-0 right-0 flex w-full max-w-xl flex-col bg-panel outline-none shadow-2xl shadow-black/70 ring-1 ring-white/15 animate-[slide_180ms_ease-out]"
+        className={cx(
+          'safe-top safe-bottom absolute inset-y-0 right-0 flex w-full flex-col bg-panel outline-none',
+          docked ? 'border-l border-line' : 'max-w-xl shadow-2xl shadow-black/70 ring-1 ring-white/15 animate-[slide_180ms_ease-out]',
+        )}
+        style={{ paddingRight: 'var(--safe-right)' }}
       >
         <header className="border-b border-white/10 p-6">
           <div className="flex items-start gap-3">
