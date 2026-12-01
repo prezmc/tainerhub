@@ -88,7 +88,7 @@ TainerHub warns before you stop or remove its own containers, and before you sto
 
 ### Works on your phone
 
-The UI fits a phone screen, so you can check on things and restart a container from anywhere you can reach the hub. Add it to your home screen to use it as an app. On a tablet or an opened-up foldable, container details open beside the list, split at the fold. See [Phone layout](docs/features.md#phone-layout).
+The UI fits a phone screen, so you can check on things and restart a container from anywhere you can reach the hub. Add it to your home screen to use it as an app. On an iPad or an opened-up foldable, container details open beside the list (split at the fold on a foldable). See [Phone layout](docs/features.md#phone-layout).
 
 <p align="center">
 <img src="docs/images/mobile-overview.png" width="260" alt="The Overview page on a phone">

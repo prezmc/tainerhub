@@ -945,8 +945,13 @@ The app opens at the Overview with the TainerHub icon, and keeps you signed in a
 
 ### Tablets and foldables
 
-On a touch screen at least 768 pixels wide (a tablet, or a foldable such as iPhone Duo opened up), the screen splits in two. The page stays on the left and a container's details open in the right half instead of covering the page, so you can go down the list and see each one beside it. On the Containers page the right half waits for you to pick a container. On a foldable the split follows the fold.
+On a touch screen at least 768 pixels wide (an iPad or other tablet, or a foldable such as iPhone Duo opened up), the screen splits in two. The page stays on the left and a container's details open on the right instead of covering the page, so you can go down the list and see each one beside it. The list switches to cards when its side is too narrow for the full table.
 
-The layout follows the hinge as you move it: fold the phone shut and the outer screen gets the phone layout (bottom tab bar, details as a full-screen panel); open it and the two halves come back. Half-open works like open, on the inner screen. A computer with a mouse keeps the slide-over details panel whatever its window size.
+- **iPad held upright:** the page uses the whole screen until you pick a container, then the screen splits down the middle.
+- **iPad on its side:** the page gets about 60% and the details about 40%. On the Containers page the right side waits for you to pick a container.
+- **Narrow windows (Slide Over, half of Split View, a small Stage Manager window):** the phone layout, with the tab bar at the bottom. Wider windows get the split. The layout follows the window as you resize it.
+- **iPad with a trackpad or keyboard:** still treated as a touch screen, and ⌘K opens the command palette.
+
+On a foldable the split follows the fold, and the layout follows the hinge as you move it. Fold the phone shut and the outer screen gets the phone layout (bottom tab bar, details as a full-screen panel). Open it and the two halves come back. Half-open works like open, on the inner screen. A computer with a mouse keeps the slide-over details panel whatever its window size.
 
 To reach TainerHub from outside your home network, use a VPN or [HTTPS through your reverse proxy](https-and-passkeys.md). Don't expose port 8585.

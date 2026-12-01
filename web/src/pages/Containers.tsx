@@ -21,7 +21,8 @@ type Group = 'host' | 'stack' | 'state'
 type Section = { key: string; title: string; subtitle: string; items: Container[]; host?: Host; accent: string }
 
 // One grid for the header and every row, so columns line up.
-const COLS = 'md:grid md:grid-cols-[minmax(170px,1.5fr)_minmax(140px,1.3fr)_minmax(110px,1fr)_120px_64px_76px_76px_168px] md:items-center md:gap-4'
+// Table from 67rem of list width (its columns need ~1070px); cards below, as on a phone.
+const COLS = '@[67rem]:grid @[67rem]:grid-cols-[minmax(170px,1.5fr)_minmax(140px,1.3fr)_minmax(110px,1fr)_120px_64px_76px_76px_168px] @[67rem]:items-center @[67rem]:gap-4'
 
 /** Folded sections, remembered per browser (keys like "host:<id>", "stack:<name>"). */
 function useCollapsed() {
@@ -246,8 +247,8 @@ export function ContainersPage() {
             >
               <ChevronDown className={cx('size-4 shrink-0 text-ink-100/50 transition', folded && '-rotate-90')} />
               <span className={cx('h-4 w-[3px] shrink-0', s.accent)} />
-              <h2 className="truncate font-display text-[15px] font-bold text-white">{s.title}</h2>
-              {s.subtitle && <span className="hidden truncate text-xs text-ink-100/50 sm:inline">{s.subtitle}</span>}
+              <h2 className="max-w-[60%] shrink-0 truncate font-display text-[15px] font-bold text-white">{s.title}</h2>
+              {s.subtitle && <span className="hidden min-w-0 truncate text-xs text-ink-100/50 @[36rem]:inline">{s.subtitle}</span>}
               {folded && issues > 0 && <span className="shrink-0 font-mono text-[11px] uppercase text-rose-300">{issues} need attention</span>}
               <span className="ml-auto shrink-0 font-mono text-xs tabular-nums text-ink-100/60">
                 {s.items.filter((c) => c.state === 'running').length}/{s.items.length} running
@@ -351,9 +352,9 @@ const Row = memo(function Row({ c, host, operator, admin, showHost, busy, run, v
           )}
         </div>
         {/* phones: state + actions on the first line */}
-        <span className="ml-auto shrink-0 font-mono text-[11px] uppercase text-ink-100/60 md:hidden">{stateLabel(c)}</span>
+        <span className="ml-auto shrink-0 font-mono text-[11px] uppercase text-ink-100/60 @[67rem]:hidden">{stateLabel(c)}</span>
       </div>
-      <div className="mt-1 flex min-w-0 items-center gap-1.5 md:mt-0">
+      <div className="mt-1 flex min-w-0 items-center gap-1.5 @[67rem]:mt-0">
         <span className="mono truncate text-xs text-ink-100/60" title={c.image}>
           {c.image}
         </span>
@@ -363,7 +364,7 @@ const Row = memo(function Row({ c, host, operator, admin, showHost, busy, run, v
           </span>
         )}
       </div>
-      <div className="mono hidden truncate text-xs text-ink-100/70 md:block" title={ports.join(', ')}>
+      <div className="mono hidden truncate text-xs text-ink-100/70 @[67rem]:block" title={ports.join(', ')}>
         {ports.length === 0 && via ? (
           <span className="font-sans text-ink-100/50" title={`It runs in ${via}'s network: its ports are published on ${via}.`}>
             via {via}
@@ -382,16 +383,16 @@ const Row = memo(function Row({ c, host, operator, admin, showHost, busy, run, v
           </>
         )}
       </div>
-      <div className="hidden min-w-0 md:block">
+      <div className="hidden min-w-0 @[67rem]:block">
         <div className={cx('font-mono text-[11px] uppercase', bad ? 'text-rose-300' : running ? 'text-emerald-300' : paused ? 'text-amber-300' : 'text-ink-100/50')}>{stateLabel(c)}</div>
         <div className="truncate text-xs text-ink-100/50">{uptime}</div>
       </div>
-      <div className={cx('mono hidden text-right text-xs tabular-nums md:block', (c.cpu ?? 0) >= 50 ? 'text-rose-300' : 'text-ink-100/80')}>{running && c.cpu !== undefined ? `${c.cpu.toFixed(1)}%` : '–'}</div>
-      <div className="mono hidden text-right text-xs tabular-nums text-ink-100/80 md:block">{running ? mem(c.mem) : '–'}</div>
-      <div className="mono hidden text-right text-xs tabular-nums text-ink-100/80 md:block" title={c.size ? storageDetail(c.size) : 'Not measured yet'}>
+      <div className={cx('mono hidden text-right text-xs tabular-nums @[67rem]:block', (c.cpu ?? 0) >= 50 ? 'text-rose-300' : 'text-ink-100/80')}>{running && c.cpu !== undefined ? `${c.cpu.toFixed(1)}%` : '–'}</div>
+      <div className="mono hidden text-right text-xs tabular-nums text-ink-100/80 @[67rem]:block">{running ? mem(c.mem) : '–'}</div>
+      <div className="mono hidden text-right text-xs tabular-nums text-ink-100/80 @[67rem]:block" title={c.size ? storageDetail(c.size) : 'Not measured yet'}>
         {bytes(storageOf(c))}
       </div>
-      <div className="mt-1.5 flex items-center justify-end gap-0.5 md:mt-0">
+      <div className="mt-1.5 flex items-center justify-end gap-0.5 @[67rem]:mt-0">
         <IconButton icon={ScrollText} label="Logs" onClick={() => openLogs(c)} />
         {operator && (
           <>

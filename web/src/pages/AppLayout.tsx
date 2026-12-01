@@ -179,8 +179,9 @@ export function AppLayout() {
     .toUpperCase()
 
   // Opened up (a foldable's inner screen, a tablet): container details dock
-  // in the right pane, and the Containers page keeps that pane ready.
-  const sidePane = screen.twoPane && (detailsFor || path === '/containers')
+  // in the right pane, and on a wide screen the Containers page keeps that
+  // pane ready.
+  const sidePane = screen.twoPane && (detailsFor || (screen.keepPane && path === '/containers'))
   const nav = [
     { to: '/' as const, label: 'Overview', icon: LayoutDashboard, exact: true, show: true },
     { to: '/containers' as const, label: 'Containers', icon: Boxes, show: true },
@@ -277,7 +278,7 @@ export function AppLayout() {
                 )}
               </div>
             )}
-            <main className={cx('mx-auto max-w-[1500px]', screen.compact ? 'px-4 py-5' : 'px-4 py-8 sm:px-8')}>
+            <main className={cx('@container mx-auto max-w-[1500px]', screen.compact ? 'px-4 py-5' : 'px-4 py-8 sm:px-8')}>
               <Outlet />
             </main>
           </div>
