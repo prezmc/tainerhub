@@ -176,7 +176,7 @@ export interface Container {
   hostNetwork?: boolean
   /** Runs in another container's network (network_mode container:<x>): that container's name or ID. Its ports are published there. */
   networkOf?: string
-  /** The only container of its compose project: unless TainerHub manages that project as a stack, it updates on its own (see updatesAlone). */
+  /** The only container of its compose project: updating it on its own updates the whole project (see updatesViaStack). */
   solo?: boolean
   hostId: string
   hostName: string

@@ -274,19 +274,18 @@ func (s *Server) containerAutoUpdate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"enabled": on})
 }
 
-// aloneRefusal is why container c, of a compose project, can't be updated
-// by itself (status and message, "" if it can): it shares its project with
-// other containers, or TainerHub manages the project as a stack.
+// aloneRefusal is why container c, of a compose project, can't be opted
+// in to automatic updates by itself (status and message, "" if it can):
+// TainerHub manages the project as a stack, whose own automatic updates
+// record a rollback point, roll back on failure and won't deploy unreviewed
+// edits. It can still be updated on its own by hand (Pull & recreate).
 func (s *Server) aloneRefusal(ctx context.Context, hostID string, c wire.Container) (int, string) {
 	managed, err := s.managedProjects(ctx, hostID)
 	if err != nil {
 		return http.StatusInternalServerError, "couldn't read the stacks: " + err.Error()
 	}
-	switch {
-	case managed[strings.ToLower(c.Project)]:
-		return http.StatusConflict, c.Name + " belongs to the " + c.Project + " stack, which TainerHub manages: it updates with the stack's Pull & redeploy"
-	case !wire.UpdatesAlone(c, false):
-		return http.StatusConflict, c.Name + " is one of several containers in the compose project " + c.Project + ": they update together as a stack (a project started outside TainerHub has to be taken over first)"
+	if !wire.AutoUpdatesAlone(c, managed[strings.ToLower(c.Project)]) {
+		return http.StatusConflict, c.Name + " belongs to the " + c.Project + " stack, which TainerHub manages: automatic updates run for the whole stack, with a rollback point and an automatic rollback"
 	}
 	return 0, ""
 }

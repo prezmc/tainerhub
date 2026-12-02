@@ -431,6 +431,9 @@ func (s *Server) autoTarget(ctx context.Context, a *registry.Agent, t store.Auto
 			return o
 		}
 		o.Result = autoOK
+		if len(res.Warnings) > 0 {
+			o.Reason = strings.Join(res.Warnings, "; ")
+		}
 		if c.State != "running" {
 			return o // a stopped container is recreated stopped: nothing to wait for
 		}
@@ -591,7 +594,8 @@ func updateableRef(ref string) bool {
 	return ref != "" && !strings.Contains(ref, "@") && !strings.HasPrefix(ref, "sha256:")
 }
 
-// planContainer finds a standalone container by name and says whether it
+// planContainer finds a container opted in on its own by name (standalone,
+// or in a compose project TainerHub doesn't manage) and says whether it
 // has a newer image (refs) or why it's skipped.
 // managed holds the (lower-case) names of the compose projects TainerHub
 // manages as stacks on the host (see managedProjects).
@@ -608,16 +612,14 @@ func planContainer(name string, st registry.Status, upd wire.ImageUpdates, manag
 		return nil, nil, "TainerHub's own containers are updated from Hosts → Updates"
 	case c == nil:
 		return nil, nil, "no container with this name on the host"
-	case !wire.UpdatesAlone(*c, managed[strings.ToLower(c.Project)]):
-		return nil, nil, "it now belongs to the compose project " + c.Project + ", which updates as a stack"
+	case !wire.AutoUpdatesAlone(*c, managed[strings.ToLower(c.Project)]):
+		return nil, nil, "it now belongs to the " + c.Project + " stack, which TainerHub manages: it updates with the stack"
 	case !updateableRef(c.Image):
 		return nil, nil, "it uses a pinned image (by digest or ID)"
 	case !containerNewer(*c, upd):
 		return nil, nil, "already up to date"
 	}
-	if users := wire.NetworkUsers(*c, st.Containers); len(users) > 0 {
-		return nil, nil, strings.Join(users, ", ") + " " + plural(len(users), "uses", "use") + " its network; put them in one compose stack to update them together"
-	}
+	// Containers in its network are recreated by the agent to join the new one.
 	return c, []string{c.Image}, ""
 }
 

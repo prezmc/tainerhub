@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -228,28 +229,19 @@ func (d *SocketDocker) recreate(ctx context.Context, id string, auths []wire.Reg
 		return res, err
 	}
 	name := strings.TrimPrefix(meta.Name, "/")
-	// A compose project's only container updates on its own, keeping its
-	// compose labels, so `docker compose up` still sees it as the service's
-	// container. One of several updates with its stack: replacing it alone
-	// could leave the others on a network or dependency that's gone.
-	if p := meta.Config.Labels["com.docker.compose.project"]; p != "" {
-		if n, err := d.projectSize(ctx, p); err != nil {
-			return res, err
-		} else if n > 1 {
-			return res, fmt.Errorf("%s is one of %d containers in the %s compose stack: update it with the stack's Pull & redeploy, which updates them together", name, n, p)
-		}
-	}
+	// Any container updates on its own, a compose service included: it
+	// keeps its compose labels (and gets the new image's in
+	// com.docker.compose.image), so `docker compose up` still sees it as
+	// the service's container and leaves it alone.
 	if strings.HasPrefix(name, "tainerhub") {
 		return res, errors.New("TainerHub's own containers are updated from Hosts → Updates")
 	}
-	if users, err := d.networkUsers(ctx, meta.ID, name); err != nil {
+	// Containers in its network (network_mode container:/service:, a VPN
+	// gateway's apps) are tied to this container's ID: they're recreated
+	// to join the new one afterwards.
+	deps, err := d.networkDependents(ctx, meta.ID, name)
+	if err != nil {
 		return res, err
-	} else if len(users) > 0 {
-		verb, them := "use", "them"
-		if len(users) == 1 {
-			verb, them = "uses", "it"
-		}
-		return res, fmt.Errorf("%s %s this container's network, so replacing it would cut %s off for good. Put them in one compose stack and use the stack's Pull & redeploy, which recreates them together", strings.Join(users, ", "), verb, them)
 	}
 	ref := meta.Config.Image
 	if !updateable(ref) {
@@ -291,6 +283,13 @@ func (d *SocketDocker) recreate(ctx context.Context, id string, auths []wire.Reg
 			_ = d.remove(context.Background(), "/containers/"+url.PathEscape(newID)+"?force=1")
 		}
 		d.restore(meta.ID, name, wasRunning)
+		// The containers in its network lost it while it was down; the
+		// old container is back under the same ID, so a restart reconnects them.
+		for _, dep := range deps {
+			if dep.Running {
+				_ = d.post(context.Background(), "/containers/"+url.PathEscape(dep.ID)+"/restart", url.Values{"t": {"10"}})
+			}
+		}
 		return res, fmt.Errorf("%w (the old container was put back)", cause)
 	}
 	resp, err := d.doBody(ctx, http.MethodPost, "/containers/create", url.Values{"name": {name}}, body)
@@ -318,9 +317,84 @@ func (d *SocketDocker) recreate(ctx context.Context, id string, auths []wire.Reg
 			return rollback(created.ID, errors.New("the new container stopped right after starting; check its logs"))
 		}
 	}
+	for _, dep := range deps {
+		if err := d.rejoin(ctx, dep, created.ID, name); err != nil {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("%s couldn't join the new %s's network: %v. Recreate it (docker compose up -d for a compose service)", dep.Name, name, err))
+		} else {
+			res.Rejoined = append(res.Rejoined, dep.Name)
+		}
+	}
 	_ = d.remove(ctx, "/containers/"+url.PathEscape(meta.ID)+"?force=1")
 	res.Status = "updated"
 	return res, nil
+}
+
+// netDependent is a container that runs in another one's network.
+type netDependent struct {
+	ID, Name string
+	Running  bool
+	// Target is how its network mode names the other container: by name,
+	// or by ID (compose's service:<x> becomes container:<ID>).
+	Target string
+}
+
+// rejoin recreates dep, which ran in the network of the container just
+// replaced, so it runs in the new container's (ID newGW, name gwName).
+// Docker ties network_mode container:<x> to the container itself, so a
+// restart isn't enough when it named the old one by ID. Its settings and
+// image tag are kept; it starts again if it was running.
+func (d *SocketDocker) rejoin(ctx context.Context, dep netDependent, newGW, gwName string) error {
+	var insp map[string]json.RawMessage
+	if err := d.getJSON(ctx, "/containers/"+url.PathEscape(dep.ID)+"/json", nil, &insp); err != nil {
+		return err
+	}
+	var meta containerMeta
+	b, _ := json.Marshal(insp)
+	if err := json.Unmarshal(b, &meta); err != nil {
+		return err
+	}
+	var hc map[string]json.RawMessage
+	if err := json.Unmarshal(insp["HostConfig"], &hc); err != nil {
+		return err
+	}
+	target := newGW
+	if dep.Target == gwName {
+		target = gwName // it named it: keep naming it
+	}
+	hc["NetworkMode"], _ = json.Marshal("container:" + target)
+	insp["HostConfig"], _ = json.Marshal(hc)
+	body := d.createSpec(ctx, insp, meta, meta.Config.Image)
+
+	backup := fmt.Sprintf("%s-tainerhub-old-%d", dep.Name, time.Now().Unix())
+	running := meta.State.Running
+	if running {
+		if err := d.post(ctx, "/containers/"+url.PathEscape(meta.ID)+"/stop", url.Values{"t": {"10"}}); err != nil {
+			return fmt.Errorf("stop: %w", err)
+		}
+	}
+	if err := d.post(ctx, "/containers/"+url.PathEscape(meta.ID)+"/rename", url.Values{"name": {backup}}); err != nil {
+		d.restore(meta.ID, dep.Name, false)
+		return fmt.Errorf("rename: %w", err)
+	}
+	resp, err := d.doBody(ctx, http.MethodPost, "/containers/create", url.Values{"name": {dep.Name}}, body)
+	if err != nil {
+		d.restore(meta.ID, dep.Name, false)
+		return fmt.Errorf("create: %w", err)
+	}
+	var created struct {
+		ID string `json:"Id"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&created)
+	resp.Body.Close()
+	if running {
+		if err := d.post(ctx, "/containers/"+url.PathEscape(created.ID)+"/start", nil); err != nil {
+			_ = d.remove(context.Background(), "/containers/"+url.PathEscape(created.ID)+"?force=1")
+			d.restore(meta.ID, dep.Name, false)
+			return fmt.Errorf("start: %w", err)
+		}
+	}
+	_ = d.remove(ctx, "/containers/"+url.PathEscape(meta.ID)+"?force=1")
+	return nil
 }
 
 // containerMeta is the part of a container's inspection that recreating
@@ -404,40 +478,32 @@ func (d *SocketDocker) createSpec(ctx context.Context, insp map[string]json.RawM
 	return body
 }
 
-// networkUsers names the other containers (running or not) that run in the
-// network of the container with this ID and name (network_mode
-// container:<id or name>).
-func (d *SocketDocker) networkUsers(ctx context.Context, id, name string) ([]string, error) {
+// networkDependents are the other containers (running or not) that run in
+// the network of the container with this ID and name (network_mode
+// container:<id or name>, which compose's service:<x> becomes).
+func (d *SocketDocker) networkDependents(ctx context.Context, id, name string) ([]netDependent, error) {
 	var raw []struct {
 		ID         string `json:"Id"`
 		Names      []string
+		State      string
 		HostConfig struct{ NetworkMode string }
 	}
 	if err := d.getJSON(ctx, "/containers/json", url.Values{"all": {"1"}}, &raw); err != nil {
 		return nil, err
 	}
 	gw := wire.Container{ID: id, Name: name}
-	var cs []wire.Container
+	var out []netDependent
 	for _, r := range raw {
 		c := wire.Container{ID: r.ID, NetworkOf: wire.SharedNetworkTarget(r.HostConfig.NetworkMode)}
 		if len(r.Names) > 0 {
 			c.Name = strings.TrimPrefix(r.Names[0], "/")
 		}
-		cs = append(cs, c)
+		if wire.UsesNetworkOf(c, gw) {
+			out = append(out, netDependent{ID: r.ID, Name: c.Name, Running: r.State == "running", Target: c.NetworkOf})
+		}
 	}
-	return wire.NetworkUsers(gw, cs), nil
-}
-
-// projectSize counts the containers (any state) in compose project p.
-func (d *SocketDocker) projectSize(ctx context.Context, p string) (int, error) {
-	filters, _ := json.Marshal(map[string][]string{"label": {"com.docker.compose.project=" + p}})
-	var raw []struct {
-		ID string `json:"Id"`
-	}
-	if err := d.getJSON(ctx, "/containers/json", url.Values{"all": {"1"}, "filters": {string(filters)}}, &raw); err != nil {
-		return 0, err
-	}
-	return len(raw), nil
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
 }
 
 // restore undoes a half-done recreate: give the old container its name back

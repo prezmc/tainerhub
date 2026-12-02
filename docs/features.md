@@ -57,16 +57,25 @@ The `…` button (**More actions**) adds:
 | **Terminal** | Opens a [shell](#terminal) in a running container. Admins only. |
 | **Pause** / **Resume** | Freezes and unfreezes the container's processes. |
 | **Kill** | Sends `SIGKILL` at once, with no clean shutdown. |
-| **Pull & recreate** | Pulls the newest version of the image and replaces the container with an identical one. If the new one doesn't start, the old one is put back. For standalone containers. |
-| **Update via its stack** | Opens the container's stack on the Stacks page. For containers that share a compose project with others, or belong to a stack TainerHub manages. |
+| **Update this container** | Pull & recreate: pulls the newest version of the image and replaces the container with an identical one. If the new one doesn't start, the old one is put back. Any container, in a stack or not (see [Updating one container of a stack](#updating-one-container-of-a-stack)). |
+| **Update via its stack** | Opens the container's stack on the Stacks page, to update all its containers together. For containers that share a compose project with others, or belong to a stack TainerHub manages. |
 | **Move to another host…** | See [Moving a container to another host](#moving-a-container-to-another-host). Admins only, standalone containers. |
 | **Move with its stack…** | Opens its stack, which you can [move](#moving-a-stack-to-another-host). Admins only. |
 
-**Stop**, **Kill**, **Remove** and **Pull & recreate** ask you to confirm first.
+**Stop**, **Kill**, **Remove** and **Update this container** ask you to confirm first.
 
 **Removing a container** deletes it even if it's running. Its image is kept, and so are its named volumes unless you are an admin and tick the box to remove them too. Volumes that other containers still use are always kept, and TainerHub tells you which. A container that belongs to a stack comes back the next time the stack is deployed.
 
-**A compose project of one container** that TainerHub doesn't manage (a single-service compose file started by hand or by another tool) counts as standalone: it gets **Pull & recreate** and its own automatic-update switch. The new container keeps its compose labels, so a later `docker compose up` on that file leaves it alone. Containers that share a project with others update with their stack, because replacing one alone can cut the others off. A stack TainerHub manages always updates with **Pull & redeploy**.
+#### Updating one container of a stack
+
+**Update this container** works on any container, including one service of a compose project or of a stack TainerHub manages. Only that container is replaced; the confirmation says what else it touches:
+
+- **The rest of the stack** keeps running on its current images. The stack's **Pull & redeploy** still updates them all together.
+- **Compose doesn't undo it.** The new container keeps its compose labels and gets the new image's ID in `com.docker.compose.image`, so a later `docker compose up` (or **Deploy**) leaves it on the new image.
+- **A compose file that names another tag.** If the stack's compose file has a different image for that service (say `app:1` while the container runs `app:latest`), the confirmation warns that redeploying the stack puts the file's image back. Change the file to keep the update. It also warns when the stack runs a [rollback](#rolling-back-a-stack).
+- **Containers in its network** (`network_mode: "service:x"` or `--network container:x`, such as apps behind a [VPN gateway](#routing-containers-through-a-vpn)) lose networking while x is replaced. The confirmation names them, and afterwards TainerHub recreates them, with the same settings and image tag, so they run in the new x's network; running ones start again. Compose recreates them once more on the next `docker compose up`, because it ties them to x's container ID; nothing goes back to an old image.
+- **If the new container doesn't start**, the old one is put back and the containers in its network are restarted.
+- It's refused while a job (a deploy, an update, a move) is running for the stack.
 
 #### TainerHub's own containers
 
@@ -82,7 +91,7 @@ The hub, its database and the agents get extra warnings.
 A container started with `network_mode: "service:x"` or `--network container:x` (as with a [VPN gateway](#routing-containers-through-a-vpn)) shows **via x** in the Ports column, and its ports are listed on x.
 
 - Stopping, killing, restarting or removing x warns first: the containers in its network lose all networking until they're restarted, or recreated if x is gone.
-- TainerHub won't **Pull & recreate** or move x on its own while others use its network. Put them in one compose stack instead: **Pull & redeploy** recreates them together.
+- **Update this container** on x recreates them afterwards so they join the new x (see [Updating one container of a stack](#updating-one-container-of-a-stack)). TainerHub won't move x to another host while others use its network: put them in one compose stack and move that.
 
 ### Details panel
 
@@ -176,8 +185,8 @@ The hub has each host check for newer images 2–3 minutes after its agent conne
 
 To update:
 
-- **A standalone container**: **More actions → Pull & recreate**.
-- **A container in a stack**: **Pull & redeploy** on its stack.
+- **Any one container**: **More actions → Update this container** (Pull & recreate), in a stack or not.
+- **A whole stack**: **Pull & redeploy** on its stack.
 - **TainerHub's own containers**: the [update card](#update-card) on the Hosts page.
 
 To have this done for you at night, use automatic updates.
@@ -187,7 +196,7 @@ To have this done for you at night, use automatic updates.
 Automatic updates are off until an admin turns them on for a stack or a container, one at a time:
 
 - **A stack**: the **Automatic updates** switch on the stack's page (stacks TainerHub manages). The Stacks list shows an **auto** badge.
-- **A standalone container**: the same switch in its details panel. A container that shares its compose project with others can't be turned on alone: turn it on for the stack instead (take the project over first if it was started outside TainerHub).
+- **A container**: the same switch in its details panel. That includes a service of a compose project TainerHub doesn't manage (started by hand or another tool), which has no stack switch; containers in its network are recreated to join it, as with **Update this container**. A container of a stack TainerHub manages has no switch of its own: turn it on for the stack, whose updates record a rollback point, roll back automatically if they fail and won't deploy unsaved edits. Updating stack members one by one at night would skip all three.
 
 <img src="images/stack-auto.png" width="900" alt="A stack page with the Automatic updates switch on, its next window and the last result: updated to the newest image">
 

@@ -234,7 +234,8 @@ Public `POST`s still need `X-TainerHub: 1`. Sign-in endpoints are rate limited (
 | GET | `/api/hosts/{id}/containers/{cid}` | viewer | yes | Details. |
 | GET | `/api/hosts/{id}/containers/{cid}/logs` | viewer | yes | SSE log stream. |
 | POST | `/api/hosts/{id}/containers/{cid}/{action}` | operator | yes | `start`, `stop`, `restart`, `pause`, `unpause`, `kill`, `remove`. `204`. |
-| POST | `/api/hosts/{id}/containers/{cid}/recreate` | operator | yes | Pull the image and recreate a standalone container, or the only container of a compose project TainerHub doesn't manage (`409` otherwise). |
+| GET | `/api/hosts/{id}/containers/{cid}/recreate` | operator | yes | What updating this one container would touch: `{"project", "service", "stackId", "siblings", "dependents", "fileImage", "rolledBack", "refusal"}`. `dependents` run in its network and are recreated to join the new container; `fileImage` is the image the managed stack's compose file names for the service when it isn't the one the container runs (a redeploy puts it back); `refusal` is why it can't run now. |
+| POST | `/api/hosts/{id}/containers/{cid}/recreate` | operator | yes | Pull the image and recreate this container on its own, in a stack or not. `409` for TainerHub's own containers, a pinned image, or while a job runs for its stack. |
 | POST | `/api/hosts/{id}/containers/{cid}/remove-with-volumes` | admin | yes | Remove with its anonymous volumes and the named ones you list. |
 | POST | `/api/hosts/{id}/containers/{cid}/measure-folders` | operator | yes | Measure the host folders the container bind-mounts now (up to 2 minutes each); the new sizes arrive with the next container list. `204`. |
 | GET | `/api/hosts/{id}/containers/{cid}/move` | admin | yes | Check a move. Query: `host=<target id>`. |
@@ -248,7 +249,7 @@ Public `POST`s still need `X-TainerHub: 1`. Sign-in endpoints are rate limited (
 
 - **Details** returns `{"detail", "envRevealed", "hostId", "hostName"}`. `detail` has `id`, `name`, `image`, `imageId`, `created`, `state`, `cmd`, `entrypoint`, `workingDir`, `user`, `env`, `labels`, `restartPolicy`, `privileged`, `networkMode`, `memoryLimit`, `nanoCpus`, `mounts`, `networks`, `ports`. Below admin, environment values, label values and command arguments are hidden and `envRevealed` is `false`.
 - `remove` force-removes. The agent refuses to stop, kill, pause or remove TainerHub's own containers (`502` with the reason).
-- `recreate` returns `{"status": "updated" | "current", "oldImage", "newImage"}`.
+- `recreate` returns `{"status": "updated" | "current", "oldImage", "newImage", "rejoined", "warnings"}`. `rejoined` names the containers in its network that were recreated to join the new one; `warnings` says which couldn't be.
 - `remove-with-volumes` body: `{"volumes": ["name", ...]}` (up to 32). Returns `{"anonymous", "removed", "kept": [{"name", "reason"}]}`.
 - Move check: the report's `folders` lists each host folder the container mounts as `{"path", "copyable", "reason"?, "ready"?, "network"?}`: whether TainerHub can copy it to the target (both agents new enough, a folder rather than a file or system path, missing on the target or holding no files), why not, and whether the target already has it empty.
 - Move body: `hostId` (target), `folders` (optional: host folders to copy, `[{"path", "exclude": ["cache", ...]}]`, each one the check reports `copyable`; `exclude` lists subfolders to leave out, up to 32), `outside` (the other host folders the check listed, to confirm you've seen they aren't copied; with `folders` it must match the check's `confirm` minus those). `409` with `{"error", "report"}` if the check finds blockers.
@@ -344,7 +345,7 @@ Prune returns `{"deleted", "reclaimed" (bytes), "kept": [{"name", "reason"}]}`. 
 | POST | `/api/auto-updates/run` | admin | **no** | Run now (even while paused). `202 {"runId"}`; `409 {"error", "runId"}` while a run is going. |
 | GET | `/api/auto-updates/runs/latest` | admin | yes | `{"run"}`: the current or last run since the hub started, or `null`. |
 | PUT | `/api/stacks/{sid}/auto-update` | admin | **no** | Opt a managed stack in or out. Body: `{"enabled": true\|false, "autoRollback": true\|false}` (`autoRollback` optional). Returns `{"enabled", "autoRollback"}`. |
-| PUT | `/api/hosts/{id}/containers/{name}/auto-update` | admin | **no** | Opt a standalone container in or out, by name. Body: `{"enabled": true\|false}`. |
+| PUT | `/api/hosts/{id}/containers/{name}/auto-update` | admin | **no** | Opt a container in or out, by name: standalone, or in a compose project TainerHub doesn't manage (`409` for a managed stack's containers: opt the stack in). Body: `{"enabled": true\|false}`. |
 
 - **Settings:** `enabled` (false pauses every scheduled window), `days` (`mon` … `sun`, at least one), `time` (`HH:MM`, 24-hour), `timeZone` (an IANA name like `Europe/Berlin`; empty for the hub's local time), `maxMinutes` (15 to 720; default 120). The default is every day at 03:00 for 2 hours. `400` with the reason when something is invalid.
 - **Target:** `id`, `kind` (`stack` or `container`), `stackId`, `stackName`, `containerName`, `hostId`, `hostName`, `enabledBy`, `createdAt`, `lastRunAt`, `lastResult` (`ok`, `rolled_back`, `failed`, `skipped`, or empty before the first run), `lastError` (the error, or why it was skipped), `autoRollback` (stacks: roll back right away when the update fails; on by default).

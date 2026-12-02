@@ -7,6 +7,7 @@ import { ownConsequence, ownContainer, ownServerCommands, type OwnContainer } fr
 import { networkUsers, sharedNetConsequence } from './sharednet'
 import { byStorage } from './storage'
 import type { Incident } from './alerts'
+import { recreateDone, recreateNotes, type RecreateNotes, type RecreateResult } from './recreate'
 
 /** Actions that leave a container down (the agent's self-guard covers these, plus recreate). */
 const takesDown = (a: Action) => a === 'stop' || a === 'kill' || a === 'pause' || a === 'remove' || a === 'recreate'
@@ -194,8 +195,9 @@ export function useContainerAction() {
   const ownProject = useOwnProject()
   const m = useMutation({
     mutationFn: ({ c, action }: { c: Container; action: Action }) => api(`/api/hosts/${c.hostId}/containers/${encodeURIComponent(c.id)}/${action}`, { method: 'POST' }),
-    onSuccess: (_, { c, action }) => {
-      toast('good', `${c.name} ${pastTense[action]}`)
+    onSuccess: (data, { c, action }) => {
+      if (action === 'recreate') for (const t of recreateDone(c.name, data as RecreateResult | undefined)) toast(t.tone, t.text)
+      else toast('good', `${c.name} ${pastTense[action]}`)
       qc.invalidateQueries({ queryKey: ['containers'] })
     },
     onError: (e, { c }) => toast('bad', `${c.name}: ${pullErrorText(e)}`),
@@ -225,26 +227,28 @@ export function useContainerAction() {
       // Containers in this one's network (a VPN gateway's apps) lose it
       // when it goes down, and can't follow it to a replacement.
       const netAction = action === 'stop' || action === 'kill' || action === 'restart' || action === 'remove' ? action : null
-      const users = netAction || action === 'recreate' ? networkUsers(c, qc.getQueryData<Container[]>(['containers']) ?? []) : []
-      if (users.length > 0 && action === 'recreate' && (!c.project || c.solo)) {
-        await confirm({
-          title: `Recreate ${c.name} together with ${users.length === 1 ? users[0] : 'the containers in its network'}`,
-          body: (
-            <>
-              {users.join(', ')} {users.length === 1 ? 'runs' : 'run'} in {c.name}'s network. A new {c.name} would get a new network, and Docker can't move {users.length === 1 ? 'it' : 'them'} over, so the agent won't replace it on its own.
-              <p className="mt-3">Put them in one compose stack (the gateway with <span className="mono">network_mode: "service:{c.name}"</span> on the others) and use the stack's Pull & redeploy, which recreates them together.</p>
-            </>
-          ),
-          confirm: null,
-        })
-        return false
+      const users = netAction ? networkUsers(c, qc.getQueryData<Container[]>(['containers']) ?? []) : []
+      // Updating one container on its own (in a stack or not): the hub
+      // says what else it touches, to show before going ahead.
+      let notes: RecreateNotes = {}
+      if (action === 'recreate') {
+        try {
+          notes = await api<RecreateNotes>(`/api/hosts/${c.hostId}/containers/${encodeURIComponent(c.id)}/recreate`)
+        } catch (e) {
+          toast('bad', `${c.name}: ${errorText(e)}`)
+          return false
+        }
+        if (notes.refusal) {
+          await confirm({ title: `Can't update ${c.name} now`, body: <>{notes.refusal}.</>, confirm: null })
+          return false
+        }
       }
       const fromStack = c.project && !own ? ` It belongs to the ${c.project} stack, so redeploying that stack recreates it.` : ''
       const destructive: Partial<Record<Action, { title: string; body: string; confirm: string }>> = {
         stop: { title: `Stop ${c.name}?`, body: `It stays stopped on ${c.hostName} until you start it again.`, confirm: 'Stop' },
         kill: { title: `Kill ${c.name}?`, body: 'Sends SIGKILL immediately. The process gets no chance to shut down cleanly.', confirm: 'Kill' },
         recreate: {
-          title: `Pull and recreate ${c.name}?`,
+          title: `Update ${c.name} on its own?`,
           body: `Pulls the newest ${c.image} and replaces the container with an identical one on the new image. It restarts; if the new one doesn't start, the old one is put back automatically.`,
           confirm: 'Pull & recreate',
         },
@@ -298,10 +302,26 @@ export function useContainerAction() {
           mutate({ c, action })
           return true
         }
+        const extra = action === 'recreate' ? recreateNotes(c.name, notes) : []
+        const cautions = extra.filter((n) => n.tone === 'warn')
         const body = (
           <>
             {d.body}
             {warn}
+            {cautions.length > 0 && (
+              <OwnWarning>
+                {cautions.map((n) => (
+                  <p key={n.text}>{n.text}</p>
+                ))}
+              </OwnWarning>
+            )}
+            {extra
+              .filter((n) => n.tone === 'info')
+              .map((n) => (
+                <p key={n.text} className="mt-3">
+                  {n.text}
+                </p>
+              ))}
           </>
         )
         if (!(await confirm({ ...d, body, danger: action !== 'recreate' || !!own, ack }))) return false
@@ -309,7 +329,7 @@ export function useContainerAction() {
       mutate({ c, action })
       return true
     },
-    [confirm, mutate, qc, removeWithVolumes, ownProject],
+    [confirm, mutate, qc, removeWithVolumes, ownProject, toast],
   )
   const pendingId = m.isPending ? m.variables?.c.id : removeVolumes.isPending ? removeVolumes.variables?.c.id : undefined
   return { run, pendingId }

@@ -19,7 +19,7 @@ import {
   type AutoWindow,
 } from './autoupdates'
 import { Badge, Button, Card, ErrorNote, Input, cx, useToast } from './ui'
-import { useOpenJob, useUpdatesAlone } from './stacks'
+import { useAutoUpdatesAlone, useOpenJob } from './stacks'
 import { hubAdmin } from './hostscope'
 import { useMe } from './pages/AppLayout'
 
@@ -182,9 +182,13 @@ function AutoRollbackSetting({ path, on, label }: { path: string; on: boolean; l
   )
 }
 
-/** Container details: the toggle for standalone containers, a pointer to the stack otherwise. */
+/**
+ * Container details: the automatic-update toggle for a container on its own
+ * (standalone, or in a compose project TainerHub doesn't manage). A managed
+ * stack's containers update automatically with the stack (its page has the switch).
+ */
 export function ContainerAutoUpdate({ c }: { c: { name: string; project?: string; solo?: boolean; image: string; hostId: string } }) {
-  const alone = useUpdatesAlone(c)
+  const alone = useAutoUpdatesAlone(c)
   const problem = containerAutoProblem(c, alone)
   if (!alone || c.name.startsWith('tainerhub')) return null // the stack's page has its own switch
   return <AutoUpdateToggle hostId={c.hostId} name={c.name} problem={problem} compact />
@@ -256,7 +260,7 @@ export function AutoUpdatesCard() {
         <div className="min-w-0 flex-1">
           <h2 className="font-display text-lg font-semibold text-white">Automatic updates</h2>
           <p className="text-sm text-ink-100/60">
-            Stacks and standalone containers you opt in (on the stack's page or in a container's details) are updated in this window when a newer image is out, one
+            Stacks and containers you opt in (on the stack's page or in a container's details) are updated in this window when a newer image is out, one
             at a time per host. TainerHub's own containers never are.
           </p>
         </div>

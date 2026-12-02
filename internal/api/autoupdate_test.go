@@ -109,7 +109,7 @@ func TestPlanContainer(t *testing.T) {
 		{ID: "6", Name: "cached", Image: "cache:1", UpdateAvailable: true},
 		{ID: "7777777777777777", Name: "vpn", Image: "gluetun:3"},
 		{ID: "8", Name: "torrent", Image: "qbit:1", NetworkOf: "7777777777777777"},
-		// compose projects of one container: alone unless TainerHub manages it
+		// compose projects: on their own unless TainerHub manages them
 		{ID: "9", Name: "solo-1", Image: "solo:1", Project: "solo", Solo: true},
 		{ID: "10", Name: "managed-1", Image: "solo:1", Project: "Managed", Solo: true},
 	}}
@@ -120,15 +120,15 @@ func TestPlanContainer(t *testing.T) {
 		{"web", ""},
 		{"db", "already up to date"},
 		{"pinned", "pinned"},
-		{"app-1", "compose project app"},
+		{"app-1", ""}, // a compose project TainerHub doesn't manage: on its own
 		{"agent", "TainerHub's own"},
 		{"tainerhub-agent", "TainerHub's own"},
 		{"gone", "no container"},
 		{"cached", ""}, // the check couldn't tell this time: the host's last answer counts
-		{"vpn", "torrent uses its network"},
+		{"vpn", ""}, // the agent recreates torrent to join the new vpn
 		{"torrent", ""}, // the one using the network can be recreated
 		{"solo-1", ""},
-		{"managed-1", "compose project Managed"},
+		{"managed-1", "Managed stack, which TainerHub manages"},
 	} {
 		c, refs, skip := planContainer(tc.name, st, upd, map[string]bool{"managed": true})
 		if tc.skip == "" && (skip != "" || c == nil || len(refs) != 1) {
@@ -1140,7 +1140,12 @@ func TestContainerAutoUpdateOptIn(t *testing.T) {
 		wire.Container{ID: "c2", Name: "app-web-1", Image: "app:1", Project: "app", State: "running"},
 		wire.Container{ID: "c3", Name: "hub", Image: "tainerhub:latest", Project: "tainerhub", State: "running"},
 		wire.Container{ID: "c4", Name: "pinned", Image: "redis@sha256:abc", State: "running"},
+		// a compose project started by hand, several containers: each on its own
+		wire.Container{ID: "c5", Name: "media-sonarr-1", Image: "sonarr:4", Project: "media", State: "running"},
+		wire.Container{ID: "c6", Name: "media-vpn-1", Image: "gluetun:3", Project: "media", State: "running"},
 	)
+	app := deployedStack("app", "services:\n  web:\n    image: app:1\n")
+	x.db.stacks[app.ID] = app
 	x.db.hosts[autoHostB] = store.Host{ID: autoHostB, Name: "beta"}
 	path := func(host, name string) string { return "/api/hosts/" + host + "/containers/" + name + "/auto-update" }
 	for _, c := range []struct {
@@ -1166,6 +1171,10 @@ func TestContainerAutoUpdateOptIn(t *testing.T) {
 	if len(x.db.targets) != 0 {
 		t.Fatalf("refused opt-ins saved: %+v", x.db.targets)
 	}
+	if w := x.do("PUT", path(autoHostA, "media-sonarr-1"), `{"enabled":true}`); w.Code != http.StatusOK {
+		t.Fatalf("opt in a service of an unmanaged project: %d %s", w.Code, w.Body)
+	}
+	_ = x.do("PUT", path(autoHostA, "media-sonarr-1"), `{"enabled":false}`)
 	if w := x.do("PUT", path(autoHostA, "web"), `{"enabled":true}`); w.Code != http.StatusOK {
 		t.Fatalf("opt in: %d %s", w.Code, w.Body)
 	}
@@ -1186,7 +1195,7 @@ func TestContainerAutoUpdateOptIn(t *testing.T) {
 		got = append(got, e.Action+" "+e.Target)
 	}
 	x.mu.Unlock()
-	if want := "update.auto_enabled alpha/web,update.auto_enabled alpha/web,update.auto_disabled beta/web,update.auto_disabled alpha/web"; strings.Join(got, ",") != want {
+	if want := "update.auto_enabled alpha/media-sonarr-1,update.auto_disabled alpha/media-sonarr-1,update.auto_enabled alpha/web,update.auto_enabled alpha/web,update.auto_disabled beta/web,update.auto_disabled alpha/web"; strings.Join(got, ",") != want {
 		t.Fatalf("audit: %v", got)
 	}
 }

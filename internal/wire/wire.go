@@ -166,9 +166,8 @@ type Container struct {
 	// for that container. Its ports are published on that container, and
 	// it loses its network when that container stops or is replaced.
 	NetworkOf string `json:"networkOf,omitempty"`
-	// Solo: it's the only container of its compose project (Project set).
-	// Unless TainerHub manages that project as a stack, it then updates on
-	// its own like a docker run container (see UpdatesAlone).
+	// Solo: it's the only container of its compose project (Project set),
+	// so updating it on its own updates the whole project.
 	Solo bool `json:"solo,omitempty"`
 
 	// Live resource use, refreshed about every 10 s for running containers.
@@ -1358,6 +1357,13 @@ type RecreateResult struct {
 	Status   string `json:"status"` // "updated" or "current"
 	OldImage string `json:"oldImage"`
 	NewImage string `json:"newImage"`
+	// Rejoined names the containers that ran in this one's network
+	// (network_mode container:/service:) and were recreated to join the
+	// new container's network. Missing from older agents.
+	Rejoined []string `json:"rejoined,omitempty"`
+	// Warnings are what went wrong after the update itself succeeded: a
+	// container in its network that couldn't be moved over.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // SelfUpdateResult says what the agent started.
@@ -1704,15 +1710,16 @@ func UsesNetworkOf(dep, gw Container) bool {
 	return t == gw.Name || (len(t) >= 12 && strings.HasPrefix(gw.ID, t))
 }
 
-// NetworkUsers are the containers in cs that run in gw's network, by name.
-// UpdatesAlone says whether c can be updated by itself (pull and recreate)
-// rather than with its stack: it's not in a compose project, or it's the
-// only container of one. A project TainerHub manages as a stack still
-// updates with Pull & redeploy; callers check that (managed).
-func UpdatesAlone(c Container, managed bool) bool {
-	return c.Project == "" || (c.Solo && !managed)
+// AutoUpdatesAlone says whether c can be opted in to automatic updates by
+// itself. Any container can be updated on its own by hand (Pull &
+// recreate); automatically, a container of a stack TainerHub manages
+// updates with the stack instead (managed), whose update records a rollback
+// point, rolls back on failure and won't deploy unreviewed edits.
+func AutoUpdatesAlone(c Container, managed bool) bool {
+	return c.Project == "" || !managed
 }
 
+// NetworkUsers are the containers in cs that run in gw's network, by name.
 func NetworkUsers(gw Container, cs []Container) []string {
 	var out []string
 	for _, c := range cs {

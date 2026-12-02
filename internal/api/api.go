@@ -164,22 +164,13 @@ func (s *Server) routes() []route {
 		// operators
 		rt("POST /api/hosts/{id}/containers/{cid}/{action}", "operator", scopeHost, s.containerAction),
 		rt("POST /api/hosts/{id}/images/pull", "operator", scopeHost, s.pullImage),
-		// image updates: check now, and pull & recreate a standalone container
+		// image updates: check now, and pull & recreate one container
 		rt("POST /api/hosts/{id}/check-updates", "operator", scopeHost, func(w http.ResponseWriter, r *http.Request) {
 			s.runOp(w, r, wire.Operation{Kind: wire.OpImagesCheckUpdates}, "images")
 		}),
-		rt("POST /api/hosts/{id}/containers/{cid}/recreate", "operator", scopeHost, func(w http.ResponseWriter, r *http.Request) {
-			cid := r.PathValue("cid")
-			// The agent refuses a container that shares its compose
-			// project; only the hub knows which projects are its stacks.
-			if c, ok := s.findContainer(r.PathValue("id"), cid); ok && c.Project != "" {
-				if status, msg := s.aloneRefusal(r.Context(), r.PathValue("id"), c); msg != "" {
-					jsonErr(w, status, msg)
-					return
-				}
-			}
-			s.runOp(w, r, wire.Operation{Kind: wire.OpContainerRecreate, Target: cid}, s.containerName(r.PathValue("id"), cid))
-		}),
+		// Update one container on its own, in a stack or not (see recreate.go).
+		rt("GET /api/hosts/{id}/containers/{cid}/recreate", "operator", scopeHost, s.recreatePreview),
+		rt("POST /api/hosts/{id}/containers/{cid}/recreate", "operator", scopeHost, s.recreate),
 		rt("DELETE /api/hosts/{id}/images/{rid}", "operator", scopeHost, s.removeResource(wire.OpImageRemove)),
 		rt("DELETE /api/hosts/{id}/networks/{rid}", "operator", scopeHost, s.removeResource(wire.OpNetworkRemove)),
 		rt("POST /api/hosts/{id}/images/prune", "operator", scopeHost, s.prune(wire.OpImagesPrune)),

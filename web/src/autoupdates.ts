@@ -126,22 +126,37 @@ export function findTarget(targets: AutoUpdateTarget[] | undefined, q: { stackId
   return targets?.find((t) => (q.stackId ? t.kind === 'stack' && t.stackId === q.stackId : t.kind === 'container' && t.hostId === q.hostId && t.containerName === q.name))
 }
 
+/** Whether TainerHub manages c's compose project as a stack on its host (false while the stacks load). */
+function inManagedStack(c: Pick<Container, 'project' | 'hostId'>, stacks: StackSummary[] | undefined): boolean {
+  return !!c.project && !!stacks?.some((s) => s.managed && s.hostId === c.hostId && s.name.toLowerCase() === c.project!.toLowerCase())
+}
+
 /**
- * Whether a container updates on its own (Pull & recreate, automatic
- * updates) rather than with its stack: it's not in a compose project, or
- * it's the only container of one TainerHub doesn't manage (a one-service
- * compose file started by hand). Mirrors wire.UpdatesAlone on the hub.
+ * Whether a container can be opted in to automatic updates by itself.
+ * Anything can be updated on its own by hand (Pull & recreate); a container
+ * of a stack TainerHub manages updates automatically with its stack, which
+ * records a rollback point and rolls back on failure. Mirrors
+ * wire.AutoUpdatesAlone on the hub.
  */
-export function updatesAlone(c: Pick<Container, 'project' | 'solo' | 'hostId'>, stacks: StackSummary[] | undefined): boolean {
+export function autoUpdatesAlone(c: Pick<Container, 'project' | 'hostId'>, stacks: StackSummary[] | undefined): boolean {
   if (!c.project) return true
-  if (!c.solo || !stacks) return false // until the stacks load, assume it's managed
-  return !stacks.some((s) => s.managed && s.hostId === c.hostId && s.name.toLowerCase() === c.project!.toLowerCase())
+  if (!stacks) return false // until the stacks load, assume it's managed
+  return !inManagedStack(c, stacks)
+}
+
+/**
+ * Whether "Update via its stack" makes sense besides updating the container
+ * on its own: it's one of several containers of a compose project, or its
+ * project is a stack TainerHub manages.
+ */
+export function updatesViaStack(c: Pick<Container, 'project' | 'solo' | 'hostId'>, stacks: StackSummary[] | undefined): boolean {
+  return !!c.project && (!c.solo || inManagedStack(c, stacks))
 }
 
 /** Why a container can't be opted in on its own (null if it can), mirroring the hub. */
 export function containerAutoProblem(c: { name: string; project?: string; image: string }, alone = !c.project): string | null {
   if (c.name.startsWith('tainerhub')) return "TainerHub's own containers are updated from Hosts → Updates."
-  if (!alone) return `It belongs to the compose project ${c.project}, so it updates with its stack: turn automatic updates on for the stack instead.`
+  if (!alone) return `It belongs to the ${c.project} stack, which TainerHub manages: automatic updates run for the whole stack, with a rollback point. Turn them on on the stack's page.`
   if (c.image.includes('@') || c.image.startsWith('sha256:')) return 'It uses a pinned image (by digest or ID), so there is never a newer one.'
   return null
 }
