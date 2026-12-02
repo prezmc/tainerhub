@@ -50,13 +50,17 @@ export function DetailsPanel({ container, onClose }: { container: Container; onC
         tabIndex={-1}
         aria-label={`${container.name} details`}
         className={cx(
-          'safe-top safe-bottom absolute inset-y-0 right-0 flex w-full flex-col bg-panel outline-none',
+          'safe-top absolute inset-y-0 right-0 flex w-full flex-col bg-panel outline-none',
           docked ? 'border-l border-line' : 'max-w-xl shadow-2xl shadow-black/70 ring-1 ring-white/15 animate-[slide_180ms_ease-out]',
         )}
         style={{ paddingRight: 'var(--safe-right)' }}
       >
-        <header className="border-b border-white/10 p-6">
-          <div className="flex items-start gap-3">
+        {/* One scroll area for the whole panel, so on a short screen (a
+            foldable opened up, a phone on its side) the actions, gauges and
+            storage above don't squeeze History and the rest into a sliver.
+            The name and close button stay at the top. */}
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <div className="sticky top-0 z-10 flex items-start gap-3 bg-panel px-6 pb-3 pt-6">
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2.5">
                 <StatusDot tone={toneOf(container.state, container.status)} pulse={running} />
@@ -73,197 +77,202 @@ export function DetailsPanel({ container, onClose }: { container: Container; onC
             </div>
             <IconButton icon={X} label="Close (Esc)" onClick={onClose} />
           </div>
-          <div className="mt-4 flex flex-wrap gap-2">
-            <Button icon={ScrollText} onClick={() => openLogs(container)}>
-              Logs
-            </Button>
-            {admin && running && (
-              <Button icon={SquareTerminal} onClick={() => openTerminal(container)}>
-                Terminal
+          <header className="border-b border-white/10 px-6 pb-6">
+            <div className="mt-1 flex flex-wrap gap-2">
+              <Button icon={ScrollText} onClick={() => openLogs(container)}>
+                Logs
               </Button>
-            )}
-            {operator &&
-              (isStoppable(container) ? (
-                <Button icon={Square} loading={pendingId === container.id} onClick={() => run(container, 'stop')}>
-                  Stop
+              {admin && running && (
+                <Button icon={SquareTerminal} onClick={() => openTerminal(container)}>
+                  Terminal
                 </Button>
-              ) : (
-                <Button icon={Play} loading={pendingId === container.id} onClick={() => run(container, 'start')}>
-                  Start
+              )}
+              {operator &&
+                (isStoppable(container) ? (
+                  <Button icon={Square} loading={pendingId === container.id} onClick={() => run(container, 'stop')}>
+                    Stop
+                  </Button>
+                ) : (
+                  <Button icon={Play} loading={pendingId === container.id} onClick={() => run(container, 'start')}>
+                    Start
+                  </Button>
+                ))}
+              {operator && (
+                <Button icon={RotateCw} variant="primary" disabled={pendingId === container.id} onClick={() => run(container, 'restart')}>
+                  Restart
                 </Button>
-              ))}
-            {operator && (
-              <Button icon={RotateCw} variant="primary" disabled={pendingId === container.id} onClick={() => run(container, 'restart')}>
-                Restart
-              </Button>
-            )}
-            {operator && (
-              <Button
-                icon={Trash2}
-                variant="dangerGhost"
-                disabled={pendingId === container.id}
-                onClick={async () => {
-                  if (await run(container, 'remove')) onClose()
-                }}
-              >
-                Remove
-              </Button>
-            )}
-            {admin && movable(container) && (
-              <Button icon={ArrowRightLeft} disabled={!host?.online} onClick={() => setMoving(true)}>
-                Move…
-              </Button>
-            )}
-          </div>
-          {admin && container.project && !container.name.startsWith('tainerhub') && (
-            <p className="mt-3 text-xs text-ink-100/50">It belongs to the compose project {container.project}: to move it to another host, move its stack.</p>
-          )}
-          {admin && <ContainerMoveNotes c={container} />}
-          {admin && (
-            <div className="mt-3">
-              <ContainerAutoUpdate c={container} />
+              )}
+              {operator && (
+                <Button
+                  icon={Trash2}
+                  variant="dangerGhost"
+                  disabled={pendingId === container.id}
+                  onClick={async () => {
+                    if (await run(container, 'remove')) onClose()
+                  }}
+                >
+                  Remove
+                </Button>
+              )}
+              {admin && movable(container) && (
+                <Button icon={ArrowRightLeft} disabled={!host?.online} onClick={() => setMoving(true)}>
+                  Move…
+                </Button>
+              )}
             </div>
-          )}
-          {moving && <MoveContainerDialog c={container} onClose={() => setMoving(false)} />}
-          {running && (
-            <div className="mt-4 grid grid-cols-2 gap-3">
-              <Gauge icon={Cpu} label="CPU" value={container.cpu === undefined ? '–' : `${container.cpu.toFixed(1)}%`} pct={Math.min(container.cpu ?? 0, 100)} />
-              <Gauge
-                icon={HardDrive}
-                label="Memory"
-                value={container.mem_limit ? `${mem(container.mem)} / ${mem(container.mem_limit)}` : mem(container.mem)}
-                pct={container.mem && container.mem_limit ? (container.mem / container.mem_limit) * 100 : 0}
-              />
+            {admin && container.project && !container.name.startsWith('tainerhub') && (
+              <p className="mt-3 text-xs text-ink-100/50">It belongs to the compose project {container.project}: to move it to another host, move its stack.</p>
+            )}
+            {admin && <ContainerMoveNotes c={container} />}
+            {admin && (
+              <div className="mt-3">
+                <ContainerAutoUpdate c={container} />
+              </div>
+            )}
+            {moving && <MoveContainerDialog c={container} onClose={() => setMoving(false)} />}
+            {running && (
+              <div className="mt-4 grid grid-cols-2 gap-3">
+                <Gauge icon={Cpu} label="CPU" value={container.cpu === undefined ? '–' : `${container.cpu.toFixed(1)}%`} pct={Math.min(container.cpu ?? 0, 100)} />
+                <Gauge
+                  icon={HardDrive}
+                  label="Memory"
+                  value={container.mem_limit ? `${mem(container.mem)} / ${mem(container.mem_limit)}` : mem(container.mem)}
+                  pct={container.mem && container.mem_limit ? (container.mem / container.mem_limit) * 100 : 0}
+                />
+              </div>
+            )}
+            <div className="mt-3 rounded-md bg-white/[0.05] p-3 ring-1 ring-white/10" title="A volume or folder shared with other containers counts for each of them.">
+              <div className="flex items-center justify-between text-xs text-ink-100/60">
+                <span className="flex items-center gap-1.5">
+                  <Database className="size-3.5" /> Storage
+                </span>
+                <span className="mono text-white">
+                  {container.size && storageIsPartial(container.size) ? 'at least ' : ''}
+                  {bytes(storageOf(container))}
+                </span>
+              </div>
+              <p className="mt-1.5 text-xs text-ink-100/50">
+                {container.size
+                  ? `Measured ${agoUnix(container.size.at)}`
+                  : "Not measured yet. The agent measures a minute after it starts, then every half hour. If this stays, update the host's agent on the Hosts page."}
+              </p>
+              {container.size && <StorageBreakdown c={container} operator={can(me.user, 'operator')} />}
             </div>
-          )}
-          <div className="mt-3 rounded-md bg-white/[0.05] p-3 ring-1 ring-white/10" title="A volume or folder shared with other containers counts for each of them.">
-            <div className="flex items-center justify-between text-xs text-ink-100/60">
-              <span className="flex items-center gap-1.5">
-                <Database className="size-3.5" /> Storage
-              </span>
-              <span className="mono text-white">
-                {container.size && storageIsPartial(container.size) ? 'at least ' : ''}
-                {bytes(storageOf(container))}
-              </span>
-            </div>
-            <p className="mt-1.5 text-xs text-ink-100/50">
-              {container.size
-                ? `Measured ${agoUnix(container.size.at)}`
-                : "Not measured yet. The agent measures a minute after it starts, then every half hour. If this stays, update the host's agent on the Hosts page."}
-            </p>
-            {container.size && <StorageBreakdown c={container} operator={can(me.user, 'operator')} />}
-          </div>
-        </header>
+          </header>
 
-        <div className="flex-1 space-y-4 overflow-y-auto p-6">
-          {q.isPending && <p className="text-sm text-ink-100/60">Loading details…</p>}
-          <ErrorNote error={q.isError ? errorText(q.error) : null} />
-          <Section icon={ChartLine} title="History" collapsible defaultOpen>
-            <TrendCharts hostId={container.hostId} container={container.name} />
-          </Section>
-          {d && (
-            <>
-              <Section icon={Settings2} title="Overview">
-                <KV k="Image" v={<span className="mono break-all">{d.image}</span>} />
-                <KV k="Image ID" v={<span className="mono">{d.imageId.replace('sha256:', '').slice(0, 12)}</span>} />
-                <KV k="Created" v={`${new Date(d.created).toLocaleString()} (${timeAgo(d.created)})`} />
-                {d.state.startedAt && !d.state.startedAt.startsWith('0001') && <KV k="Started" v={timeAgo(d.state.startedAt)} />}
-                {!running && d.state.finishedAt && !d.state.finishedAt.startsWith('0001') && (
-                  <KV k="Exited" v={`${timeAgo(d.state.finishedAt)} with code ${d.state.exitCode}${d.state.oomKilled ? ' (out of memory)' : ''}`} />
-                )}
-                <KV k="Restart policy" v={<Badge tone={d.restartPolicy === 'no' || !d.restartPolicy ? 'warn' : 'good'}>{d.restartPolicy || 'no'}{d.maxRetries ? ` · ${d.maxRetries} retries` : ''}</Badge>} />
-                {d.privileged && <KV k="Privileged" v={<Badge tone="bad">yes</Badge>} />}
-                {(d.memoryLimit || d.nanoCpus) && (
-                  <KV k="Limits" v={[d.nanoCpus ? `${d.nanoCpus / 1e9} CPUs` : '', d.memoryLimit ? mem(d.memoryLimit) : ''].filter(Boolean).join(' · ')} />
-                )}
-                {(d.entrypoint?.length || d.cmd?.length) && (
-                  <KV
-                    k="Command"
-                    v={
-                      <span className="mono break-all text-xs">
-                        {[...(d.entrypoint ?? []), ...(d.cmd ?? [])].join(' ')}
-                        {!q.data?.envRevealed && (d.entrypoint?.length ?? 0) + (d.cmd?.length ?? 0) > 1 && (
-                          <span className="ml-2 font-sans text-ink-100/50">(arguments hidden for your role)</span>
-                        )}
-                      </span>
-                    }
-                  />
-                )}
-                {d.state.error && <KV k="Error" v={<span className="text-rose-300">{d.state.error}</span>} />}
-              </Section>
+          {/* The home indicator's inset is padding inside the scroll area, not
+              around it, so the panel reaches the bottom edge and its last
+              section scrolls clear of the indicator. */}
+          <div className="space-y-4 p-6" style={{ paddingBottom: 'calc(1.5rem + var(--safe-bottom))' }}>
+            {q.isPending && <p className="text-sm text-ink-100/60">Loading details…</p>}
+            <ErrorNote error={q.isError ? errorText(q.error) : null} />
+            <Section icon={ChartLine} title="History" collapsible defaultOpen>
+              <TrendCharts hostId={container.hostId} container={container.name} />
+            </Section>
+            {d && (
+              <>
+                <Section icon={Settings2} title="Overview">
+                  <KV k="Image" v={<span className="mono break-all">{d.image}</span>} />
+                  <KV k="Image ID" v={<span className="mono">{d.imageId.replace('sha256:', '').slice(0, 12)}</span>} />
+                  <KV k="Created" v={`${new Date(d.created).toLocaleString()} (${timeAgo(d.created)})`} />
+                  {d.state.startedAt && !d.state.startedAt.startsWith('0001') && <KV k="Started" v={timeAgo(d.state.startedAt)} />}
+                  {!running && d.state.finishedAt && !d.state.finishedAt.startsWith('0001') && (
+                    <KV k="Exited" v={`${timeAgo(d.state.finishedAt)} with code ${d.state.exitCode}${d.state.oomKilled ? ' (out of memory)' : ''}`} />
+                  )}
+                  <KV k="Restart policy" v={<Badge tone={d.restartPolicy === 'no' || !d.restartPolicy ? 'warn' : 'good'}>{d.restartPolicy || 'no'}{d.maxRetries ? ` · ${d.maxRetries} retries` : ''}</Badge>} />
+                  {d.privileged && <KV k="Privileged" v={<Badge tone="bad">yes</Badge>} />}
+                  {(d.memoryLimit || d.nanoCpus) && (
+                    <KV k="Limits" v={[d.nanoCpus ? `${d.nanoCpus / 1e9} CPUs` : '', d.memoryLimit ? mem(d.memoryLimit) : ''].filter(Boolean).join(' · ')} />
+                  )}
+                  {(d.entrypoint?.length || d.cmd?.length) && (
+                    <KV
+                      k="Command"
+                      v={
+                        <span className="mono break-all text-xs">
+                          {[...(d.entrypoint ?? []), ...(d.cmd ?? [])].join(' ')}
+                          {!q.data?.envRevealed && (d.entrypoint?.length ?? 0) + (d.cmd?.length ?? 0) > 1 && (
+                            <span className="ml-2 font-sans text-ink-100/50">(arguments hidden for your role)</span>
+                          )}
+                        </span>
+                      }
+                    />
+                  )}
+                  {d.state.error && <KV k="Error" v={<span className="text-rose-300">{d.state.error}</span>} />}
+                </Section>
 
-              {d.state.health && (
-                <Section icon={HeartPulse} title="Health check" right={<Badge tone={d.state.health.status === 'healthy' ? 'good' : d.state.health.status === 'starting' ? 'warn' : 'bad'}>{d.state.health.status}</Badge>}>
-                  {d.state.health.failingStreak > 0 && <p className="mb-2 text-sm text-rose-300">Failed {d.state.health.failingStreak} times in a row.</p>}
+                {d.state.health && (
+                  <Section icon={HeartPulse} title="Health check" right={<Badge tone={d.state.health.status === 'healthy' ? 'good' : d.state.health.status === 'starting' ? 'warn' : 'bad'}>{d.state.health.status}</Badge>}>
+                    {d.state.health.failingStreak > 0 && <p className="mb-2 text-sm text-rose-300">Failed {d.state.health.failingStreak} times in a row.</p>}
+                    <ul className="space-y-2">
+                      {[...(d.state.health.log ?? [])].reverse().map((p, i) => (
+                        <li key={i} className="rounded-[3px] bg-black/30 p-3 ring-1 ring-white/[0.07]">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className={p.exitCode === 0 ? 'text-emerald-300' : 'text-rose-300'}>{p.exitCode === 0 ? 'passed' : `failed (exit ${p.exitCode})`}</span>
+                            <span className="text-ink-100/50">{timeAgo(p.start)}</span>
+                          </div>
+                          {p.output.trim() && <pre className="mono mt-1.5 max-h-24 overflow-auto whitespace-pre-wrap break-all text-[11px] text-ink-100/70">{p.output.trim()}</pre>}
+                        </li>
+                      ))}
+                    </ul>
+                  </Section>
+                )}
+
+                <PortsSection d={d} host={host} running={running} shared={shared} />
+
+                <Section icon={Network} title="Networking" right={<span className="text-xs text-ink-100/50">{d.networkMode}</span>}>
+                  {d.networks.map((n) => (
+                    <KV key={n.name} k={n.name} v={<span className="mono text-xs">{n.ip || '–'}</span>} />
+                  ))}
+                  {d.networks.length === 0 && <p className="text-sm text-ink-100/50">No networks.</p>}
+                </Section>
+
+                <Section icon={HardDrive} title="Mounts">
+                  {d.mounts.length === 0 && <p className="text-sm text-ink-100/50">No volumes or bind mounts.</p>}
                   <ul className="space-y-2">
-                    {[...(d.state.health.log ?? [])].reverse().map((p, i) => (
-                      <li key={i} className="rounded-[3px] bg-black/30 p-3 ring-1 ring-white/[0.07]">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className={p.exitCode === 0 ? 'text-emerald-300' : 'text-rose-300'}>{p.exitCode === 0 ? 'passed' : `failed (exit ${p.exitCode})`}</span>
-                          <span className="text-ink-100/50">{timeAgo(p.start)}</span>
+                    {d.mounts.map((m, i) => (
+                      <li key={i} className="rounded-[3px] bg-black/30 p-3 text-xs ring-1 ring-white/[0.07]">
+                        <div className="flex items-center gap-2">
+                          <Badge tone={m.type === 'volume' ? 'accent' : 'info'}>{m.type}</Badge>
+                          {m.type === 'bind' && container.size?.folders?.find((f) => f.path === m.source)?.network && <Badge tone="info">network share</Badge>}
+                          {!m.rw && <Badge tone="warn">read-only</Badge>}
+                          <span className="mono ml-auto truncate text-white">{m.destination}</span>
                         </div>
-                        {p.output.trim() && <pre className="mono mt-1.5 max-h-24 overflow-auto whitespace-pre-wrap break-all text-[11px] text-ink-100/70">{p.output.trim()}</pre>}
+                        <div className="mt-1.5 flex items-baseline gap-2">
+                          <span className="mono min-w-0 flex-1 truncate text-ink-100/60" title={m.source}>
+                            {m.name || m.source}
+                          </span>
+                          {m.type === 'bind' && <BindSize c={container} path={m.source} />}
+                        </div>
                       </li>
                     ))}
                   </ul>
                 </Section>
-              )}
 
-              <PortsSection d={d} host={host} running={running} shared={shared} />
+                <EnvSection env={d.env ?? []} revealed={!!q.data?.envRevealed} />
 
-              <Section icon={Network} title="Networking" right={<span className="text-xs text-ink-100/50">{d.networkMode}</span>}>
-                {d.networks.map((n) => (
-                  <KV key={n.name} k={n.name} v={<span className="mono text-xs">{n.ip || '–'}</span>} />
-                ))}
-                {d.networks.length === 0 && <p className="text-sm text-ink-100/50">No networks.</p>}
-              </Section>
+                {d.labels && Object.keys(d.labels).length > 0 && (
+                  <Section icon={Tag} title="Labels" collapsible>
+                    <div className="space-y-1">
+                      {Object.entries(d.labels)
+                        .sort(([a], [b]) => a.localeCompare(b))
+                        .map(([k, v]) => (
+                          <div key={k} className="mono text-[11px] leading-relaxed">
+                            <span className="text-cyan-300">{k}</span>
+                            <span className="text-ink-100/40">=</span>
+                            <span className="break-all text-ink-100/80">{v}</span>
+                          </div>
+                        ))}
+                    </div>
+                    {!q.data?.envRevealed && <p className="mt-2 text-xs text-ink-100/40">Labels can hold credentials (e.g. reverse-proxy auth), so most values are hidden for your role; admins see them.</p>}
+                  </Section>
+                )}
 
-              <Section icon={HardDrive} title="Mounts">
-                {d.mounts.length === 0 && <p className="text-sm text-ink-100/50">No volumes or bind mounts.</p>}
-                <ul className="space-y-2">
-                  {d.mounts.map((m, i) => (
-                    <li key={i} className="rounded-[3px] bg-black/30 p-3 text-xs ring-1 ring-white/[0.07]">
-                      <div className="flex items-center gap-2">
-                        <Badge tone={m.type === 'volume' ? 'accent' : 'info'}>{m.type}</Badge>
-                        {m.type === 'bind' && container.size?.folders?.find((f) => f.path === m.source)?.network && <Badge tone="info">network share</Badge>}
-                        {!m.rw && <Badge tone="warn">read-only</Badge>}
-                        <span className="mono ml-auto truncate text-white">{m.destination}</span>
-                      </div>
-                      <div className="mt-1.5 flex items-baseline gap-2">
-                        <span className="mono min-w-0 flex-1 truncate text-ink-100/60" title={m.source}>
-                          {m.name || m.source}
-                        </span>
-                        {m.type === 'bind' && <BindSize c={container} path={m.source} />}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              </Section>
-
-              <EnvSection env={d.env ?? []} revealed={!!q.data?.envRevealed} />
-
-              {d.labels && Object.keys(d.labels).length > 0 && (
-                <Section icon={Tag} title="Labels" collapsible>
-                  <div className="space-y-1">
-                    {Object.entries(d.labels)
-                      .sort(([a], [b]) => a.localeCompare(b))
-                      .map(([k, v]) => (
-                        <div key={k} className="mono text-[11px] leading-relaxed">
-                          <span className="text-cyan-300">{k}</span>
-                          <span className="text-ink-100/40">=</span>
-                          <span className="break-all text-ink-100/80">{v}</span>
-                        </div>
-                      ))}
-                  </div>
-                  {!q.data?.envRevealed && <p className="mt-2 text-xs text-ink-100/40">Labels can hold credentials (e.g. reverse-proxy auth), so most values are hidden for your role; admins see them.</p>}
-                </Section>
-              )}
-
-              <p className="mono flex items-center gap-1.5 text-[11px] text-ink-100/40">
-                <Clock className="size-3" /> ID {d.id.slice(0, 12)} · refreshed every 15 s
-              </p>
-            </>
-          )}
+                <p className="mono flex items-center gap-1.5 text-[11px] text-ink-100/40">
+                  <Clock className="size-3" /> ID {d.id.slice(0, 12)} · refreshed every 15 s
+                </p>
+              </>
+            )}
+  </div>
         </div>
       </aside>
     </div>,
@@ -273,15 +282,20 @@ export function DetailsPanel({ container, onClose }: { container: Container; onC
 
 function Gauge({ icon: Icon, label, value, pct }: { icon: LucideIcon; label: string; value: string; pct: number }) {
   return (
-    <div className="rounded-md bg-white/[0.05] p-3 ring-1 ring-white/10">
-      <div className="flex items-center justify-between text-xs text-ink-100/60">
+    <div className="flex flex-col rounded-md bg-white/[0.05] p-3 ring-1 ring-white/10">
+      {/* The value never breaks inside ("49 MB / 14.7 GB"): when the card is
+          too narrow for both, it moves under the label. */}
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs text-ink-100/60">
         <span className="flex items-center gap-1.5">
           <Icon className="size-3.5" /> {label}
         </span>
-        <span className="mono text-white">{value}</span>
+        <span className="mono ml-auto whitespace-nowrap text-white">{value}</span>
       </div>
-      <div className="mt-2 h-1.5 overflow-hidden rounded-[2px] bg-white/10">
-        <div className="h-full bg-lime-400 transition-all duration-700" style={{ width: `${Math.max(pct, 2)}%` }} />
+      {/* At the bottom, so side-by-side gauges line up when one value wrapped. */}
+      <div className="mt-auto pt-2">
+        <div className="h-1.5 overflow-hidden rounded-[2px] bg-white/10">
+          <div className="h-full bg-lime-400 transition-all duration-700" style={{ width: `${Math.max(pct, 2)}%` }} />
+        </div>
       </div>
     </div>
   )
