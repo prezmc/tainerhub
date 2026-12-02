@@ -407,7 +407,7 @@ Admins: open the stack and click **Move…** under **Move to another host**. Pic
 4. Deploys it on the new host and waits until every container that ran before is running and healthy. Services that build their image are built here.
 5. Makes the new host the stack's host and removes the old containers. **The old data stays on the old host** as a backup, with **Delete old copy** on the stack's page.
 
-If a step from 2 on fails, TainerHub removes what reached the new host and starts the stack on the old one again. Moves are written to the audit log.
+If a step from 2 on fails, TainerHub removes what reached the new host and starts the stack on the old one again. Moves are written to the audit log. The note about a failed or interrupted move stays on the stack or container until you click **Dismiss** (once any partial copy is deleted).
 
 Not copied:
 

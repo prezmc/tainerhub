@@ -75,6 +75,7 @@ type autoUpdateStore interface {
 	ListStacks(ctx context.Context) ([]store.Stack, error)
 	GetMove(ctx context.Context, id string) (store.StackMove, error)
 	ContainerMoves(ctx context.Context, limit int) ([]store.StackMove, error)
+	DismissMove(ctx context.Context, id string) error
 	ListAudit(ctx context.Context, limit int, viewer store.User) ([]store.AuditEntry, error)
 }
 

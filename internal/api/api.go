@@ -204,6 +204,7 @@ func (s *Server) routes() []route {
 		rt("GET /api/stacks/{sid}/move", "admin", scopeStack, s.moveCheck),
 		rt("POST /api/stacks/{sid}/move", "admin", scopeStack, s.startMove),
 		rt("DELETE /api/moves/{mid}/leftovers", "admin", scopeFiltered, s.removeLeftovers),
+		rt("POST /api/moves/{mid}/dismiss", "admin", scopeFiltered, s.dismissMove),
 		rt("GET /api/hosts/{id}/containers/{cid}/move", "admin", scopeHost, s.containerMoveCheck),
 		rt("POST /api/hosts/{id}/containers/{cid}/move", "admin", scopeHost, s.startContainerMove),
 		rt("GET /api/container-moves", "admin", scopeFiltered, s.containerMoves),

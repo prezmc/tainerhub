@@ -268,6 +268,7 @@ Public `POST`s still need `X-TainerHub: 1`. Sign-in endpoints are rate limited (
 | GET | `/api/stacks/{sid}/move` | admin | yes | Check a move. Query: `host=<target id>`. |
 | POST | `/api/stacks/{sid}/move` | admin | yes | Start a move: `202 {"jobId", "moveId"}`. |
 | DELETE | `/api/moves/{mid}/leftovers` | admin | yes | Delete what a finished stack or container move left behind. `204`. |
+| POST | `/api/moves/{mid}/dismiss` | admin | yes | Hide a failed or interrupted move's note. `409` while the move runs or while data it left on a host isn't deleted yet. `204`. |
 | POST | `/api/stacks/preflight` | admin | yes | Check a compose file against its host before deploying (below). |
 | GET | `/api/hosts/{id}/folders` | admin | yes | Where the host keeps stacks and which host folders its containers mount: `{"stacksDir", "binds": [{"container", "image", "source", "target", ...}]}`. Used to suggest folders for new containers. |
 | POST | `/api/stacks/takeover-check` | admin | yes | Compare a pasted compose file with a running project. |

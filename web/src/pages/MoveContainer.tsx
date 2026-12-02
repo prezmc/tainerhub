@@ -146,7 +146,7 @@ export function ContainerMoveNotes({ c }: { c: Container }) {
   const moves = useContainerMoves(true)
   const mine = (moves.data ?? []).filter((m) => m.stackName === c.name && (m.toHost === c.hostId || m.fromHost === c.hostId) && m.state !== 'running')
   const latest = mine[0]
-  const shown = mine.filter((m) => (m.leftovers && !m.leftoversRemovedAt) || (m === latest && m.state !== 'done'))
+  const shown = mine.filter((m) => (m.leftovers && !m.leftoversRemovedAt) || (m === latest && m.state !== 'done' && !m.dismissedAt))
   if (shown.length === 0) return null
   return (
     <div className="mt-4 space-y-2">

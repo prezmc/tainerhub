@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, ArrowRightLeft, Ban, Check, HardDrive, Trash2 } from 'lucide-react'
+import { AlertTriangle, ArrowRightLeft, Ban, Check, HardDrive, Trash2, X } from 'lucide-react'
 import { api, ApiError, bytes, errorText, size, timeAgo, type Host, type MoveReport, type PlacementHost, type StackDetail, type StackMove, type StackSummary } from '../api'
 import { Badge, Button, Card, ErrorNote, Modal, cx, useConfirm, useToast } from '../ui'
 import { useFleet } from '../fleet'
@@ -25,7 +25,7 @@ export function MoveSection({ d, s }: { d: StackDetail; s: StackSummary }) {
   const notes = d.moves.filter((m) => m.state !== 'running' && (m.state !== 'done' || (m.leftovers && !m.leftoversRemovedAt)))
   const latest = d.moves[0]
   // Show only what still matters: leftovers to clean up, and the last move if it failed.
-  const shown = notes.filter((m) => (m.leftovers && !m.leftoversRemovedAt) || m === latest)
+  const shown = notes.filter((m) => (m.leftovers && !m.leftoversRemovedAt) || (m === latest && !m.dismissedAt))
   const why = !s.online ? `${s.hostName} is offline.` : s.job ? 'Wait for the running operation to finish.' : s.pending ? 'Deploy the saved changes first, so what moves is what runs.' : !d.stack.deployedAt ? 'Deploy it first.' : null
   return (
     <Card className="p-5">
@@ -70,6 +70,11 @@ export function MoveNote({ m, hosts, refresh }: { m: StackMove; hosts: Host[]; r
     },
     onError: (e) => toast('bad', errorText(e)),
   })
+  const dismiss = useMutation({
+    mutationFn: () => api(`/api/moves/${m.id}/dismiss`, { method: 'POST' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: refresh }),
+    onError: (e) => toast('bad', errorText(e)),
+  })
   const tone = m.state === 'done' ? 'bg-white/[0.03] ring-white/[0.06]' : 'bg-amber-500/10 ring-amber-500/20 text-amber-100'
   return (
     <div className={cx('flex flex-wrap items-start gap-3 rounded-[3px] px-3 py-2.5 text-xs leading-relaxed ring-1 ring-inset', tone)}>
@@ -110,6 +115,11 @@ export function MoveNote({ m, hosts, refresh }: { m: StackMove; hosts: Host[]; r
           }}
         >
           Delete {m.state === 'done' ? 'old copy' : 'partial copy'}
+        </Button>
+      )}
+      {!left && m.state !== 'done' && (
+        <Button variant="ghost" icon={X} loading={dismiss.isPending} onClick={() => dismiss.mutate()}>
+          Dismiss
         </Button>
       )}
     </div>

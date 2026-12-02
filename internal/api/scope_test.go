@@ -77,6 +77,19 @@ func (f *fakeAutoStore) ContainerMoves(context.Context, int) ([]store.StackMove,
 	return out, nil
 }
 
+func (f *fakeAutoStore) DismissMove(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, m := range f.moves {
+		if m.ID == id {
+			now := time.Now()
+			f.moves[i].DismissedAt = &now
+			return nil
+		}
+	}
+	return store.ErrNotFound
+}
+
 func (f *fakeAutoStore) ListAudit(_ context.Context, _ int, viewer store.User) ([]store.AuditEntry, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -416,6 +429,10 @@ var filteredChecks = map[string]func(*testing.T, *autoRig){
 		x.db.moves = append(x.db.moves, store.StackMove{ID: someUUID, Kind: "stack", FromHost: autoHostB, ToHost: autoHostA, State: "done",
 			Leftovers: &store.MoveLeftovers{HostID: autoHostB, Volumes: []string{"secret_data"}}})
 		wantCode(t, x, "DELETE", "/api/moves/"+someUUID+"/leftovers", "", http.StatusNotFound)
+	},
+	"POST /api/moves/{mid}/dismiss": func(t *testing.T, x *autoRig) {
+		x.db.moves = append(x.db.moves, store.StackMove{ID: someUUID, Kind: "container", FromHost: autoHostB, ToHost: autoHostA, State: "failed"})
+		wantCode(t, x, "POST", "/api/moves/"+someUUID+"/dismiss", "", http.StatusNotFound)
 	},
 	"GET /api/container-moves": func(t *testing.T, x *autoRig) {
 		x.db.moves = append(x.db.moves,

@@ -1112,17 +1112,18 @@ type StackMove struct {
 	Bytes              int64          `json:"bytes"`
 	Leftovers          *MoveLeftovers `json:"leftovers,omitempty"`
 	LeftoversRemovedAt *time.Time     `json:"leftoversRemovedAt,omitempty"`
+	DismissedAt        *time.Time     `json:"dismissedAt,omitempty"`
 	StartedBy          string         `json:"startedBy"`
 	StartedAt          time.Time      `json:"startedAt"`
 	FinishedAt         *time.Time     `json:"finishedAt,omitempty"`
 }
 
-const moveCols = `id::text, kind, stack_id::text, stack_name, from_host::text, to_host::text, state, error, bytes, leftovers, leftovers_removed_at, started_by, started_at, finished_at`
+const moveCols = `id::text, kind, stack_id::text, stack_name, from_host::text, to_host::text, state, error, bytes, leftovers, leftovers_removed_at, dismissed_at, started_by, started_at, finished_at`
 
 func scanMove(row pgx.Row) (StackMove, error) {
 	var m StackMove
 	var left []byte
-	err := row.Scan(&m.ID, &m.Kind, &m.StackID, &m.StackName, &m.FromHost, &m.ToHost, &m.State, &m.Error, &m.Bytes, &left, &m.LeftoversRemovedAt, &m.StartedBy, &m.StartedAt, &m.FinishedAt)
+	err := row.Scan(&m.ID, &m.Kind, &m.StackID, &m.StackName, &m.FromHost, &m.ToHost, &m.State, &m.Error, &m.Bytes, &left, &m.LeftoversRemovedAt, &m.DismissedAt, &m.StartedBy, &m.StartedAt, &m.FinishedAt)
 	if err == nil && len(left) > 0 {
 		m.Leftovers = &MoveLeftovers{}
 		err = json.Unmarshal(left, m.Leftovers)
@@ -1225,6 +1226,12 @@ func (s *Store) StackMoves(ctx context.Context, stackID string, limit int) ([]St
 // LeftoversRemoved records that a move's leftover data was deleted.
 func (s *Store) LeftoversRemoved(ctx context.Context, id string) error {
 	_, err := s.db.Exec(ctx, `UPDATE stack_moves SET leftovers_removed_at = now() WHERE id = $1::uuid`, id)
+	return err
+}
+
+// DismissMove hides a finished move's note.
+func (s *Store) DismissMove(ctx context.Context, id string) error {
+	_, err := s.db.Exec(ctx, `UPDATE stack_moves SET dismissed_at = now() WHERE id = $1::uuid AND dismissed_at IS NULL`, id)
 	return err
 }
 

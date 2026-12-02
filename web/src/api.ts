@@ -491,6 +491,7 @@ export interface StackMove {
   /** Data the move left on a host: the old copy, or a partial one. */
   leftovers?: { host_id: string; volumes?: string[]; dir?: string; container?: string }
   leftoversRemovedAt?: string
+  dismissedAt?: string
   startedBy: string
   startedAt: string
   finishedAt?: string

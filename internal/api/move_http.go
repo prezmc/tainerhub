@@ -251,6 +251,42 @@ func (w jobWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// dismissMove answers POST /api/moves/{mid}/dismiss: it hides a finished
+// move's note. A note about data still left on a host can't be dismissed:
+// delete the copy instead, so nothing is forgotten on a disk.
+func (s *Server) dismissMove(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("mid")
+	if !validUUID(id) {
+		jsonErr(w, http.StatusNotFound, "move not found")
+		return
+	}
+	mv, err := s.aus().GetMove(r.Context(), id)
+	if err != nil {
+		s.notFoundOr(w, err)
+		return
+	}
+	if !moveVisible(userFrom(r), mv) {
+		jsonErr(w, http.StatusNotFound, "not found")
+		return
+	}
+	if !s.allowHosts(w, r, mv.FromHost, mv.ToHost) {
+		return
+	}
+	if mv.State == "running" {
+		jsonErr(w, http.StatusConflict, "the move is still running")
+		return
+	}
+	if !mv.Leftovers.Empty() && mv.LeftoversRemovedAt == nil {
+		jsonErr(w, http.StatusConflict, "part of the move is still on a host: delete it first")
+		return
+	}
+	if err := s.aus().DismissMove(r.Context(), id); err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // removeLeftovers answers DELETE /api/moves/{mid}/leftovers: it deletes the
 // data a move left on a host (the old copy, or a partial one).
 func (s *Server) removeLeftovers(w http.ResponseWriter, r *http.Request) {
