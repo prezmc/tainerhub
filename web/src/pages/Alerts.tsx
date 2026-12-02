@@ -59,7 +59,7 @@ export function AlertsPage() {
           </h2>
           {current.map((i) => (
             <Row key={i.id} i={i}>
-              {i.rule === 'updateFailed' && admin && (
+              {(i.rule === 'updateFailed' || i.rule === 'moveFailed') && admin && (
                 <Button icon={X} loading={dismiss.isPending && dismiss.variables === i.id} onClick={() => dismiss.mutate(i.id)}>
                   Dismiss
                 </Button>

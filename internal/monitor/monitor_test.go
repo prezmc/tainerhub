@@ -788,3 +788,34 @@ func TestReconnectClearsAtOnce(t *testing.T) {
 	}
 	t.Fatal("still open 3 s after the agent reconnected")
 }
+
+func TestMoveResults(t *testing.T) {
+	x := newRig(t)
+	x.connect(hostA)
+	ctx := context.Background()
+	x.m.MoveResult(ctx, hostA, "nas", "kivo", "container", "create on box: no such device")
+	is, ms := x.incidents(), x.messages()
+	if len(is) != 1 || is[0].Rule != "moveFailed" || is[0].Title != "Moving container kivo from nas failed" || len(ms) != 1 || ms[0].Event != EventProblem {
+		t.Fatalf("%+v %+v", is, ms)
+	}
+	x.advance(time.Hour) // a check never clears it
+	if x.incidents()[0].ResolvedAt != nil {
+		t.Fatal("cleared by a check")
+	}
+	x.m.MoveResult(ctx, hostA, "nas", "kivo", "container", "")
+	if x.incidents()[0].ResolvedAt == nil {
+		t.Fatal("a working move didn't clear the failure")
+	}
+	x.m.MoveResult(ctx, hostA, "nas", "app", "stack", "the hub restarted during the move")
+	x.m.MoveDismissed(ctx, hostA, "app", "ann")
+	if is := x.incidents(); len(is) != 2 || is[1].ResolvedBy != "ann" {
+		t.Fatalf("dismissing the note: %+v", is)
+	}
+	r := DefaultRules()
+	r.MoveFailed.On = false
+	x.m.SetRules(r)
+	x.m.MoveResult(ctx, hostA, "nas", "db", "container", "boom")
+	if len(x.incidents()) != 2 {
+		t.Fatal("alerted with the rule off")
+	}
+}

@@ -153,6 +153,9 @@ func (s *Server) startContainerMove(w http.ResponseWriter, r *http.Request) {
 		if final != "" {
 			detail["error"] = final
 		}
+		if s.Mon != nil {
+			s.Mon.MoveResult(ctx, from, rep.FromName, rep.Container, "container", final)
+		}
 		e := store.AuditEntry{Actor: u.Username, UserID: &u.ID, Action: action, Target: target, IP: ip}
 		e.Detail, _ = json.Marshal(detail)
 		actx, cancel := context.WithTimeout(ctx, 10*time.Second)

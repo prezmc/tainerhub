@@ -490,6 +490,62 @@ func (m *Monitor) changed() {
 	}
 }
 
+// failureLocked opens, updates or clears an incident that comes from an
+// outcome (an update or a move) rather than from a check: errText is ""
+// when it worked.
+func (m *Monitor) failureLocked(ctx context.Context, f finding, on bool, errText string, now time.Time) {
+	k := f.key()
+	if errText == "" {
+		if inc := m.open[k]; inc != nil {
+			m.resolve(ctx, inc, "", false, now)
+		}
+		return
+	}
+	if !on {
+		return
+	}
+	f.detail = clip(errText, 400)
+	if inc := m.open[k]; inc != nil {
+		inc.Title, inc.Detail, inc.UpdatedAt = f.title, f.detail, now
+		if inc.NotifiedAt == nil || now.Sub(*inc.NotifiedAt) >= Cooldown {
+			m.announce(inc, now)
+		}
+		m.save(ctx, inc)
+		m.changed()
+		return
+	}
+	m.start(ctx, f, now, now)
+}
+
+// MoveResult takes the outcome of moving a stack or container (kind) called
+// name away from host: errText is "" when it worked. A failed move is
+// undone, so the alert is about the old host, where it still is.
+func (m *Monitor) MoveResult(ctx context.Context, hostID, host, name, kind, errText string) {
+	now := m.clock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.init()
+	if !m.load(ctx) {
+		return
+	}
+	r := m.rulesLocked(ctx)
+	f := finding{rule: "moveFailed", hostID: hostID, host: host, target: name, title: "Moving " + kind + " " + name + " from " + host + " failed"}
+	m.failureLocked(ctx, f, r.MoveFailed.On, errText, now)
+}
+
+// MoveDismissed closes a move's alert when its note is dismissed.
+func (m *Monitor) MoveDismissed(ctx context.Context, hostID, name, by string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.init()
+	if !m.load(ctx) {
+		return
+	}
+	if inc := m.open[(finding{rule: "moveFailed", hostID: hostID, target: name}).key()]; inc != nil {
+		m.resolve(ctx, inc, by, false, m.clock())
+	}
+}
+
 // Dismiss closes an open incident by hand (update failures, which have no
 // way of clearing by themselves until the next update).
 func (m *Monitor) Dismiss(ctx context.Context, id int64, by string) (store.Incident, bool) {
@@ -556,28 +612,10 @@ func (m *Monitor) UpdateResult(ctx context.Context, hostID, host, what, kind str
 		return
 	}
 	r := m.rulesLocked(ctx)
-	f := finding{rule: "updateFailed", hostID: hostID, host: host, target: what}
-	k := f.key()
+	f := finding{rule: "updateFailed", hostID: hostID, host: host, target: what, title: updateFailedTitle(kind, what, host)}
+	m.failureLocked(ctx, f, r.UpdateFailed.On, errText, now)
 	if errText != "" {
-		if !r.UpdateFailed.On {
-			return
-		}
-		f.title = updateFailedTitle(kind, what, host)
-		f.detail = clip(errText, 400)
-		if inc := m.open[k]; inc != nil {
-			inc.Detail, inc.UpdatedAt = f.detail, now
-			if inc.NotifiedAt == nil || now.Sub(*inc.NotifiedAt) >= Cooldown {
-				m.announce(inc, now)
-			}
-			m.save(ctx, inc)
-			m.changed()
-			return
-		}
-		m.start(ctx, f, now, now)
 		return
-	}
-	if inc := m.open[k]; inc != nil {
-		m.resolve(ctx, inc, "", false, now)
 	}
 	if kind == "auto" && r.UpdateApplied.On {
 		f.rule = "updateApplied"

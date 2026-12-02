@@ -707,6 +707,7 @@ TainerHub checks every 30 seconds, from what agents already send, for:
 | **Near memory limit** | a container uses most of its memory limit for 15 minutes | over 90% |
 | **Update failed** | an [automatic update](#automatic-updates) fails or is rolled back, or updating an agent, Docker Engine or OS packages fails | on |
 | **Automatic update done** | a notice each time an automatic update replaces a container | off |
+| **Move failed** | moving a stack or container to another host fails, or a hub restart interrupts it | on |
 
 To keep the noise down:
 
@@ -720,7 +721,7 @@ To keep the noise down:
 
 An alert's times are when the problem **began and ended**, not when its wait ran out: an unhealthy container's alert opens after 5 minutes but says it started when Docker first reported it unhealthy. TainerHub uses Docker's own events where it can (a container exiting or failing its health check), the last time it reached a host's agent for **Host offline**, and otherwise the first check that saw the problem. Messages say how long ago it began ("It began 6 minutes ago") rather than a clock time, so they read right in any time zone; the Alerts page shows times in your browser's.
 
-**Update failed** has no way of clearing on its own until the next update works, so admins can click **Dismiss**. Unless dismissed, it closes by itself after 7 days.
+**Update failed** and **Move failed** have no way of clearing on their own until the next update or move works, so admins can click **Dismiss** (dismissing a failed move's note on its stack or container closes its alert too). Unless dismissed, they close by themselves after 7 days.
 
 Alerts starting and clearing are recorded in the [audit log](#audit-log) (`alert.opened`, `alert.resolved`).
 

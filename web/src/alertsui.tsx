@@ -132,7 +132,7 @@ function RulesForm({ rules }: { rules: Rules }) {
     },
     onError: (e) => setError(errorText(e)),
   })
-  const groups = ['Hosts', 'Containers', 'Updates'] as const
+  const groups = ['Hosts', 'Containers', 'Updates', 'Moves'] as const
   return (
     <form
       className="mt-6"

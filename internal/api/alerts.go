@@ -166,7 +166,7 @@ func (s *Server) dismissIncident(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, inc)
 		return
 	}
-	if inc.Rule != "updateFailed" {
+	if inc.Rule != "updateFailed" && inc.Rule != "moveFailed" {
 		jsonErr(w, http.StatusConflict, "this alert clears by itself when the problem goes away")
 		return
 	}

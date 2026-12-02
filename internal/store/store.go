@@ -1195,10 +1195,22 @@ func (s *Store) FailMove(ctx context.Context, moveID, errText string, bytes int6
 
 // InterruptMoves marks moves still running when the hub stopped. Their stack
 // may be stopped on its host and part-copied to the other.
-func (s *Store) InterruptMoves(ctx context.Context) (int64, error) {
-	tag, err := s.db.Exec(ctx,
-		`UPDATE stack_moves SET state = 'interrupted', error = 'the hub restarted during the move', finished_at = now() WHERE state = 'running'`)
-	return tag.RowsAffected(), err
+func (s *Store) InterruptMoves(ctx context.Context) ([]StackMove, error) {
+	rows, err := s.db.Query(ctx,
+		`UPDATE stack_moves SET state = 'interrupted', error = 'the hub restarted during the move', finished_at = now() WHERE state = 'running' RETURNING `+moveCols)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []StackMove
+	for rows.Next() {
+		m, err := scanMove(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) GetMove(ctx context.Context, id string) (StackMove, error) {

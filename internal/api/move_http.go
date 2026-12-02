@@ -230,6 +230,9 @@ func (s *Server) startMove(w http.ResponseWriter, r *http.Request) {
 		if final != "" {
 			detail["error"] = final
 		}
+		if s.Mon != nil {
+			s.Mon.MoveResult(ctx, st.HostID, rep.FromName, st.Name, "stack", final)
+		}
 		e := store.AuditEntry{Actor: u.Username, UserID: &u.ID, Action: action, Target: target, IP: ip}
 		e.Detail, _ = json.Marshal(detail)
 		actx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -283,6 +286,9 @@ func (s *Server) dismissMove(w http.ResponseWriter, r *http.Request) {
 	if err := s.aus().DismissMove(r.Context(), id); err != nil {
 		s.fail(w, err)
 		return
+	}
+	if s.Mon != nil {
+		s.Mon.MoveDismissed(r.Context(), mv.FromHost, mv.StackName, userFrom(r).Username)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

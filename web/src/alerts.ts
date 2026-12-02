@@ -32,6 +32,7 @@ export type RuleName =
   | 'stopped'
   | 'updateFailed'
   | 'updateApplied'
+  | 'moveFailed'
   | 'cpuHigh'
   | 'memLow'
   | 'memLimit'
@@ -47,7 +48,7 @@ export interface RuleInfo {
   unit?: string
   min?: number
   max?: number
-  group: 'Hosts' | 'Containers' | 'Updates'
+  group: 'Hosts' | 'Containers' | 'Updates' | 'Moves'
 }
 
 export const RULES: RuleInfo[] = [
@@ -63,6 +64,7 @@ export const RULES: RuleInfo[] = [
   { name: 'memLimit', label: 'Near memory limit', text: 'A container uses over {n}% of its memory limit for 15 minutes.', unit: '%', min: 50, max: 100, group: 'Containers' },
   { name: 'updateFailed', label: 'Update failed', text: 'An automatic update fails or is rolled back, or updating an agent, Docker Engine or OS packages fails.', group: 'Updates' },
   { name: 'updateApplied', label: 'Automatic update done', text: 'A message each time an automatic update replaces a container.', group: 'Updates' },
+  { name: 'moveFailed', label: 'Move failed', text: 'Moving a stack or container to another host fails or is interrupted by a hub restart.', group: 'Moves' },
 ]
 
 /** The rule's sentence with its number filled in. */

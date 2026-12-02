@@ -20,9 +20,10 @@ type Rules struct {
 	Stopped       Rule `json:"stopped"`
 	UpdateFailed  Rule `json:"updateFailed"`
 	UpdateApplied Rule `json:"updateApplied"` // a notice for each automatic update
-	CPUHigh       Rule `json:"cpuHigh"`       // Percent: 15-minute average above this
-	MemLow        Rule `json:"memLow"`        // Percent: memory available below this
-	MemLimit      Rule `json:"memLimit"`      // Percent: of a container's memory limit
+	MoveFailed    Rule `json:"moveFailed"`
+	CPUHigh       Rule `json:"cpuHigh"`  // Percent: 15-minute average above this
+	MemLow        Rule `json:"memLow"`   // Percent: memory available below this
+	MemLimit      Rule `json:"memLimit"` // Percent: of a container's memory limit
 }
 
 // Rule is one alert's switch and its one number (unused by some).
@@ -43,6 +44,7 @@ func DefaultRules() Rules {
 		Stopped:       Rule{On: true},
 		UpdateFailed:  Rule{On: true},
 		UpdateApplied: Rule{On: false},
+		MoveFailed:    Rule{On: true},
 		CPUHigh:       Rule{true, 90},
 		MemLow:        Rule{true, 10},
 		MemLimit:      Rule{true, 90},
@@ -65,7 +67,7 @@ func (r *Rules) byName() map[string]*Rule {
 	return map[string]*Rule{
 		"offline": &r.Offline, "diskLow": &r.DiskLow, "diskForecast": &r.DiskForecast,
 		"storageGrowth": &r.StorageGrowth, "restartLoop": &r.RestartLoop, "unhealthy": &r.Unhealthy,
-		"stopped": &r.Stopped, "updateFailed": &r.UpdateFailed, "updateApplied": &r.UpdateApplied,
+		"stopped": &r.Stopped, "updateFailed": &r.UpdateFailed, "updateApplied": &r.UpdateApplied, "moveFailed": &r.MoveFailed,
 		"cpuHigh": &r.CPUHigh, "memLow": &r.MemLow, "memLimit": &r.MemLimit,
 	}
 }
@@ -119,6 +121,6 @@ func (r *Rules) Normalize() {
 var ruleLabel = map[string]string{
 	"offline": "Host offline", "diskLow": "Disk almost full", "diskForecast": "Disk filling up",
 	"storageGrowth": "Storage growing fast", "restartLoop": "Restart loop", "unhealthy": "Unhealthy",
-	"stopped": "Stopped unexpectedly", "updateFailed": "Update failed", "updateApplied": "Automatic update done",
+	"stopped": "Stopped unexpectedly", "updateFailed": "Update failed", "updateApplied": "Automatic update done", "moveFailed": "Move failed",
 	"cpuHigh": "Host CPU busy", "memLow": "Host low on memory", "memLimit": "Near memory limit",
 }

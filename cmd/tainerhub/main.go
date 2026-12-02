@@ -184,10 +184,11 @@ func run(log *slog.Logger) error {
 	}
 	// A move can't continue after a restart: say so on the stack's page,
 	// where its state and what to do next are shown.
-	if n, err := st.InterruptMoves(ctx); err != nil {
+	interrupted, err := st.InterruptMoves(ctx)
+	if err != nil {
 		return fmt.Errorf("check for interrupted stack moves: %w", err)
-	} else if n > 0 {
-		log.Warn("stack moves were interrupted by the restart; see the stack's page", "count", n)
+	} else if len(interrupted) > 0 {
+		log.Warn("stack moves were interrupted by the restart; see the stack's page", "count", len(interrupted))
 	}
 
 	ca, err := pki.LoadOrCreateCA(filepath.Join(cfg.DataDir, "pki"))
@@ -212,6 +213,13 @@ func run(log *slog.Logger) error {
 		mon.Event(hostID, ev)
 	}
 	reg.OnSnapshot = mon.Snapshot
+	for _, mv := range interrupted { // alert like any failed move
+		name := mv.FromHost
+		if h, err := st.GetHost(ctx, mv.FromHost); err == nil {
+			name = h.Name
+		}
+		mon.MoveResult(ctx, mv.FromHost, name, mv.StackName, mv.Kind, mv.Error)
+	}
 	gwStore := &hostWatchStore{Store: st}
 	gw := &gateway.Gateway{CA: ca, Store: gwStore, Reg: reg, Log: log.With("component", "gateway")}
 

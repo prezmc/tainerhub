@@ -7,7 +7,7 @@ const rules = Object.fromEntries(RULES.map((r) => [r.name, { on: true, value: r.
 
 test('every rule the hub has is described, with sensible numbers', () => {
   const names = RULES.map((r) => r.name).sort()
-  assert.deepEqual(names, ['cpuHigh', 'diskForecast', 'diskLow', 'memLimit', 'memLow', 'offline', 'restartLoop', 'stopped', 'storageGrowth', 'unhealthy', 'updateApplied', 'updateFailed'])
+  assert.deepEqual(names, ['cpuHigh', 'diskForecast', 'diskLow', 'memLimit', 'memLow', 'moveFailed', 'offline', 'restartLoop', 'stopped', 'storageGrowth', 'unhealthy', 'updateApplied', 'updateFailed'])
   for (const r of RULES) assert.equal(r.text.includes('{n}'), r.min !== undefined, r.name)
   assert.equal(ruleText(RULES[0], { on: true, value: 5 }), "TainerHub hasn't heard from a host's agent for 5 minutes.")
   assert.equal(ruleLabel('diskLow'), 'Disk almost full')
