@@ -6,7 +6,7 @@ import { Link } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bell, Pencil, Plus, Send, Trash2 } from 'lucide-react'
 import { api, errorText, needsReauth, timeAgo } from './api'
-import { KINDS, RULES, checkRules, kindInfo, type Channel, type ChannelKind, type RuleInfo, type Rules } from './alerts'
+import { KINDS, LEVELS, RULES, RULE_GROUPS, checkRules, kindInfo, levelInfo, type Channel, type ChannelKind, type Level, type RuleInfo, type Rules } from './alerts'
 import { Switch } from './autoupdatesui'
 import { Badge, Button, Card, ErrorNote, IconButton, Input, Modal, cx, useConfirm, useToast } from './ui'
 
@@ -56,7 +56,7 @@ export function AlertsCard() {
         <div className="min-w-[14rem] flex-1">
           <h2 className="font-display text-lg font-semibold text-white">Alerts</h2>
           <p className="text-sm text-ink-100/60">
-            TainerHub sends one message when a problem starts and one when it clears. Everyone sees the alerts for their hosts on the{' '}
+            TainerHub sends one message when a problem starts and one when it clears, plus notices of what people do. Each alert has a level (info, warning, error or critical), and each channel gets the levels you choose. Everyone sees the alerts for their hosts on the{' '}
             <Link to="/alerts" className="underline underline-offset-2 hover:text-white">
               Alerts
             </Link>{' '}
@@ -83,7 +83,7 @@ export function AlertsCard() {
                   <span className="min-w-[12rem] flex-1">
                     <span className={cx('block truncate text-[13px] font-semibold', c.enabled ? 'text-white' : 'text-ink-100/50')}>{c.name}</span>
                     <span className="block text-xs text-ink-100/55">
-                      {kindInfo(c.kind).label} · <span className="mono">{c.target}</span> · {c.recoveries ? 'problems and recoveries' : 'problems only'} ·{' '}
+                      {kindInfo(c.kind).label} · <span className="mono">{c.target}</span> · {minLevelText(c.minLevel)} · {c.recoveries ? 'problems and recoveries' : 'problems only'} ·{' '}
                       {c.lastError ? <span className="text-rose-300">last try failed</span> : c.lastSentAt ? `last sent ${timeAgo(c.lastSentAt)}` : 'nothing sent yet'}
                     </span>
                   </span>
@@ -132,7 +132,7 @@ function RulesForm({ rules }: { rules: Rules }) {
     },
     onError: (e) => setError(errorText(e)),
   })
-  const groups = ['Hosts', 'Containers', 'Updates', 'Moves'] as const
+  const groups = RULE_GROUPS
   return (
     <form
       className="mt-6"
@@ -145,7 +145,7 @@ function RulesForm({ rules }: { rules: Rules }) {
     >
       <h3 className="text-sm font-semibold text-white">What to watch</h3>
       <p className="mb-2 text-xs text-ink-100/50">
-        Checked every 30 seconds from what agents already send. One message when a problem starts and one when it clears; a problem that comes back within 30 minutes counts as the same one.
+        Checked every 30 seconds from what agents already send, and from the audit log for what people do. One message when a problem starts and one when it clears; a problem that comes back within 30 minutes counts as the same one. Each alert’s level decides which channels get it.
       </p>
       <div className="grid gap-4 lg:grid-cols-3">
         {groups.map((g) => (
@@ -183,8 +183,11 @@ function RuleRow({ info, rules, onChange }: { info: RuleInfo; rules: Rules; onCh
       <div className="pt-0.5">
         <Switch on={r.on} onChange={(on) => set({ on })} label={info.label} />
       </div>
-      <div className="min-w-0 text-sm">
-        <div className={cx('font-medium', r.on ? 'text-white' : 'text-ink-100/50')}>{info.label}</div>
+      <div className="min-w-0 flex-1 text-sm">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className={cx('font-medium', r.on ? 'text-white' : 'text-ink-100/50')}>{info.label}</span>
+          <LevelSelect value={r.level ?? 'warning'} disabled={!r.on} label={`${info.label}: level`} onChange={(level) => set({ level })} />
+        </div>
         <div className={cx('text-xs leading-relaxed', r.on ? 'text-ink-100/65' : 'text-ink-100/40')}>
           {after === undefined ? (
             info.text
@@ -211,6 +214,35 @@ function RuleRow({ info, rules, onChange }: { info: RuleInfo; rules: Rules; onCh
   )
 }
 
+function minLevelText(l?: Level) {
+  if (!l || l === 'warning') return 'warning and above'
+  if (l === 'info') return 'everything'
+  if (l === 'critical') return 'critical only'
+  return `${l} and above`
+}
+
+function LevelSelect({ value, onChange, disabled, label }: { value: Level; onChange: (l: Level) => void; disabled?: boolean; label: string }) {
+  const tone = levelInfo(value).tone
+  return (
+    <select
+      aria-label={label}
+      value={value}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value as Level)}
+      className={cx(
+        'rounded-[2px] bg-transparent px-1 py-[2px] font-mono text-[10.5px] uppercase tracking-wider ring-1 ring-inset outline-none focus:ring-2 focus:ring-lime-500/70 disabled:opacity-50',
+        tone === 'bad' ? 'text-rose-300 ring-rose-500/30' : tone === 'warn' ? 'text-amber-300 ring-amber-500/30' : 'text-cyan-300 ring-cyan-500/30',
+      )}
+    >
+      {LEVELS.map((l) => (
+        <option key={l.level} value={l.level} className="bg-ink-900 text-white">
+          {l.label}
+        </option>
+      ))}
+    </select>
+  )
+}
+
 function ChannelModal({ editing, onClose }: { editing: Channel | 'new' | null; onClose: () => void }) {
   const qc = useQueryClient()
   const toast = useToast()
@@ -222,6 +254,7 @@ function ChannelModal({ editing, onClose }: { editing: Channel | 'new' | null; o
   const [token, setToken] = useState('')
   const [clearToken, setClearToken] = useState(false)
   const [recoveries, setRecoveries] = useState(true)
+  const [minLevel, setMinLevel] = useState<Level>('warning')
   const [error, setError] = useState<string | null>(null)
   const [tested, setTested] = useState<TestResult | null>(null)
   const [openedFor, setOpenedFor] = useState<Channel | 'new' | null>(null)
@@ -234,11 +267,12 @@ function ChannelModal({ editing, onClose }: { editing: Channel | 'new' | null; o
     setToken('')
     setClearToken(false)
     setRecoveries(current?.recoveries ?? true)
+    setMinLevel(current?.minLevel ?? 'warning')
     setError(null)
     setTested(null)
   }
   const info = kindInfo(kind)
-  const body = () => ({ name: name.trim() || info.label, kind, url, token, clearToken, recoveries })
+  const body = () => ({ name: name.trim() || info.label, kind, url, token, clearToken, recoveries, minLevel })
   const save = useMutation({
     mutationFn: () => (isNew ? api<Channel>('/api/notifications/channels', { method: 'POST', body: body() }) : api<Channel>(`/api/notifications/channels/${current!.id}`, { method: 'PUT', body: body() })),
     onSuccess: (c) => {
@@ -316,6 +350,24 @@ function ChannelModal({ editing, onClose }: { editing: Channel | 'new' | null; o
             <input type="checkbox" checked={clearToken} onChange={(e) => setClearToken(e.target.checked)} className="accent-lime-400" /> Remove the saved token
           </label>
         )}
+        <div>
+          <span className="mb-1.5 block text-sm font-medium text-ink-100/80">Send</span>
+          <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Which alerts to send">
+            {LEVELS.map((l) => (
+              <button
+                key={l.level}
+                type="button"
+                role="radio"
+                aria-checked={minLevel === l.level}
+                onClick={() => setMinLevel(l.level)}
+                className={cx('rounded-[3px] px-3 py-1.5 text-sm ring-1 ring-inset transition', minLevel === l.level ? 'bg-lime-400 font-semibold text-ink-950 ring-lime-300' : 'text-ink-100/75 ring-white/15 hover:text-white')}
+              >
+                {l.level === 'info' ? 'Everything' : l.level === 'critical' ? 'Critical only' : `${l.label} and above`}
+              </button>
+            ))}
+          </div>
+          <p className="mt-1.5 text-xs text-ink-100/50">Info is what people do (deploys, new users and so on). For a phone, Error and above keeps it to what needs you.</p>
+        </div>
         <label className="flex items-center gap-2 text-sm text-ink-100/75">
           <input type="checkbox" checked={recoveries} onChange={(e) => setRecoveries(e.target.checked)} className="accent-lime-400" /> Also send a message when a problem clears
         </label>

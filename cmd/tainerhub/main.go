@@ -220,7 +220,7 @@ func run(log *slog.Logger) error {
 		}
 		mon.MoveResult(ctx, mv.FromHost, name, mv.StackName, mv.Kind, mv.Error)
 	}
-	gwStore := &hostWatchStore{Store: st}
+	gwStore := &hostWatchStore{Store: st, mon: mon}
 	gw := &gateway.Gateway{CA: ca, Store: gwStore, Reg: reg, Log: log.With("component", "gateway")}
 
 	authSvc, err := auth.New(st, cfg.PublicURL, cfg.Trusted, log.With("component", "auth"))
@@ -400,6 +400,21 @@ func httpPort(addr string) string {
 type hostWatchStore struct {
 	*store.Store
 	changed func()
+	mon     *monitor.Monitor
+}
+
+// RecordEnrollment also raises the host-added (or, for a host whose old
+// certificate stopped working, security) alert.
+func (h *hostWatchStore) RecordEnrollment(ctx context.Context, hostID, hostName, remoteIP string, reenrolled bool) error {
+	err := h.Store.RecordEnrollment(ctx, hostID, hostName, remoteIP, reenrolled)
+	if err == nil && h.mon != nil {
+		rule, title := "hostActivity", "Host "+hostName+" was added"
+		if reenrolled {
+			rule, title = "securityChange", "Host "+hostName+" was enrolled again: its previous agent certificate stopped working"
+		}
+		go h.mon.Activity(context.WithoutCancel(ctx), rule, hostID, hostName, "", title, "From "+remoteIP+".")
+	}
+	return err
 }
 
 func (h *hostWatchStore) CompleteEnrollment(ctx context.Context, tokenID, hostID, certSerial string) error {

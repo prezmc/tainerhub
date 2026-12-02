@@ -15,7 +15,8 @@ type Incident struct {
 	ID         int64      `json:"id"`
 	Rule       string     `json:"rule"`
 	Key        string     `json:"-"`
-	Severity   string     `json:"severity"`
+	Severity   string     `json:"severity"` // "problem" (open until it clears) or "info" (a notice)
+	Level      string     `json:"level"`    // info, warning, error or critical
 	HostID     string     `json:"hostId,omitempty"`
 	Host       string     `json:"host,omitempty"`
 	Target     string     `json:"target,omitempty"`
@@ -29,11 +30,11 @@ type Incident struct {
 	NotifiedAt *time.Time `json:"-"`
 }
 
-const incidentCols = `id, rule, key, severity, COALESCE(host_id::text, ''), host_name, target, title, detail, opened_at, updated_at, resolved_at, resolved_by, reopened, notified_at`
+const incidentCols = `id, rule, key, severity, level, COALESCE(host_id::text, ''), host_name, target, title, detail, opened_at, updated_at, resolved_at, resolved_by, reopened, notified_at`
 
 func scanIncident(row pgx.Row) (Incident, error) {
 	var i Incident
-	err := row.Scan(&i.ID, &i.Rule, &i.Key, &i.Severity, &i.HostID, &i.Host, &i.Target, &i.Title, &i.Detail,
+	err := row.Scan(&i.ID, &i.Rule, &i.Key, &i.Severity, &i.Level, &i.HostID, &i.Host, &i.Target, &i.Title, &i.Detail,
 		&i.OpenedAt, &i.UpdatedAt, &i.ResolvedAt, &i.ResolvedBy, &i.Reopened, &i.NotifiedAt)
 	return i, notFound(err)
 }
@@ -59,12 +60,12 @@ func (s *Store) queryIncidents(ctx context.Context, sql string, args ...any) ([]
 // one. A host deleted meanwhile leaves the incident without a host.
 func (s *Store) SaveIncident(ctx context.Context, i *Incident) error {
 	if i.ID == 0 {
-		return s.db.QueryRow(ctx, `INSERT INTO incidents (rule, key, severity, host_id, host_name, target, title, detail, opened_at, updated_at, resolved_at, resolved_by, reopened, notified_at)
-			VALUES ($1, $2, $3, (SELECT id FROM hosts WHERE id = NULLIF($4, '')::uuid), $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id`,
-			i.Rule, i.Key, i.Severity, i.HostID, i.Host, i.Target, i.Title, i.Detail, i.OpenedAt, i.UpdatedAt, i.ResolvedAt, i.ResolvedBy, i.Reopened, i.NotifiedAt).Scan(&i.ID)
+		return s.db.QueryRow(ctx, `INSERT INTO incidents (rule, key, severity, host_id, host_name, target, title, detail, opened_at, updated_at, resolved_at, resolved_by, reopened, notified_at, level)
+			VALUES ($1, $2, $3, (SELECT id FROM hosts WHERE id = NULLIF($4, '')::uuid), $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id`,
+			i.Rule, i.Key, i.Severity, i.HostID, i.Host, i.Target, i.Title, i.Detail, i.OpenedAt, i.UpdatedAt, i.ResolvedAt, i.ResolvedBy, i.Reopened, i.NotifiedAt, i.Level).Scan(&i.ID)
 	}
-	_, err := s.db.Exec(ctx, `UPDATE incidents SET title = $2, detail = $3, updated_at = $4, resolved_at = $5, resolved_by = $6, reopened = $7, notified_at = $8, host_name = $9
-		WHERE id = $1`, i.ID, i.Title, i.Detail, i.UpdatedAt, i.ResolvedAt, i.ResolvedBy, i.Reopened, i.NotifiedAt, i.Host)
+	_, err := s.db.Exec(ctx, `UPDATE incidents SET title = $2, detail = $3, updated_at = $4, resolved_at = $5, resolved_by = $6, reopened = $7, notified_at = $8, host_name = $9, level = $10
+		WHERE id = $1`, i.ID, i.Title, i.Detail, i.UpdatedAt, i.ResolvedAt, i.ResolvedBy, i.Reopened, i.NotifiedAt, i.Host, i.Level)
 	return err
 }
 
@@ -107,6 +108,7 @@ type NotifyChannel struct {
 	Target     string     `json:"target"`
 	Recoveries bool       `json:"recoveries"`
 	Enabled    bool       `json:"enabled"`
+	MinLevel   string     `json:"minLevel"` // sends incidents at or above this level
 	CreatedBy  string     `json:"createdBy,omitempty"`
 	CreatedAt  time.Time  `json:"createdAt"`
 	UpdatedAt  time.Time  `json:"updatedAt"`
@@ -114,12 +116,12 @@ type NotifyChannel struct {
 	LastError  string     `json:"lastError,omitempty"`
 }
 
-const channelCols = `c.id::text, c.name, c.kind, c.url, c.token, c.target, c.recoveries, c.enabled, COALESCE(u.username, ''), c.created_at, c.updated_at, c.last_sent_at, c.last_error`
+const channelCols = `c.id::text, c.name, c.kind, c.url, c.token, c.target, c.recoveries, c.enabled, c.min_level, COALESCE(u.username, ''), c.created_at, c.updated_at, c.last_sent_at, c.last_error`
 const channelFrom = ` FROM notification_channels c LEFT JOIN users u ON u.id = c.created_by`
 
 func scanChannel(row pgx.Row) (NotifyChannel, error) {
 	var c NotifyChannel
-	err := row.Scan(&c.ID, &c.Name, &c.Kind, &c.URL, &c.Token, &c.Target, &c.Recoveries, &c.Enabled, &c.CreatedBy,
+	err := row.Scan(&c.ID, &c.Name, &c.Kind, &c.URL, &c.Token, &c.Target, &c.Recoveries, &c.Enabled, &c.MinLevel, &c.CreatedBy,
 		&c.CreatedAt, &c.UpdatedAt, &c.LastSentAt, &c.LastError)
 	return c, notFound(err)
 }
@@ -148,9 +150,9 @@ func (s *Store) GetChannel(ctx context.Context, id string) (NotifyChannel, error
 func (s *Store) CreateChannel(ctx context.Context, c NotifyChannel, createdBy string) (NotifyChannel, error) {
 	var id string
 	// The caller may choose the ID: secrets are sealed to it.
-	err := s.db.QueryRow(ctx, `INSERT INTO notification_channels (id, name, kind, url, token, target, recoveries, enabled, created_by)
-		VALUES (COALESCE(NULLIF($9, '')::uuid, gen_random_uuid()), $1, $2, $3, $4, $5, $6, $7, NULLIF($8, '')::uuid) RETURNING id::text`,
-		c.Name, c.Kind, c.URL, c.Token, c.Target, c.Recoveries, c.Enabled, createdBy, c.ID).Scan(&id)
+	err := s.db.QueryRow(ctx, `INSERT INTO notification_channels (id, name, kind, url, token, target, recoveries, enabled, created_by, min_level)
+		VALUES (COALESCE(NULLIF($9, '')::uuid, gen_random_uuid()), $1, $2, $3, $4, $5, $6, $7, NULLIF($8, '')::uuid, COALESCE(NULLIF($10, ''), 'warning')) RETURNING id::text`,
+		c.Name, c.Kind, c.URL, c.Token, c.Target, c.Recoveries, c.Enabled, createdBy, c.ID, c.MinLevel).Scan(&id)
 	if err != nil {
 		return NotifyChannel{}, err
 	}
@@ -161,8 +163,8 @@ func (s *Store) CreateChannel(ctx context.Context, c NotifyChannel, createdBy st
 // only when not nil; clearToken removes the token.
 func (s *Store) UpdateChannel(ctx context.Context, c NotifyChannel, clearToken bool) (NotifyChannel, error) {
 	tag, err := s.db.Exec(ctx, `UPDATE notification_channels SET name = $2, kind = $3, url = COALESCE($4, url),
-		token = CASE WHEN $8 THEN NULL ELSE COALESCE($5, token) END, target = $6, recoveries = $7, enabled = $9, updated_at = now()
-		WHERE id = $1::uuid`, c.ID, c.Name, c.Kind, c.URL, c.Token, c.Target, c.Recoveries, clearToken, c.Enabled)
+		token = CASE WHEN $8 THEN NULL ELSE COALESCE($5, token) END, target = $6, recoveries = $7, enabled = $9, min_level = COALESCE(NULLIF($10, ''), min_level), updated_at = now()
+		WHERE id = $1::uuid`, c.ID, c.Name, c.Kind, c.URL, c.Token, c.Target, c.Recoveries, clearToken, c.Enabled, c.MinLevel)
 	if err != nil {
 		return NotifyChannel{}, err
 	}

@@ -24,7 +24,7 @@ const (
 
 // eventRules open from an event, not from what a check sees, so a check
 // never clears them.
-var eventRules = map[string]bool{"updateFailed": true, "moveFailed": true}
+var eventRules = map[string]bool{"updateFailed": true, "moveFailed": true, "deployFailed": true, "manualUpdateFailed": true}
 
 // Check looks at the fleet and opens and clears incidents.
 func (m *Monitor) Check(ctx context.Context) {

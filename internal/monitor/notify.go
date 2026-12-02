@@ -28,6 +28,7 @@ const (
 // Message is one alert, as sent to every channel.
 type Message struct {
 	Event      string    `json:"event"`
+	Level      string    `json:"severity,omitempty"` // info, warning, error or critical; none for a test
 	Title      string    `json:"title"`
 	Body       string    `json:"message"`
 	Rule       string    `json:"rule,omitempty"`
@@ -120,7 +121,7 @@ func (m *Monitor) deliverOne(ctx context.Context, msg Message) {
 	}
 	var wg sync.WaitGroup
 	for _, c := range cs {
-		if !c.Enabled || (msg.Event == EventRecovery && !c.Recoveries) {
+		if !c.Enabled || (msg.Event == EventRecovery && !c.Recoveries) || !Reaches(msg.Level, c.MinLevel) {
 			continue
 		}
 		ch, err := m.OpenChannel(c)
@@ -238,11 +239,15 @@ func BuildRequest(ctx context.Context, ch Channel, msg Message) (*http.Request, 
 		topic := strings.Trim(u.Path, "/")
 		u.Path, u.RawPath = "/", ""
 		prio, tags := 4, []string{"warning"}
-		switch msg.Event {
-		case EventRecovery:
+		switch {
+		case msg.Event == EventRecovery:
 			prio, tags = 3, []string{"white_check_mark"}
-		case EventInfo, EventTest:
-			prio, tags = 3, []string{"information_source"}
+		case msg.Event == EventTest || msg.Level == LevelInfo:
+			prio, tags = 2, []string{"information_source"}
+		case msg.Level == LevelCritical:
+			prio, tags = 5, []string{"rotating_light"}
+		case msg.Level == LevelWarning:
+			prio = 3
 		}
 		p := map[string]any{"topic": topic, "title": msg.Title, "message": body, "priority": prio, "tags": tags}
 		if msg.Link != "" {
@@ -261,9 +266,13 @@ func BuildRequest(ctx context.Context, ch Channel, msg Message) (*http.Request, 
 	case "gotify":
 		u.Path = strings.TrimRight(u.Path, "/") + "/message"
 		prio := 8
-		switch msg.Event {
-		case EventRecovery, EventInfo, EventTest:
+		switch {
+		case msg.Event == EventRecovery || msg.Event == EventTest || msg.Level == LevelInfo:
 			prio = 4
+		case msg.Level == LevelCritical:
+			prio = 10
+		case msg.Level == LevelWarning:
+			prio = 6
 		}
 		if msg.Link != "" {
 			body += "\n\n" + msg.Link
@@ -271,12 +280,16 @@ func BuildRequest(ctx context.Context, ch Channel, msg Message) (*http.Request, 
 		payload = map[string]any{"title": msg.Title, "message": body, "priority": prio}
 		headers["X-Gotify-Key"] = ch.Token
 	case "discord":
-		color := 0xd9822b
-		switch msg.Event {
-		case EventRecovery:
+		color := 0xd9822b // error
+		switch {
+		case msg.Event == EventRecovery:
 			color = 0x2e9e5b
-		case EventInfo, EventTest:
+		case msg.Event == EventTest || msg.Level == LevelInfo:
 			color = 0x3b82c4
+		case msg.Level == LevelCritical:
+			color = 0xd64545
+		case msg.Level == LevelWarning:
+			color = 0xd9b02b
 		}
 		e := map[string]any{"title": clip(msg.Title, 250), "description": clip(body, 4000), "color": color, "timestamp": msg.At.UTC().Format(time.RFC3339)}
 		if msg.Link != "" {
@@ -291,11 +304,13 @@ func BuildRequest(ctx context.Context, ch Channel, msg Message) (*http.Request, 
 		payload = map[string]any{"text": text}
 	case "apprise":
 		typ := "failure"
-		switch msg.Event {
-		case EventRecovery:
+		switch {
+		case msg.Event == EventRecovery:
 			typ = "success"
-		case EventInfo, EventTest:
+		case msg.Event == EventTest || msg.Level == LevelInfo:
 			typ = "info"
+		case msg.Level == LevelWarning:
+			typ = "warning"
 		}
 		if msg.Link != "" {
 			body += "\n\n" + msg.Link

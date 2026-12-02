@@ -689,25 +689,41 @@ The hub keeps 5-minute points for 2 days, hourly points for 30 days and daily po
 
 <img src="images/alerts.png" width="800" alt="The Alerts page: two open alerts, web-unhealthy on server-1 is unhealthy and crashy keeps restarting, and an earlier alert that cleared">
 
-The bell at the top opens **Alerts**: problems TainerHub noticed, open ones first, then what happened earlier (kept for 90 days). The bell shows how many are open. You see the alerts for the hosts you can see.
+The bell at the top opens **Alerts**: problems TainerHub noticed and notices of what people did, open ones first, then what happened earlier (kept for 90 days). The bell shows how many are open. You see the alerts for the hosts you can see; notices about sign-ins, users and settings only show to admins with every host. Use **Show** above the earlier ones to hide the lower levels.
 
 TainerHub checks every 30 seconds, from what agents already send, for:
 
-| Alert | When | Default |
-| --- | --- | --- |
-| **Host offline** | TainerHub hasn't heard from a host's agent | for 5 minutes |
-| **Disk almost full** | little free space on the disk with the stacks folder | under 10% free, for 10 minutes |
-| **Disk filling up** | at the last 3 days' rate, the disk will be full soon | within 7 days |
-| **Host CPU busy** | CPU averaged over 15 minutes | over 90% |
-| **Host low on memory** | memory available, averaged over 15 minutes | under 10% |
-| **Restart loop** | a container stops 3 times in 10 minutes, or Docker keeps restarting it for 10 minutes | on |
-| **Unhealthy** | a container's health check keeps failing | for 5 minutes |
-| **Stopped unexpectedly** | a running container exits with an error code, and nobody stopped it through TainerHub | on |
-| **Storage growing fast** | a container's storage grows within 24 hours by | 10 GB, or doubles to over 5 GB |
-| **Near memory limit** | a container uses most of its memory limit for 15 minutes | over 90% |
-| **Update failed** | an [automatic update](#automatic-updates) fails or is rolled back, or updating an agent, Docker Engine or OS packages fails | on |
-| **Automatic update done** | a notice each time an automatic update replaces a container | off |
-| **Move failed** | moving a stack or container to another host fails, or a hub restart interrupts it | on |
+| Alert | When | Default | Level |
+| --- | --- | --- | --- |
+| **Host offline** | TainerHub hasn't heard from a host's agent | for 5 minutes | critical |
+| **Disk almost full** | little free space on the disk with the stacks folder | under 10% free, for 10 minutes | critical |
+| **Disk filling up** | at the last 3 days' rate, the disk will be full soon | within 7 days | warning |
+| **Host CPU busy** | CPU averaged over 15 minutes | over 90% | warning |
+| **Host low on memory** | memory available, averaged over 15 minutes | under 10% | warning |
+| **Restart loop** | a container stops 3 times in 10 minutes, or Docker keeps restarting it for 10 minutes | on | error |
+| **Unhealthy** | a container's health check keeps failing | for 5 minutes | error |
+| **Stopped unexpectedly** | a running container exits with an error code, and nobody stopped it through TainerHub | on | error |
+| **Storage growing fast** | a container's storage grows within 24 hours by | 10 GB, or doubles to over 5 GB | warning |
+| **Near memory limit** | a container uses most of its memory limit for 15 minutes | over 90% | warning |
+| **Update failed** | an [automatic update](#automatic-updates) fails or is rolled back, or updating an agent, Docker Engine or OS packages fails | on | error |
+| **Automatic update done** | a notice each time an automatic update replaces a container | off | info |
+| **Deploy failed** | deploying, redeploying, stopping, removing or rolling back a stack that someone started fails | on | error |
+| **Manual update failed** | updating a container with **Pull & recreate** fails | on | error |
+| **Move failed** | moving a stack or container to another host fails, or a hub restart interrupts it | on | error |
+| **Move activity** | a move starts or finishes, or an old copy is deleted | on | info |
+| **Security change** | a role or a user's hosts change, a passkey, password or recovery codes change, an API token is made or revoked, sign-in or HTTPS settings change, or a host is enrolled again (its old certificate stops working) | on | warning |
+| **Failed sign-ins** | this many failed sign-ins within 10 minutes (at most one notice per 10 minutes) | 5 | warning |
+| **Stack activity** | someone creates, edits, deploys, stops, removes or rolls back a stack | on | info |
+| **Container activity** | someone starts, stops, restarts, updates, creates or removes a container, or removes an image, volume or network | on | info |
+| **Host changes** | a host is added, removed or renamed, or its agent, Docker Engine or OS packages are updated | on | info |
+| **User changes** | someone is invited, joins or is removed | on | info |
+| **Settings changes** | alert rules or channels, registry logins, automatic update or other settings change | on | info |
+
+The activity alerts come from the [audit log](#audit-log), so they say who did what. Automatic updates have their own alerts (**Update failed**, **Automatic update done**), not activity notices.
+
+### Alert levels
+
+Each alert has a level: **info**, **warning**, **error** or **critical**. The table shows the defaults; change one with the menu next to the alert's name under **What to watch**. Each channel gets the alerts at or above its own level (see below), so a phone can get only errors and critical problems while a chat channel gets everything. Where the service has priorities, the level sets them (ntfy: info 2, warning 3, error 4, critical 5; Gotify: 4, 6, 8, 10), Discord colours the message, Apprise uses `info`, `warning` or `failure`, and the JSON webhook sends it as `severity`.
 
 To keep the noise down:
 
@@ -721,7 +737,7 @@ To keep the noise down:
 
 An alert's times are when the problem **began and ended**, not when its wait ran out: an unhealthy container's alert opens after 5 minutes but says it started when Docker first reported it unhealthy. TainerHub uses Docker's own events where it can (a container exiting or failing its health check), the last time it reached a host's agent for **Host offline**, and otherwise the first check that saw the problem. Messages say how long ago it began ("It began 6 minutes ago") rather than a clock time, so they read right in any time zone; the Alerts page shows times in your browser's.
 
-**Update failed** and **Move failed** have no way of clearing on their own until the next update or move works, so admins can click **Dismiss** (dismissing a failed move's note on its stack or container closes its alert too). Unless dismissed, they close by themselves after 7 days.
+**Update failed**, **Deploy failed**, **Manual update failed** and **Move failed** have no way of clearing on their own until the next try works, so admins can click **Dismiss** (dismissing a failed move's note on its stack or container closes its alert too). Unless dismissed, they close by themselves after 7 days.
 
 Alerts starting and clearing are recorded in the [audit log](#audit-log) (`alert.opened`, `alert.resolved`).
 
@@ -736,13 +752,13 @@ Admins with every host choose where alerts are sent, and which alerts to watch f
 | **Discord** | the channel's webhook URL | |
 | **Slack** | an incoming webhook URL (Mattermost's work too) | |
 | **Apprise** | an [Apprise API](https://github.com/caronc/apprise-api) `/notify/<key>` address, which reaches email, Telegram, Pushover, Matrix and many more | optional |
-| **Webhook (JSON)** | any URL; TainerHub posts `event` (`problem`, `recovery`, `info` or `test`), `title`, `message`, `rule`, `host`, `target`, `incidentId`, `url` and `at` | optional, sent as `Authorization: Bearer` |
+| **Webhook (JSON)** | any URL; TainerHub posts `event` (`problem`, `recovery`, `info` or `test`), `severity` (the level; none for a test), `title`, `message`, `rule`, `host`, `target`, `incidentId`, `url` and `at` | optional, sent as `Authorization: Bearer` |
 
-Untick **Also send a message when a problem clears** for problems only. The switch on each channel pauses it. Each channel shows when it last sent a message, or why the last try failed. A failed message is tried twice more (after 20 seconds and 2 minutes).
+Under **Send**, pick which levels the channel gets: **Everything**, **Warning and above** (the default for a new channel), **Error and above** or **Critical only**. Untick **Also send a message when a problem clears** for problems only. The switch on each channel pauses it. Each channel shows when it last sent a message, or why the last try failed. A failed message is tried twice more (after 20 seconds and 2 minutes).
 
 Addresses and tokens often hold a secret (a Discord webhook URL is enough to post to the channel), so they're stored encrypted, like [registry logins](#private-registries), and never shown again: only the address's server is. Adding or changing a channel needs a [recent sign-in](#the-fresh-sign-in-rule). Messages link to TainerHub when HTTPS is set up (they use its public address).
 
-Under **What to watch**, switch alerts on or off and change their numbers, then click **Save rules**. Turning an alert off closes its open incidents without a message.
+Under **What to watch**, switch alerts on or off and change their numbers and levels, then click **Save rules**. Turning an alert off closes its open incidents without a message.
 
 ## Users and roles
 

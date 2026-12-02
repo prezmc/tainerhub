@@ -235,6 +235,8 @@ func (s *Server) startMove(w http.ResponseWriter, r *http.Request) {
 		}
 		e := store.AuditEntry{Actor: u.Username, UserID: &u.ID, Action: action, Target: target, IP: ip}
 		e.Detail, _ = json.Marshal(detail)
+		e.HostIDs = []string{st.HostID}
+		s.alertFromAudit(ctx, e)
 		actx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		if err := s.Store.Audit(actx, e); err != nil {
 			s.Log.Warn("audit write failed", "err", err)

@@ -5,6 +5,7 @@ export interface Incident {
   id: number
   rule: string
   severity: 'problem' | 'info'
+  level?: Level
   hostId?: string
   host?: string
   target?: string
@@ -17,9 +18,25 @@ export interface Incident {
   reopened?: number
 }
 
+export type Level = 'info' | 'warning' | 'error' | 'critical'
+
+/** The levels, lowest first, with how each looks. */
+export const LEVELS: { level: Level; label: string; tone: 'info' | 'warn' | 'bad' | 'accent' }[] = [
+  { level: 'info', label: 'Info', tone: 'accent' },
+  { level: 'warning', label: 'Warning', tone: 'warn' },
+  { level: 'error', label: 'Error', tone: 'bad' },
+  { level: 'critical', label: 'Critical', tone: 'bad' },
+]
+
+export const levelRank = (l?: string) => LEVELS.findIndex((x) => x.level === l)
+export const levelInfo = (l?: string) => LEVELS.find((x) => x.level === l) ?? LEVELS[1]
+/** Whether an incident at level shows when only min and above are wanted. */
+export const atLeast = (level: string | undefined, min: Level) => levelRank(level ?? 'warning') >= levelRank(min)
+
 export interface Rule {
   on: boolean
   value?: number
+  level?: Level
 }
 
 export type RuleName =
@@ -33,11 +50,24 @@ export type RuleName =
   | 'updateFailed'
   | 'updateApplied'
   | 'moveFailed'
+  | 'deployFailed'
+  | 'manualUpdateFailed'
+  | 'securityChange'
+  | 'signInFailures'
+  | 'stackActivity'
+  | 'containerActivity'
+  | 'moveActivity'
+  | 'hostActivity'
+  | 'userActivity'
+  | 'settingsActivity'
   | 'cpuHigh'
   | 'memLow'
   | 'memLimit'
 
 export type Rules = Record<RuleName, Rule>
+
+export const RULE_GROUPS = ['Hosts', 'Containers', 'Updates and deploys', 'Moves', 'Security', 'Activity'] as const
+export type RuleGroup = (typeof RULE_GROUPS)[number]
 
 export interface RuleInfo {
   name: RuleName
@@ -48,7 +78,7 @@ export interface RuleInfo {
   unit?: string
   min?: number
   max?: number
-  group: 'Hosts' | 'Containers' | 'Updates' | 'Moves'
+  group: RuleGroup
 }
 
 export const RULES: RuleInfo[] = [
@@ -62,9 +92,19 @@ export const RULES: RuleInfo[] = [
   { name: 'stopped', label: 'Stopped unexpectedly', text: 'A running container exits with an error, and nobody stopped it through TainerHub.', group: 'Containers' },
   { name: 'storageGrowth', label: 'Storage growing fast', text: 'A container’s storage grows by {n} GB in 24 hours, or doubles to over 5 GB.', unit: 'GB', min: 1, max: 10000, group: 'Containers' },
   { name: 'memLimit', label: 'Near memory limit', text: 'A container uses over {n}% of its memory limit for 15 minutes.', unit: '%', min: 50, max: 100, group: 'Containers' },
-  { name: 'updateFailed', label: 'Update failed', text: 'An automatic update fails or is rolled back, or updating an agent, Docker Engine or OS packages fails.', group: 'Updates' },
-  { name: 'updateApplied', label: 'Automatic update done', text: 'A message each time an automatic update replaces a container.', group: 'Updates' },
+  { name: 'updateFailed', label: 'Update failed', text: 'An automatic update fails or is rolled back, or updating an agent, Docker Engine or OS packages fails.', group: 'Updates and deploys' },
+  { name: 'updateApplied', label: 'Automatic update done', text: 'A message each time an automatic update replaces a container.', group: 'Updates and deploys' },
+  { name: 'deployFailed', label: 'Deploy failed', text: 'Deploying, redeploying, stopping, removing or rolling back a stack someone started fails. It clears when the next one works.', group: 'Updates and deploys' },
+  { name: 'manualUpdateFailed', label: 'Manual update failed', text: 'Updating a container with Pull & recreate fails. It clears when the next update works.', group: 'Updates and deploys' },
   { name: 'moveFailed', label: 'Move failed', text: 'Moving a stack or container to another host fails or is interrupted by a hub restart.', group: 'Moves' },
+  { name: 'moveActivity', label: 'Move activity', text: 'A move starts or finishes, or an old copy is deleted.', group: 'Moves' },
+  { name: 'securityChange', label: 'Security change', text: 'A role, a user’s hosts, a passkey, password or recovery codes change, an API token is made or revoked, sign-in or HTTPS settings change, or a host is enrolled again.', group: 'Security' },
+  { name: 'signInFailures', label: 'Failed sign-ins', text: '{n} failed sign-ins within 10 minutes.', unit: 'sign-ins', min: 2, max: 100, group: 'Security' },
+  { name: 'stackActivity', label: 'Stack activity', text: 'Someone creates, edits, deploys, stops, removes or rolls back a stack.', group: 'Activity' },
+  { name: 'containerActivity', label: 'Container activity', text: 'Someone starts, stops, restarts, updates, creates or removes a container, or removes an image, volume or network.', group: 'Activity' },
+  { name: 'hostActivity', label: 'Host changes', text: 'A host is added, removed or renamed, or its agent, Docker Engine or OS packages are updated.', group: 'Activity' },
+  { name: 'userActivity', label: 'User changes', text: 'Someone is invited, joins or is removed.', group: 'Activity' },
+  { name: 'settingsActivity', label: 'Settings changes', text: 'Alert rules or channels, registry logins, automatic update or other settings change.', group: 'Activity' },
 ]
 
 /** The rule's sentence with its number filled in. */
@@ -95,6 +135,7 @@ export interface Channel {
   hasToken: boolean
   recoveries: boolean
   enabled: boolean
+  minLevel?: Level
   createdBy?: string
   createdAt: string
   lastSentAt: string | null

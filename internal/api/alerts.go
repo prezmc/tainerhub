@@ -166,7 +166,7 @@ func (s *Server) dismissIncident(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, inc)
 		return
 	}
-	if inc.Rule != "updateFailed" && inc.Rule != "moveFailed" {
+	if !dismissable[inc.Rule] {
 		jsonErr(w, http.StatusConflict, "this alert clears by itself when the problem goes away")
 		return
 	}
@@ -182,10 +182,15 @@ func (s *Server) dismissIncident(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// dismissable: alerts about something that failed, which only clear when
+// it next works.
+var dismissable = map[string]bool{"updateFailed": true, "moveFailed": true, "deployFailed": true, "manualUpdateFailed": true}
+
 // alertFromAudit passes update outcomes the audit log records to the
 // monitor: automatic updates, and updates of a host's agent, Docker
 // Engine and OS packages.
 func (s *Server) alertFromAudit(ctx context.Context, e store.AuditEntry) {
+	s.alertActivity(ctx, e)
 	if s.Mon == nil || len(e.HostIDs) != 1 {
 		return
 	}
@@ -244,7 +249,7 @@ func (s *Server) getNotifications(w http.ResponseWriter, r *http.Request) {
 		rules = s.Mon.RulesNow(r.Context())
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]any{"rules": rules, "channels": views, "kinds": monitor.Kinds})
+	writeJSON(w, http.StatusOK, map[string]any{"rules": rules, "channels": views, "kinds": monitor.Kinds, "levels": monitor.Levels})
 }
 
 func (s *Server) putAlertRules(w http.ResponseWriter, r *http.Request) {
@@ -278,6 +283,7 @@ type channelIn struct {
 	ClearToken bool   `json:"clearToken"`
 	Recoveries *bool  `json:"recoveries"`
 	Enabled    *bool  `json:"enabled"`
+	MinLevel   string `json:"minLevel"` // blank: warning for a new channel, unchanged on edit
 }
 
 func checkChannelName(n string) (string, error) {
@@ -334,7 +340,11 @@ func (s *Server) addChannel(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	c := store.NotifyChannel{ID: newChannelID(), Name: name, Kind: in.Kind, Target: target, Recoveries: in.Recoveries == nil || *in.Recoveries, Enabled: in.Enabled == nil || *in.Enabled}
+	if in.MinLevel != "" && !monitor.ValidLevel(in.MinLevel) {
+		jsonErr(w, http.StatusBadRequest, "the minimum level must be info, warning, error or critical")
+		return
+	}
+	c := store.NotifyChannel{ID: newChannelID(), Name: name, Kind: in.Kind, Target: target, Recoveries: in.Recoveries == nil || *in.Recoveries, Enabled: in.Enabled == nil || *in.Enabled, MinLevel: in.MinLevel}
 	if err := s.sealChannel(&c, in.URL, in.Token); err != nil {
 		s.fail(w, err)
 		return
@@ -378,6 +388,13 @@ func (s *Server) updateChannel(w http.ResponseWriter, r *http.Request) {
 	if in.Kind != "" {
 		c.Kind = in.Kind
 	}
+	if in.MinLevel != "" {
+		if !monitor.ValidLevel(in.MinLevel) {
+			jsonErr(w, http.StatusBadRequest, "the minimum level must be info, warning, error or critical")
+			return
+		}
+		c.MinLevel = in.MinLevel
+	}
 	in.URL, in.Token = strings.TrimSpace(in.URL), strings.TrimSpace(in.Token)
 	// Check against what will be saved: the new URL and token, or the old.
 	url, token := in.URL, in.Token
@@ -414,7 +431,7 @@ func (s *Server) updateChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := userFrom(r)
-	s.record(r, &u, "alerts.channel_changed", out.Name, map[string]any{"kind": out.Kind, "target": out.Target, "enabled": out.Enabled})
+	s.record(r, &u, "alerts.channel_changed", out.Name, map[string]any{"kind": out.Kind, "target": out.Target, "enabled": out.Enabled, "minLevel": out.MinLevel})
 	writeJSON(w, http.StatusOK, viewChannel(out))
 }
 

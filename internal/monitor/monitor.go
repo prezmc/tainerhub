@@ -41,7 +41,14 @@ const (
 	KeepIncidents = 90 * 24 * time.Hour
 	// UpdateFailedFor: an update failure nobody dismissed closes by itself.
 	UpdateFailedFor = 7 * 24 * time.Hour
+	// SignInWindow: failed sign-ins are counted over this long.
+	SignInWindow = 10 * time.Minute
 )
+
+type signIn struct {
+	at  time.Time
+	who string
+}
 
 // Store is what the monitor saves and reads (store.Store in the hub).
 type Store interface {
@@ -107,6 +114,9 @@ type Monitor struct {
 	fcastAt  time.Time
 	hosts    []store.Host
 	hostsAt  time.Time
+
+	signIns    []signIn // failed sign-ins within SignInWindow
+	signInTold time.Time
 
 	queue chan Message
 }
@@ -365,8 +375,9 @@ func (m *Monitor) start(ctx context.Context, f finding, began, now time.Time) {
 		inc.ResolvedAt, inc.ResolvedBy = nil, ""
 		inc.Reopened++
 		inc.Title, inc.Detail, inc.Host, inc.UpdatedAt = f.title, f.detail, f.host, now
+		inc.Level = levelOf(m.rulesLocked(ctx), f.rule)
 	} else {
-		inc = &store.Incident{Rule: f.rule, Key: k, Severity: "problem", HostID: f.hostID, Host: f.host, Target: f.target,
+		inc = &store.Incident{Rule: f.rule, Key: k, Severity: "problem", Level: levelOf(m.rulesLocked(ctx), f.rule), HostID: f.hostID, Host: f.host, Target: f.target,
 			Title: f.title, Detail: f.detail, OpenedAt: began, UpdatedAt: now}
 	}
 	m.open[k] = inc
@@ -402,7 +413,7 @@ func (m *Monitor) sendStart(inc *store.Incident, now time.Time) {
 	if ago := now.Sub(inc.OpenedAt); ago >= time.Minute {
 		body = strings.TrimSpace(body + " It began " + human(ago) + " ago.")
 	}
-	m.send(Message{Event: EventProblem, Title: inc.Title, Body: body, Rule: inc.Rule, Host: inc.Host, Target: inc.Target, IncidentID: inc.ID, At: inc.OpenedAt})
+	m.send(Message{Event: EventProblem, Level: inc.Level, Title: inc.Title, Body: body, Rule: inc.Rule, Host: inc.Host, Target: inc.Target, IncidentID: inc.ID, At: inc.OpenedAt})
 }
 
 // resolve ends an incident. by is who dismissed it or why it closed ("" when
@@ -434,7 +445,7 @@ func (m *Monitor) resolveAt(ctx context.Context, inc *store.Incident, by string,
 		}
 		// Having said it's over, say so if it comes back, however soon.
 		inc.NotifiedAt = nil
-		m.send(Message{Event: EventRecovery, Title: "Resolved: " + inc.Title, Body: body, Rule: inc.Rule, Host: inc.Host, Target: inc.Target, IncidentID: inc.ID, At: ended})
+		m.send(Message{Event: EventRecovery, Level: inc.Level, Title: "Resolved: " + inc.Title, Body: body, Rule: inc.Rule, Host: inc.Host, Target: inc.Target, IncidentID: inc.ID, At: ended})
 	}
 	delete(m.told, k)
 	m.save(ctx, inc)
@@ -446,10 +457,10 @@ func (m *Monitor) resolveAt(ctx context.Context, inc *store.Incident, by string,
 // it, as an incident that's over at once.
 func (m *Monitor) notice(ctx context.Context, f finding, now time.Time) {
 	t := now
-	inc := &store.Incident{Rule: f.rule, Key: f.key(), Severity: "info", HostID: f.hostID, Host: f.host, Target: f.target,
+	inc := &store.Incident{Rule: f.rule, Key: f.key(), Severity: "info", Level: levelOf(m.rulesLocked(ctx), f.rule), HostID: f.hostID, Host: f.host, Target: f.target,
 		Title: f.title, Detail: f.detail, OpenedAt: now, UpdatedAt: now, ResolvedAt: &t, NotifiedAt: &t}
 	m.save(ctx, inc)
-	m.send(Message{Event: EventInfo, Title: inc.Title, Body: inc.Detail, Rule: inc.Rule, Host: inc.Host, Target: inc.Target, IncidentID: inc.ID, At: now})
+	m.send(Message{Event: EventInfo, Level: inc.Level, Title: inc.Title, Body: inc.Detail, Rule: inc.Rule, Host: inc.Host, Target: inc.Target, IncidentID: inc.ID, At: now})
 }
 
 func (m *Monitor) save(ctx context.Context, inc *store.Incident) {
@@ -521,6 +532,13 @@ func (m *Monitor) failureLocked(ctx context.Context, f finding, on bool, errText
 // name away from host: errText is "" when it worked. A failed move is
 // undone, so the alert is about the old host, where it still is.
 func (m *Monitor) MoveResult(ctx context.Context, hostID, host, name, kind, errText string) {
+	m.Outcome(ctx, "moveFailed", hostID, host, name, "Moving "+kind+" "+name+" from "+host+" failed", errText)
+}
+
+// Outcome takes the result of something that can fail (rule names the
+// failure, one of eventRules): a failure opens an incident about target on
+// the host, or updates it; success clears it.
+func (m *Monitor) Outcome(ctx context.Context, rule, hostID, host, target, title, errText string) {
 	now := m.clock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -529,8 +547,58 @@ func (m *Monitor) MoveResult(ctx context.Context, hostID, host, name, kind, errT
 		return
 	}
 	r := m.rulesLocked(ctx)
-	f := finding{rule: "moveFailed", hostID: hostID, host: host, target: name, title: "Moving " + kind + " " + name + " from " + host + " failed"}
-	m.failureLocked(ctx, f, r.MoveFailed.On, errText, now)
+	f := finding{rule: rule, hostID: hostID, host: host, target: target, title: title}
+	m.failureLocked(ctx, f, ruleOn(r, rule), errText, now)
+}
+
+// Activity records something that happened (a deploy, a new user) as a
+// notice, if its rule is on.
+func (m *Monitor) Activity(ctx context.Context, rule, hostID, host, target, title, detail string) {
+	now := m.clock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.init()
+	if !ruleOn(m.rulesLocked(ctx), rule) {
+		return
+	}
+	m.notice(ctx, finding{rule: rule, hostID: hostID, host: host, target: target, title: title, detail: detail}, now)
+}
+
+// SignInFailed counts a failed sign-in. When as many as the rule's number
+// fail within SignInWindow, a notice goes out, at most once per window.
+func (m *Monitor) SignInFailed(ctx context.Context, who string) {
+	now := m.clock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.init()
+	r := m.rulesLocked(ctx)
+	if !r.SignInFailures.On {
+		return
+	}
+	keep := m.signIns[:0]
+	for _, f := range m.signIns {
+		if now.Sub(f.at) < SignInWindow {
+			keep = append(keep, f)
+		}
+	}
+	m.signIns = append(keep, signIn{at: now, who: who})
+	if len(m.signIns) < int(r.SignInFailures.Value) || now.Sub(m.signInTold) < SignInWindow {
+		return
+	}
+	m.signInTold = now
+	names := map[string]bool{}
+	var list []string
+	for _, f := range m.signIns {
+		if f.who != "" && !names[f.who] && len(list) < 5 {
+			names[f.who] = true
+			list = append(list, f.who)
+		}
+	}
+	detail := "Someone may be guessing passwords."
+	if len(list) > 0 {
+		detail = "Usernames tried: " + strings.Join(list, ", ") + ". " + detail
+	}
+	m.notice(ctx, finding{rule: "signInFailures", title: strconv.Itoa(len(m.signIns)) + " failed sign-ins in the last 10 minutes", detail: detail}, now)
 }
 
 // MoveDismissed closes a move's alert when its note is dismissed.
