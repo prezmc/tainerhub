@@ -1,7 +1,7 @@
 // Tests for src/storage.ts (container disk use). Run with `npm test`.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { byStorage, bytes, folderNotes, folderText, storageDetail, storageIsPartial, storageOf, storageRows } from '../src/storage.ts'
+import { byStorage, bytes, short, folderNotes, folderText, storageDetail, storageIsPartial, storageOf, storageRows } from '../src/storage.ts'
 
 test('formatting sizes', () => {
   assert.equal(bytes(undefined), '–')
@@ -11,6 +11,19 @@ test('formatting sizes', () => {
   assert.equal(bytes(40_000_000), '40 MB')
   assert.equal(bytes(1_234_000_000), '1.2 GB')
   assert.equal(bytes(3_000_000_000_000), '3.0 TB')
+})
+
+test('compact sizes for the fleet map columns', () => {
+  assert.equal(short(undefined, 1000), '–')
+  assert.equal(short(0, 1024), '–')
+  assert.equal(short(9 * 1024 ** 2, 1024), '9M')
+  assert.equal(short(61 * 1024 ** 2, 1024), '61M')
+  assert.equal(short(649 * 1024 ** 2, 1024), '649M')
+  assert.equal(short(1.84 * 1024 ** 3, 1024), '1.8G')
+  assert.equal(short(1_234_000_000, 1000), '1.2G')
+  assert.equal(short(12_400_000_000, 1000), '12G')
+  assert.equal(short(999_700_000, 1000), '1.0G')
+  assert.equal(short(3_000_000_000_000, 1000), '3.0T')
 })
 
 test('total and detail', () => {

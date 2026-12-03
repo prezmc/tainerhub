@@ -61,6 +61,27 @@ export function byStorage(a: { name: string; size?: ContainerSize }, b: { name: 
 }
 
 /** Disk sizes in decimal units, like `docker system df`: 0 B, 12 KB, 40 MB, 1.2 GB. */
+/**
+ * Compact size for tight columns: "649M", "1.8G", "12G". base is 1024 for
+ * memory (as mem() counts) and 1000 for disk (as bytes() counts).
+ */
+export function short(n: number | undefined, base: 1000 | 1024): string {
+  if (!n) return '–'
+  const units = ['B', 'K', 'M', 'G', 'T']
+  let i = 0
+  while (n >= base && i < units.length - 1) {
+    n /= base
+    i++
+  }
+  // 999.6M would round to "1000M": move up a unit instead.
+  if (Math.round(n) >= 1000 && i < units.length - 1) {
+    n /= base
+    i++
+  }
+  // One decimal only for small G and T figures; "9M" reads better than "9.0M".
+  return `${i >= 3 && n < 10 ? n.toFixed(1) : Math.round(n)}${units[i]}`
+}
+
 export function bytes(n?: number): string {
   if (n === undefined) return '–'
   const units = ['B', 'KB', 'MB', 'GB', 'TB']
