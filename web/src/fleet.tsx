@@ -7,6 +7,7 @@ import { ownConsequence, ownContainer, ownServerCommands, type OwnContainer } fr
 import { networkUsers, sharedNetConsequence } from './sharednet'
 import { byStorage } from './storage'
 import type { Incident } from './alerts'
+import { idle, steadySort } from './steady'
 import { recreateDone, recreateNotes, type RecreateNotes, type RecreateResult } from './recreate'
 
 /** Actions that leave a container down (the agent's self-guard covers these, plus recreate). */
@@ -362,6 +363,18 @@ export const useOpenDetails = () => useContext(DetailsContext)
 // ---- command palette, opened from anywhere ----
 
 export const PaletteContext = createContext<() => void>(() => {})
+
+/**
+ * Sorts containers, but holds their order across live updates while someone
+ * is using the page, so rows don't swap places under them (see steady.ts).
+ * A change of `again` (the sort, or a tap on it) sorts afresh.
+ */
+export function useSteadySort(list: Container[], cmp: (a: Container, b: Container) => number, again: string) {
+  const last = useRef<{ order: string[]; again: string } | null>(null)
+  const r = steadySort(list, (c) => c.hostId + '/' + c.id, cmp, last.current?.again === again ? last.current.order : undefined, idle())
+  last.current = { order: r.order, again }
+  return r.items
+}
 
 export const sortFns = {
   cpu: (a: Container, b: Container) => (b.cpu ?? -1) - (a.cpu ?? -1) || a.name.localeCompare(b.name),

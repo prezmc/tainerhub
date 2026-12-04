@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ArrowRight, Cpu, MemoryStick, PartyPopper, Plus, RotateCw, ScrollText, Server, WifiOff } from 'lucide-react'
 import { can, isUnhealthy, mem, timeAgo, type Activity, type Container, type Host } from '../api'
-import { loadPref, savePref, sortFns, useContainerAction, useFleet, useOpenDetails, useOpenLogs, type SortKey } from '../fleet'
+import { loadPref, savePref, sortFns, useContainerAction, useSteadySort, useFleet, useOpenDetails, useOpenLogs, type SortKey } from '../fleet'
 import { bytes, short, storageOf } from '../storage'
 import { Button, Card, EmptyState, ErrorNote, cx } from '../ui'
 import { useMe } from './AppLayout'
@@ -19,6 +19,8 @@ export function OverviewPage() {
   const me = useMe()
   const { containers, hosts, activity, loading, error } = useFleet()
   const [sort, setSort] = useState<SortKey>(() => loadPref('th.sort', ['cpu', 'memory', 'storage', 'name', 'status'] as const, 'cpu'))
+  // Rows hold their order between live updates; tapping the sort again re-sorts.
+  const [resorts, setResorts] = useState(0)
 
   const issues = containers.filter(isUnhealthy)
   const offline = hosts.filter((h) => !h.online)
@@ -66,6 +68,7 @@ export function OverviewPage() {
               <button
                 key={s.key}
                 onClick={() => {
+                  if (s.key === sort) setResorts((n) => n + 1)
                   setSort(s.key)
                   savePref('th.sort', s.key)
                 }}
@@ -80,7 +83,7 @@ export function OverviewPage() {
           </div>
           <div className="grid grid-cols-1 gap-4 @[44rem]:grid-cols-2 @[89rem]:grid-cols-3">
             {hosts.map((h) => (
-              <Rack key={h.id} host={h} containers={containers.filter((c) => c.hostId === h.id)} sort={sort} />
+              <Rack key={h.id} host={h} containers={containers.filter((c) => c.hostId === h.id)} sort={sort} again={`${sort}:${resorts}`} />
             ))}
           </div>
         </Card>
@@ -129,15 +132,16 @@ function Counter({ value, label, color }: { value: number | string; label: strin
 
 const MAX_ROWS = 10
 
-function Rack({ host, containers, sort }: { host: Host; containers: Container[]; sort: SortKey }) {
+function Rack({ host, containers, sort, again }: { host: Host; containers: Container[]; sort: SortKey; again: string }) {
   const openDetails = useOpenDetails()
   const [all, setAll] = useState(false)
+  const steady = useSteadySort(containers, sortFns[sort], again)
   const sorted = useMemo(() => {
-    const list = [...containers].sort(sortFns[sort])
+    const list = steady
     // Stopped containers sink to the bottom except when sorting by name or
     // storage (a stopped container's files take space all the same).
     return sort === 'name' || sort === 'storage' ? list : [...list.filter((c) => c.state !== 'exited' && c.state !== 'created'), ...list.filter((c) => c.state === 'exited' || c.state === 'created')]
-  }, [containers, sort])
+  }, [steady, sort])
   const shown = all ? sorted : sorted.slice(0, MAX_ROWS)
   const cpuTotal = containers.reduce((a, c) => a + (c.cpu ?? 0), 0)
   const memTotal = containers.reduce((a, c) => a + (c.mem ?? 0), 0)

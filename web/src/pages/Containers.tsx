@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { ArrowDown, ArrowRightLeft, Boxes, X, ChevronDown, Download, RefreshCw, SquareTerminal, ChevronsDownUp, ChevronsUpDown, Ellipsis, Info, Pause, Play, Plus, RotateCw, ScrollText, Search, Square, Trash2, WifiOff, Zap } from 'lucide-react'
 import { HostPortsButton } from './HostPorts'
 import { api, can, hostAddress, isStoppable, isUnhealthy, mem, publishedPort, timeAgo, type Container, type Host } from '../api'
-import { loadPref, savePref, sortFns, useContainerAction, useFleet, useOpenDetails, useOpenLogs, useOpenTerminal, type Action, type SortKey } from '../fleet'
+import { loadPref, savePref, sortFns, useContainerAction, useFleet, useOpenDetails, useOpenLogs, useOpenTerminal, type Action, type SortKey, useSteadySort } from '../fleet'
 import { Button, ErrorNote, IconButton, Menu, StatusDot, cx, toneOf, useToast } from '../ui'
 import { useMe } from './AppLayout'
 import { StackLink, useUpdatesViaStack } from '../stacks'
@@ -62,6 +62,9 @@ export function ContainersPage() {
   const [group, setGroup] = useState<Group>(() => loadPref('th.group', ['host', 'stack', 'state'] as const, 'host'))
   const [sort, setSort] = useState<SortKey>(() => loadPref('th.csort', ['status', 'name', 'cpu', 'memory', 'storage'] as const, 'status'))
   const [q, setQ] = useState('')
+  // Rows hold their order between live updates; picking the sort again re-sorts.
+  const [resorts, setResorts] = useState(0)
+  const ordered = useSteadySort(containers, sortFns[sort], `${sort}:${resorts}`)
   const { collapsed, toggle, setAll } = useCollapsed()
   const operator = can(me.user, 'operator')
   const admin = can(me.user, 'admin')
@@ -77,8 +80,7 @@ export function ContainersPage() {
 
   const sections = useMemo<Section[]>(() => {
     const f = q.trim().toLowerCase()
-    const list = containers
-      .filter((c) => {
+    const list = ordered.filter((c) => {
         if (onlyHost && c.hostId !== onlyHost.id) return false
         if (view === 'running' && c.state !== 'running') return false
         if (view === 'stopped' && c.state === 'running') return false
@@ -86,7 +88,6 @@ export function ContainersPage() {
         if (view === 'updates' && !c.update) return false
         return !f || [c.name, c.image, c.project ?? '', c.hostName].some((s) => s.toLowerCase().includes(f))
       })
-      .sort(sortFns[sort])
     if (group === 'host') {
       return hosts.filter((h) => !onlyHost || h.id === onlyHost.id).map((h) => ({
         key: 'host:' + h.id,
@@ -116,9 +117,10 @@ export function ContainersPage() {
       ['stopped', 'Stopped and paused', 'bg-ink-500', (c) => c.state !== 'running' && !isUnhealthy(c)],
     ]
     return states.map(([key, title, accent, fn]) => ({ key: 'state:' + key, title, subtitle: '', items: list.filter(fn), accent })).filter((s) => s.items.length > 0)
-  }, [containers, hosts, view, group, q, sort, onlyHost])
+  }, [ordered, hosts, view, group, q, onlyHost])
 
   const pickSort = (k: SortKey) => {
+    if (k === sort) setResorts((n) => n + 1)
     setSort(k)
     savePref('th.csort', k)
   }

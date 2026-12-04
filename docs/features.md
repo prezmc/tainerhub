@@ -8,6 +8,8 @@ What you can do on each page depends on your role: see [Roles](#roles). Scripts 
 
 The dot next to the search box shows the live connection to the hub. Green means updates are arriving. Amber means the page is reconnecting.
 
+Live updates don't move the page while you use it. Numbers change in place, but rows keep their order until you pick a sort, click the current sort again, come back to the page, or leave it untouched for a minute. On iPhone and iPad, the page also stays where you are when something above you changes size, such as a new alert.
+
 ## Overview
 
 <img src="images/overview.png" width="900" alt="The Overview page: counters for hosts, running, stopped and alerts, the fleet map with a block for nas and server-1, the Needs attention card for an unhealthy container, and Top consumers">

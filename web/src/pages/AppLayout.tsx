@@ -15,6 +15,7 @@ import { Logo } from './Logo'
 import { LogsPanel } from './LogsPanel'
 import { DetailsPanel } from './DetailsPanel'
 import { JobContext, JobPanel } from '../stacks'
+import { holdScroll } from '../steady'
 import { lazy, Suspense } from 'react'
 
 // xterm.js is big: load the terminal only when one is opened.
@@ -40,10 +41,12 @@ function useFleetStream() {
         } catch {
           return // a garbled event: wait for the next one
         }
-        qc.setQueryData(['hosts'], d.hosts)
-        qc.setQueryData(['containers'], d.containers)
-        qc.setQueryData(['activity'], d.activity)
-        qc.setQueryData(['alerts'], d.alerts ?? [])
+        holdScroll(() => {
+          qc.setQueryData(['hosts'], d.hosts)
+          qc.setQueryData(['containers'], d.containers)
+          qc.setQueryData(['activity'], d.activity)
+          qc.setQueryData(['alerts'], d.alerts ?? [])
+        })
         setLive(true)
         delay = 1000
       })
