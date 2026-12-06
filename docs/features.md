@@ -361,6 +361,29 @@ Output streams into a drawer at the bottom of the screen. A deploy keeps running
 
 The agent writes the stack's files to `/opt/tainerhub/stacks/<name>/` on the host and runs the `docker compose` that ships in the agent image. Relative paths such as `./data` point into that folder.
 
+### Start order
+
+To start a stack's services in a set order, use compose's `depends_on`. With `condition: service_healthy` a service waits until the one it depends on passes its health check; with `service_completed_successfully` it waits for a one-off job (a database migration, say) to finish. `network_mode: "service:vpn"` also makes a service wait for `vpn`.
+
+```yaml
+services:
+  vpn:
+    image: qmcgaw/gluetun
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "https://ipinfo.io"]
+      interval: 30s
+  radarr:
+    image: lscr.io/linuxserver/radarr
+    network_mode: "service:vpn"
+    depends_on:
+      vpn:
+        condition: service_healthy
+```
+
+**Deploy**, **Pull & redeploy**, **Start** and **Restart** follow this order. A stack with one shows it under **Start order** on its page.
+
+**After the host or Docker restarts**, Docker brings containers back by their `restart:` policy all at once, ignoring `depends_on`. So when the agent starts, it goes through each stack TainerHub manages in that order: it waits up to 5 minutes for what each container depends on to be ready, then restarts any container that came up before that. Only containers started in the same boot are touched, so updating or restarting just the agent changes nothing. What it did shows as a **Stack activity** [alert](#alerts), including a dependency that never got ready. Compose projects started outside TainerHub are left alone.
+
 ### Editing a stack
 
 Admins see `compose.yaml`, `.env` and the other files on the stack's page, one tab each.

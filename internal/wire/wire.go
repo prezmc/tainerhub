@@ -274,6 +274,9 @@ type DockerEvent struct {
 	ID     string `json:"id"`
 	Name   string `json:"name,omitempty"`
 	Time   int64  `json:"time"`
+	// Detail is set on the agent's own notes (Type "tainerhub"): what it
+	// did, as JSON. See agent.NoteType.
+	Detail string `json:"detail,omitempty"`
 }
 
 // Command is an instruction from the hub. ID correlates results and logs.

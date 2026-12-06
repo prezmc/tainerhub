@@ -208,10 +208,7 @@ func run(log *slog.Logger) error {
 				log.Warn("audit write failed", "err", err)
 			}
 		}}
-	reg.OnEvent = func(hostID string, ev wire.DockerEvent) {
-		log.Debug("docker event", "host_id", hostID, "action", ev.Action, "container", ev.Name)
-		mon.Event(hostID, ev)
-	}
+	// reg.OnEvent is set once the API server exists (see below).
 	reg.OnSnapshot = mon.Snapshot
 	for _, mv := range interrupted { // alert like any failed move
 		name := mv.FromHost
@@ -241,6 +238,14 @@ func run(log *slog.Logger) error {
 	apiSrv := &api.Server{Store: st, Auth: authSvc, Reg: reg, CA: ca, Log: log.With("component", "api"), AgentAddr: cfg.AgentAddr, Web: web.Dist(), DataDir: cfg.DataDir,
 		HTTPS: api.HTTPSConfig{EnvPublicURL: cfg.PublicURL, EnvTrusted: cfg.Trusted, HTTPPort: httpPort(cfg.HTTPAddr)}}
 	apiSrv.Mon = mon
+	reg.OnEvent = func(hostID string, ev wire.DockerEvent) {
+		if ev.Type == "tainerhub" { // the agent's own notes (start order after Docker started)
+			apiSrv.AgentNote(hostID, ev)
+			return
+		}
+		log.Debug("docker event", "host_id", hostID, "action", ev.Action, "container", ev.Name)
+		mon.Event(hostID, ev)
+	}
 	mon.Changed = apiSrv.AlertsChanged
 	mon.Unseal = apiSrv.Unseal
 	mon.Link = func() string {

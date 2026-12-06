@@ -9,6 +9,7 @@ import { CodeEditor, StackStatusBadge, useOpenJob, useStackAction, useStacks, wi
 import { useMe } from './AppLayout'
 import { HostSelect, useDefaultHost } from '../placement'
 import { MoveSection } from './MoveStack'
+import { conditionText, startSteps } from '../startorder'
 import { AutoUpdateToggle } from '../autoupdatesui'
 import { RollbackButton, RolledBackBanner } from '../rollbackui'
 import { clearStackDraft, peekStackDraft } from '../stackdraft'
@@ -308,6 +309,7 @@ export function StackPage() {
         <RolledBackBanner d={d} s={s} operator={operator} />
         {takeover && admin && <TakeoverDeploy d={d} s={s} />}
         <StackContainers s={s} />
+        {s.managed && d.stack.compose && <StartOrder compose={d.stack.compose} />}
         {admin && s.managed && <AutoUpdateToggle stackId={d.stack.id} hostId={d.stack.hostId} name={d.stack.name} />}
         {admin ? <FilesEditor d={d} /> : <FilesLocked />}
         {admin && s.managed && <MoveSection d={d} s={s} />}
@@ -383,6 +385,35 @@ function TakeoverDeploy({ d, s }: { d: StackDetail; s: StackSummary }) {
           Deploy and take over
         </Button>
       </div>
+    </Card>
+  )
+}
+
+/** The order services start in (from depends_on), shown when there is one. */
+function StartOrder({ compose }: { compose: string }) {
+  const steps = useMemo(() => startSteps(compose), [compose])
+  if (steps.length === 0) return null
+  return (
+    <Card className="p-5">
+      <h2 className="font-display text-lg font-bold text-white">Start order</h2>
+      <p className="mt-1 text-sm text-ink-100/60">
+        From <code className="mono text-lime-300">depends_on</code> in the compose file. Deploy and Start follow it, and after the host or Docker restarts TainerHub restarts anything that came up before what it depends on was ready.
+      </p>
+      <ol className="mt-3 space-y-2">
+        {steps.map((step, i) => (
+          <li key={i} className="flex gap-3 text-sm">
+            <span className="mono mt-0.5 w-5 shrink-0 text-right text-xs text-ink-100/40">{i + 1}.</span>
+            <div className="flex min-w-0 flex-wrap gap-x-4 gap-y-1">
+              {step.map((x) => (
+                <span key={x.service} className="min-w-0">
+                  <span className="font-semibold text-white">{x.service}</span>
+                  {x.after.length > 0 && <span className="text-ink-100/55"> once {x.after.map((d) => `${d.service} ${conditionText[d.condition]}`).join(' and ')}</span>}
+                </span>
+              ))}
+            </div>
+          </li>
+        ))}
+      </ol>
     </Card>
   )
 }

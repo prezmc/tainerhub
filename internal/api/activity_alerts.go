@@ -141,6 +141,12 @@ func (s *Server) alertActivity(ctx context.Context, e store.AuditEntry) {
 	person := e.UserID != nil // not an automatic update
 	ctx = context.WithoutCancel(ctx)
 
+	if e.Action == "stack.start_order" {
+		title, detail := startOrderAlert(name, host, d)
+		go s.Mon.Activity(ctx, "stackActivity", hostID, host, name, title, detail)
+		return
+	}
+
 	if f, ok := failureRules[e.Action]; ok && person {
 		go s.Mon.Outcome(ctx, f.rule, hostID, host, name, f.what+" "+where+" failed", errText)
 	}

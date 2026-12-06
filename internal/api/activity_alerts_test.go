@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/prezmc/tainerhub/internal/store"
+	"github.com/prezmc/tainerhub/internal/wire"
 )
 
 // What people do reaches the monitor as notices, and failures stay open.
@@ -57,5 +58,25 @@ func TestActivityAlerts(t *testing.T) {
 		if g.Rule != w.rule || g.Level != w.level || g.Title != w.title || g.Detail != w.detail || (g.ResolvedAt == nil) != w.open {
 			t.Errorf("%d: %+v, want %+v", i, g, w)
 		}
+	}
+}
+
+// An agent's start-order note becomes an audit entry and a notice.
+func TestStartOrderNote(t *testing.T) {
+	x := newAutoRig(t)
+	f := withAlerts(t, x)
+	x.host(autoHostA, "alpha")
+	x.s.AgentNote(autoHostA, wire.DockerEvent{Type: "tainerhub", Action: "start_order", Name: "media",
+		Detail: `{"stack":"media","restarted":["radarr","sonarr"],"problems":["app: db wasn't healthy after 5m0s"]}`})
+	var got []store.Incident
+	for deadline := time.Now().Add(2 * time.Second); len(got) == 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		f.mu.Lock()
+		got = append([]store.Incident(nil), f.incidents...)
+		f.mu.Unlock()
+	}
+	if len(got) != 1 || got[0].Rule != "stackActivity" || got[0].Host != "alpha" || got[0].Target != "media" ||
+		got[0].Title != "After Docker started, TainerHub restarted radarr, sonarr in media on alpha so they start after what they depend on" ||
+		got[0].Detail != "Not done: app: db wasn't healthy after 5m0s." {
+		t.Fatalf("%+v", got)
 	}
 }

@@ -83,6 +83,8 @@ type Agent struct {
 	creds atomic.Pointer[tls.Certificate]
 	// hostStats measures the whole host for the hub's placement suggestions.
 	hostStats *hostSampler
+	// notes waits to tell the hub what the agent did on its own (see note).
+	notes chan wire.DockerEvent
 }
 
 func New(cfg Config) (*Agent, error) {
@@ -130,7 +132,7 @@ func New(cfg Config) (*Agent, error) {
 	if cfg.Stacks != nil {
 		disk = cfg.Stacks.Dir
 	}
-	return &Agent{cfg: cfg, log: l, hostStats: newHostSampler(disk)}, nil
+	return &Agent{cfg: cfg, log: l, hostStats: newHostSampler(disk), notes: make(chan wire.DockerEvent, 32)}, nil
 }
 
 func (a *Agent) serverName() string {
@@ -143,6 +145,8 @@ func (a *Agent) path(name string) string { return filepath.Join(a.cfg.DataDir, n
 // Run enrolls if needed, then connects and reconnects until ctx ends.
 func (a *Agent) Run(ctx context.Context) error {
 	a.root = ctx
+	// Put stacks back in depends_on order if Docker just started them all at once.
+	go a.runStartOrder(ctx, time.Now())
 	creds, err := a.loadCreds()
 	if err != nil {
 		switch {
@@ -596,6 +600,22 @@ func (s *session) send(m wire.AgentMessage) bool {
 	}
 }
 
+// noteLoop sends the agent's queued notes to the hub. A note taken while
+// the session ends is put back for the next one.
+func (s *session) noteLoop() {
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case ev := <-s.a.notes:
+			if !s.send(wire.AgentMessage{Event: &ev}) {
+				s.a.note(ev)
+				return
+			}
+		}
+	}
+}
+
 func (s *session) requestSnapshot() {
 	select {
 	case s.snap <- struct{}{}:
@@ -690,7 +710,8 @@ func (a *Agent) session(parent context.Context, cert tls.Certificate) error {
 	}
 	a.log.Info("connected to hub", "hub", a.cfg.HubAddr, "proto", resp.Proto)
 
-	wg.Add(5)
+	wg.Add(6)
+	go func() { defer wg.Done(); s.noteLoop() }()
 	go func() { defer wg.Done(); s.snapshotLoop() }()
 	go func() { defer wg.Done(); s.eventLoop() }()
 	go func() { defer wg.Done(); s.statsLoop() }()
