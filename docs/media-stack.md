@@ -34,6 +34,7 @@ The examples use a NAS at `192.168.1.30` on the LAN `192.168.1.0/24`, and UID/GI
 ```
 
 - **One stack**, so TainerHub updates, rolls back and restarts the apps together with gluetun. On their own, they'd lose all networking whenever gluetun restarted.
+- **The apps wait for the VPN.** Each one `depends_on` gluetun being healthy, so they start only once the tunnel is up. That holds after the server reboots too: Docker starts everything at once, and TainerHub then restarts any app that came up before gluetun was healthy. The stack's page lists the order under **Start order**; see [Start order](features.md#start-order).
 - **The VPN is a kill switch**: if the tunnel drops, the apps have no internet at all, rather than going out unprotected.
 - **The NAS is reached over your LAN**, not through the VPN: the Docker host mounts the share, not the containers.
 

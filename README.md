@@ -39,7 +39,7 @@ TainerHub warns before you stop or remove its own containers, and before you sto
 <tr>
 <td width="50%" valign="top">
 <h3>Deploy and edit compose stacks</h3>
-<p>Paste a compose file, pick a host and deploy. Output streams live while compose pulls and starts. Edit and redeploy later, roll back to the images a stack ran before, take over projects you started by hand, or move a stack to another host.</p>
+<p>Paste a compose file, pick a host and deploy. Output streams live while compose pulls and starts. Edit and redeploy later, roll back to the images a stack ran before, take over projects you started by hand, or move a stack to another host. Services start in their <code>depends_on</code> order, even after the server reboots.</p>
 <img src="docs/images/stack-deploy.png" width="420" alt="A stack's Pull &amp; redeploy output streaming live in a drawer">
 </td>
 <td width="50%" valign="top">
@@ -164,12 +164,12 @@ To add more servers, go to **Hosts → Add host** and paste the command it gives
 | Guide | What's in it |
 | --- | --- |
 | [Getting started](docs/getting-started.md) | Requirements, installing the hub (one line or by hand), your first account, adding servers, ports, updating, lighter stats, uninstalling. |
-| [Features](docs/features.md) | Every page in detail: Overview, Containers (moves, updates, New container), Stacks (rollback, VPN routing), Resources (network shares, prune), Hosts (ports, update card), Users and roles, Audit, Settings, Account and API tokens, the command palette, the phone layout. |
+| [Features](docs/features.md) | Every page in detail: Overview, Containers (moves, updates, New container), Stacks (start order, rollback, VPN routing), Resources (network shares, prune), Hosts (ports, update card), Users and roles, Audit, Settings, Account and API tokens, the command palette, the phone layout. |
 | [HTTPS and passkeys](docs/https-and-passkeys.md) | Putting TainerHub behind Nginx Proxy Manager from the Settings page, keeping it LAN-only, and fixing test failures. |
 | [Download stack on a NAS, behind a VPN](docs/media-stack.md) | Step by step: NAS shares, VPN credentials for any provider gluetun supports, gluetun, then qBittorrent, Prowlarr, Sonarr and Radarr in the order that works, with a table of what goes wrong and how to fix it. |
 | [Security](docs/security.md) | The security model, API tokens, what TainerHub can't protect against, and a hardening checklist. |
 | [API](docs/api.md) | API tokens, calling the JSON API with curl, live event streams, every endpoint with its role, recipes and security notes. |
-| [Troubleshooting](docs/troubleshooting.md) | Agent offline, expired join tokens, install errors, "Stacks unavailable", passkeys, "Sign in again" prompts, API errors, update and rollback problems, restart loops, high CPU, lost access, logs and profiling. |
+| [Troubleshooting](docs/troubleshooting.md) | Agent offline, expired join tokens, install errors, "Stacks unavailable", passkeys, "Sign in again" prompts, API errors, update and rollback problems, restart loops, start order after a reboot, high CPU, lost access, logs and profiling. |
 
 ## Status
 

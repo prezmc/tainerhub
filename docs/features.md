@@ -307,6 +307,8 @@ Each row shows the host, when it was last deployed, who last edited it, how many
 - **changes not deployed**: the saved files differ from what's running.
 - **auto**: [automatic updates](#automatic-updates) are on.
 
+Services start in the order the compose file's `depends_on` gives, also after the host reboots: see [Start order](#start-order).
+
 ### Creating a stack
 
 <img src="images/stack-editor.png" width="900" alt="The stack editor with compose.yaml and .env">

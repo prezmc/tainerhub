@@ -252,6 +252,16 @@ To go back anyway, pin the old version in the compose file (`image: app:1.4.2` i
 
 A container that crashes and has a restart policy sits in Docker's **restarting** state between attempts. Its row offers **Stop** (and **Kill** under **More actions**) instead of Start. Stop it to end the loop, then open its **Logs** to see why it fails. For a stack, fix the cause in the compose file and deploy again.
 
+## Containers start in the wrong order after a reboot
+
+Docker brings containers back by their `restart:` policy, all at once. For a stack TainerHub manages, the agent then restarts anything that came up before what it `depends_on` was ready (see [Start order](features.md#start-order)). If that didn't happen:
+
+- **The order has to be in the compose file.** Check the stack's page: with no **Start order** card, no service `depends_on` another. Add `depends_on`, and deploy.
+- **"Started" isn't "ready".** Without `condition: service_healthy` (and a `healthcheck` on the service it waits for), a container only waits for the other to start. A VPN or a database usually needs a few seconds more.
+- **It waits at most 5 minutes.** A dependency that isn't ready by then is reported as a **Stack activity** alert ("Not done: radarr: gluetun wasn't healthy after 5m0s"), and nothing is restarted. Check that container's **Logs**.
+- **It only acts on stacks TainerHub manages**, and only on containers started in the same boot. A project started by hand is left alone: [take it over](features.md#taking-over-projects-started-elsewhere) first.
+- **The agent needs to be up to date.** Update it from the Hosts page.
+
 ## High CPU on a server
 
 TainerHub's agents are built to be light, but a few things make a difference:
