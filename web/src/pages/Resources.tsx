@@ -5,6 +5,7 @@ import { api, can, errorText, pullErrorText, size, timeAgo, type Host, type Imag
 import { loadPref, savePref, useFleet } from '../fleet'
 import { Button, Card, EmptyState, ErrorNote, IconButton, Input, Menu, Modal, cx, useConfirm, useToast } from '../ui'
 import { useMe } from './AppLayout'
+import { HostAutoPrune } from '../autopruneui'
 import { RegistryAuthHint } from '../registries'
 import { displayTag, isRollbackTag } from '../rollback'
 import { ownResource } from '../own'
@@ -111,6 +112,8 @@ export function ResourcesPage() {
           </span>
         )}
       </div>
+
+      {(hostFilter !== 'all' || online.length === 1) && online.length > 0 && <HostAutoPrune hostId={hostFilter === 'all' ? online[0].id : hostFilter} />}
 
       {errors.length > 0 && (
         <div className="mb-4">

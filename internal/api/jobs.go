@@ -153,6 +153,22 @@ func (l *jobList) running() map[string]jobRef {
 	return out
 }
 
+// hostBusy says whether a job (a stack operation or a container move) is
+// running on the host.
+func (l *jobList) hostBusy(hostID string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, j := range l.byID {
+		j.mu.Lock()
+		busy := !j.done && j.HostID == hostID
+		j.mu.Unlock()
+		if busy {
+			return true
+		}
+	}
+	return false
+}
+
 // jobStream sends a job's output as Server-Sent Events: "output" events with
 // a JSON string, then one "done" event with {ok, error}. It replays what has
 // been written so far, so a page can reattach at any time.

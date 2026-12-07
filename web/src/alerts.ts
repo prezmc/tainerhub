@@ -101,10 +101,10 @@ export const RULES: RuleInfo[] = [
   { name: 'securityChange', label: 'Security change', text: 'A role, a user’s hosts, a passkey, password or recovery codes change, an API token is made or revoked, sign-in or HTTPS settings change, or a host is enrolled again.', group: 'Security' },
   { name: 'signInFailures', label: 'Failed sign-ins', text: '{n} failed sign-ins within 10 minutes.', unit: 'sign-ins', min: 2, max: 100, group: 'Security' },
   { name: 'stackActivity', label: 'Stack activity', text: 'Someone creates, edits, deploys, stops, removes or rolls back a stack.', group: 'Activity' },
-  { name: 'containerActivity', label: 'Container activity', text: 'Someone starts, stops, restarts, updates, creates or removes a container, or removes an image, volume or network.', group: 'Activity' },
+  { name: 'containerActivity', label: 'Container activity', text: 'Someone starts, stops, restarts, updates, creates or removes a container, or removes an image, volume or network; and what each automatic prune freed or why it failed.', group: 'Activity' },
   { name: 'hostActivity', label: 'Host changes', text: 'A host is added, removed or renamed, or its agent, Docker Engine or OS packages are updated.', group: 'Activity' },
   { name: 'userActivity', label: 'User changes', text: 'Someone is invited, joins or is removed.', group: 'Activity' },
-  { name: 'settingsActivity', label: 'Settings changes', text: 'Alert rules or channels, registry logins, automatic update or other settings change.', group: 'Activity' },
+  { name: 'settingsActivity', label: 'Settings changes', text: 'Alert rules or channels, registry logins, automatic update or prune settings, or other settings change.', group: 'Activity' },
 ]
 
 /** The rule's sentence with its number filled in. */

@@ -93,6 +93,7 @@ var activityVerbs = map[string]struct{ rule, verb string }{
 	"update.auto_settings":   {"settingsActivity", "changed the automatic update settings"},
 	"update.auto_enabled":    {"settingsActivity", "turned on automatic updates for"},
 	"update.auto_disabled":   {"settingsActivity", "turned off automatic updates for"},
+	"prune.auto_settings":    {"settingsActivity", "changed the automatic prune settings"},
 }
 
 // failureRules: audit actions whose failure stays open as an alert until
@@ -140,6 +141,12 @@ func (s *Server) alertActivity(ctx context.Context, e store.AuditEntry) {
 	}
 	person := e.UserID != nil // not an automatic update
 	ctx = context.WithoutCancel(ctx)
+
+	if e.Action == "prune.auto" {
+		title, detail := pruneAlert(host, d)
+		go s.Mon.Activity(ctx, "containerActivity", hostID, host, "", title, detail)
+		return
+	}
 
 	if e.Action == "stack.start_order" {
 		title, detail := startOrderAlert(name, host, d)

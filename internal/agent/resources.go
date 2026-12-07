@@ -110,6 +110,9 @@ func (d *SocketDocker) Operate(ctx context.Context, op wire.Operation) (any, err
 		return d.buildCacheSize(ctx)
 	case wire.OpBuildCachePrune:
 		return d.pruneBuildCache(ctx)
+	case wire.OpContainersPrune:
+		days, _ := wire.PruneDays(op.Arg) // checked above
+		return d.pruneStoppedContainers(ctx, time.Duration(days)*24*time.Hour, time.Now())
 	case wire.OpNetworksPrune:
 		return d.prune(ctx, "/networks/prune", nil, "NetworksDeleted")
 	case wire.OpContainerExport:
@@ -847,4 +850,85 @@ func (d *SocketDocker) pruneBuildCache(ctx context.Context) (wire.PruneResult, e
 		return wire.PruneResult{}, err
 	}
 	return wire.PruneResult{Deleted: len(raw.CachesDeleted), Reclaimed: raw.SpaceReclaimed}, nil
+}
+
+// pruneStoppedContainers removes containers that stopped (or were created
+// and never started) longer than age before now. It leaves containers of
+// a compose project (their stack brings them back; take the stack down
+// instead), TainerHub's own (by name, image or the agent's project) and
+// anything Docker refuses. Volumes are never removed with them.
+func (d *SocketDocker) pruneStoppedContainers(ctx context.Context, age time.Duration, now time.Time) (wire.PruneResult, error) {
+	f, _ := json.Marshal(map[string][]string{"status": {"exited", "created", "dead"}})
+	var list []struct {
+		ID     string `json:"Id"`
+		Names  []string
+		Image  string
+		Labels map[string]string
+		SizeRw int64
+	}
+	if err := d.getJSON(ctx, "/containers/json", url.Values{"all": {"1"}, "size": {"1"}, "filters": {string(f)}}, &list); err != nil {
+		return wire.PruneResult{}, err
+	}
+	me := d.self(ctx)
+	var res wire.PruneResult
+	for _, c := range list {
+		if ctx.Err() != nil {
+			break
+		}
+		name := c.ID
+		if len(c.Names) > 0 {
+			name = strings.TrimPrefix(c.Names[0], "/")
+		}
+		project := c.Labels["com.docker.compose.project"]
+		img := imageRepoName(c.Image)
+		switch {
+		case project != "":
+			continue // part of a stack
+		case strings.HasPrefix(name, "tainerhub"), img == "tainerhub", img == "tainerhub-agent":
+			continue
+		case me.id != "" && (strings.HasPrefix(c.ID, me.id) || strings.HasPrefix(me.id, c.ID)):
+			continue
+		}
+		var insp struct {
+			Created string
+			State   struct{ FinishedAt string }
+		}
+		if err := d.getJSON(ctx, "/containers/"+url.PathEscape(c.ID)+"/json", nil, &insp); err != nil {
+			continue // gone meanwhile
+		}
+		if !stoppedBefore(insp.State.FinishedAt, insp.Created, now.Add(-age)) {
+			continue
+		}
+		if err := d.remove(ctx, "/containers/"+url.PathEscape(c.ID)); err != nil {
+			res.Kept = append(res.Kept, wire.KeptItem{Name: name, Reason: strings.TrimPrefix(err.Error(), "docker: ")})
+			continue
+		}
+		res.Deleted++
+		res.Reclaimed += c.SizeRw
+	}
+	return res, nil
+}
+
+// stoppedBefore says whether a container stopped before cutoff: when it
+// finished, or, never started, when it was created. An unreadable time
+// keeps the container.
+func stoppedBefore(finishedAt, created string, cutoff time.Time) bool {
+	at, err := time.Parse(time.RFC3339Nano, finishedAt)
+	if err != nil || at.Year() < 2000 { // never started: 0001-01-01
+		if at, err = time.Parse(time.RFC3339Nano, created); err != nil {
+			return false
+		}
+	}
+	return at.Before(cutoff)
+}
+
+// imageRepoName is an image reference's repository name, without registry,
+// owner, tag or digest ("ghcr.io/x/tainerhub-agent:1" → "tainerhub-agent").
+func imageRepoName(ref string) string {
+	ref, _, _ = strings.Cut(ref, "@")
+	slash := strings.LastIndex(ref, "/")
+	if colon := strings.LastIndex(ref, ":"); colon > slash {
+		ref = ref[:colon]
+	}
+	return ref[slash+1:]
 }

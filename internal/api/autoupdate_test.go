@@ -446,6 +446,12 @@ type fakeHost struct {
 	hold                time.Duration // how long an update takes (real time)
 	ops                 []string
 	rollbacks           []wire.StackCommand
+	// Answers to other operations by kind (see autoprune_test.go): a
+	// result, or an error.
+	opResults map[string]any
+	opErrors  map[string]string
+	// onOp runs (in the agent's goroutine) before an operation is answered.
+	onOp func(wire.Operation)
 }
 
 // fakeImageID is a container's image ID in the fake: changes with its ID.
@@ -582,8 +588,12 @@ func (h *fakeHost) serve() {
 			case cmd.Op != nil: // anything else: noted and answered OK
 				h.mu.Lock()
 				h.ops = append(h.ops, "op "+cmd.Op.Kind+" "+cmd.Op.Arg)
+				res, fail, hook := h.opResults[cmd.Op.Kind], h.opErrors[cmd.Op.Kind], h.onOp
 				h.mu.Unlock()
-				go h.reply(cmd.ID, nil, "")
+				if hook != nil {
+					hook(*cmd.Op)
+				}
+				go h.reply(cmd.ID, res, fail)
 			case cmd.Stack != nil:
 				go func(cmd wire.Command) {
 					if !cmd.Stack.Pull || cmd.Stack.Action != wire.StackDeploy {
