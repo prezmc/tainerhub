@@ -42,7 +42,7 @@ export function onReauthNeeded(fn: () => void): () => void {
   return () => reauthListeners.delete(fn)
 }
 
-export type Role = 'owner' | 'admin' | 'operator' | 'viewer'
+export type Role = 'owner' | 'admin' | 'operator' | 'power' | 'viewer'
 
 export interface User {
   id: string
@@ -219,8 +219,10 @@ export interface AuditEntry {
   ip: string
 }
 
-export const roleRank: Record<Role, number> = { viewer: 1, operator: 2, admin: 3, owner: 4 }
+export const roleRank: Record<Role, number> = { viewer: 1, power: 2, operator: 3, admin: 4, owner: 5 }
 export const can = (u: User | undefined, role: Role) => !!u && roleRank[u.role] >= roleRank[role]
+/** A role's name for people: "power user" for power. */
+export const roleLabel = (r: Role) => (r === 'power' ? 'power user' : r)
 
 // ---- passkey ceremonies ----
 
@@ -416,6 +418,11 @@ export interface StackSummary {
   job?: { id: string; action: string }
   /** Containers with a newer image available. Counted in the browser from the live fleet (withLive). */
   updates?: number
+  /** Who created it (missing for stacks from before owners were recorded). */
+  ownerId?: string
+  ownerName?: string
+  /** A power user saved it: its deploys go through the agent's checks. */
+  restricted?: boolean
 }
 
 export type { StackFile }
@@ -434,6 +441,9 @@ export interface Stack {
   deployedAt: string | null
   /** Set while the stack runs a rollback: when the rollback point it went back to was recorded. */
   rolledBackTo?: string | null
+  ownerId?: string
+  ownerName?: string
+  restricted?: boolean
 }
 
 /** A stack's newest rollback point (what its services ran right before the last deploy, update or rollback). */
@@ -466,7 +476,7 @@ export interface RollbackPreview {
 export interface StackDetail {
   stack: Stack
   summary: StackSummary
-  /** Only admins can read compose files and .env (they often hold passwords). */
+  /** Admins, and whoever created the stack, can read compose files and .env (they often hold passwords). */
   filesVisible: boolean
   /** Recent moves to other hosts, newest first. */
   moves: StackMove[]

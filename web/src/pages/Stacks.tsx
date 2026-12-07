@@ -8,6 +8,9 @@ import { useMe } from './AppLayout'
 import { useFleet } from '../fleet'
 import { CheckUpdatesButton } from '../checkupdatesui'
 import { summarizeStacks } from '../checkupdates'
+import { loadPref, savePref } from '../fleet'
+import { canCreate, canRunStack, narrow, ownOnly, ownedProjects } from '../ownership'
+import { HostPicker, MineToggle } from '../ownershipui'
 
 const actionIcons: Record<StackAction, typeof Play> = {
   deploy: RefreshCw,
@@ -31,10 +34,17 @@ export function StacksPage() {
   // Check the hosts that run a stack; the check covers every container there.
   const stackHosts = useMemo(() => hosts.filter((h) => stacks.data?.some((s) => s.hostId === h.id)), [hosts, stacks.data])
 
+  const owned = useMemo(() => ownedProjects(stacks.data, me.user), [stacks.data, me.user])
+  const offerMine = ownOnly(me.user) || owned.size > 0
+  const [mineOnly, setMineOnly] = useState(() => loadPref('th.mine', ['on', 'off'] as const, ownOnly(me.user) ? 'on' : 'off') === 'on')
+  const mine = offerMine && mineOnly
+  const host = hosts.some((h) => h.id === search.host) ? (search.host ?? '') : ''
+
   const list = useMemo(() => {
     const f = filter.trim().toLowerCase()
-    return (stacks.data ?? []).filter((s) => !f || s.name.includes(f) || s.hostName.toLowerCase().includes(f))
-  }, [stacks.data, filter])
+    const shown = narrow(stacks.data ?? [], host, mine ? (s) => owned.has(`${s.hostId}/${s.name}`) && !!s.id : null)
+    return shown.filter((s) => !f || s.name.includes(f) || s.hostName.toLowerCase().includes(f))
+  }, [stacks.data, filter, host, mine, owned])
   const managed = list.filter((s) => s.managed)
   const external = list.filter((s) => !s.managed)
 
@@ -44,6 +54,16 @@ export function StacksPage() {
         title="Stacks"
         subtitle={stacks.data ? `${stacks.data.filter((s) => s.managed).length} managed by TainerHub · ${stacks.data.filter((s) => !s.managed).length} started elsewhere` : undefined}
       >
+        {hosts.length > 1 && <HostPicker hosts={hosts} value={host} onChange={(id) => navigate({ to: '/stacks', search: { ...search, host: id || undefined } })} />}
+        {offerMine && (
+          <MineToggle
+            on={mine}
+            onChange={(on) => {
+              setMineOnly(on)
+              savePref('th.mine', on ? 'on' : 'off')
+            }}
+          />
+        )}
         <div className="relative">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-100/50" />
           <input
@@ -55,7 +75,7 @@ export function StacksPage() {
           />
         </div>
         {operator && stackHosts.length > 0 && <CheckUpdatesButton hosts={stackHosts} summarize={(results) => summarizeStacks(stacks.data ?? [], containers, results)} />}
-        {admin && (
+        {canCreate(me.user) && (
           <Button variant="primary" icon={Plus} onClick={() => navigate({ to: '/stacks/new', search: {} })}>
             New stack
           </Button>
@@ -67,7 +87,7 @@ export function StacksPage() {
       ) : stacks.data?.length === 0 ? (
         <EmptyState icon={Layers} title="No stacks yet">
           A stack is a compose file TainerHub deploys to one host and keeps track of.
-          {admin ? ' Create one to deploy your first app.' : ' An admin can create one.'}
+          {canCreate(me.user) ? ' Create one to deploy your first app.' : ' An admin can create one.'}
         </EmptyState>
       ) : (
         <div className="space-y-8">
@@ -76,7 +96,7 @@ export function StacksPage() {
               <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-ink-100/50">Managed by TainerHub</h2>
               <Card className="divide-y divide-white/[0.06]">
                 {managed.map((s) => (
-                  <StackRow key={s.id} s={s} actions={operator ? managedActions(s, run) : []} />
+                  <StackRow key={s.id} s={s} actions={canRunStack(me.user, s) ? managedActions(s, run) : []} />
                 ))}
               </Card>
             </section>
@@ -95,7 +115,11 @@ export function StacksPage() {
               </Card>
             </section>
           )}
-          {list.length === 0 && <p className="text-sm text-ink-100/60">No stacks match “{filter}”.</p>}
+          {list.length === 0 && (
+            <p className="text-sm text-ink-100/60">
+              {mine && owned.size === 0 ? 'You haven’t created any stacks yet.' : filter ? `No stacks match “${filter}”.` : 'No stacks match.'}
+            </p>
+          )}
         </div>
       )}
     </div>
@@ -140,6 +164,7 @@ function StackRow({ s, actions, adopt }: { s: StackSummary; actions: MenuItem[];
         <div className="mt-0.5 truncate pl-[18px] text-xs text-ink-100/50">
           {s.hostName}
           {s.managed && (s.deployedAt ? ` · deployed ${timeAgo(s.deployedAt)}` : ' · never deployed')}
+          {s.managed && s.ownerName && ` · created by ${s.ownerName}`}
           {s.managed && s.updatedBy && ` · edited by ${s.updatedBy} ${timeAgo(s.updatedAt)}`}
         </div>
       </div>

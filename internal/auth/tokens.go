@@ -20,7 +20,7 @@ import (
 const TokenPrefix = "thp_"
 
 // RoleRank orders roles; a higher rank can do everything a lower one can.
-var RoleRank = map[string]int{"viewer": 1, "operator": 2, "admin": 3, "owner": 4}
+var RoleRank = map[string]int{"viewer": 1, "power": 2, "operator": 3, "admin": 4, "owner": 5}
 
 var (
 	// ErrBadToken: the bearer token is unknown, revoked or expired.

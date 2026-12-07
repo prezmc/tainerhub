@@ -392,7 +392,7 @@ services:
 
 ### Editing a stack
 
-Admins see `compose.yaml`, `.env` and the other files on the stack's page, one tab each.
+Admins, and the user who created the stack, see `compose.yaml`, `.env` and the other files on the stack's page, one tab each.
 
 - **Save** keeps your changes without deploying. The stack then shows **changes not deployed**.
 - **Save & deploy** saves and deploys.
@@ -400,7 +400,7 @@ Admins see `compose.yaml`, `.env` and the other files on the stack's page, one t
 
 Every deploy checks the file with `docker compose config` first, so an invalid file never replaces a working one. If two admins edit the same stack at once, the second save is refused instead of overwriting the first.
 
-Operators and viewers can't see the stack's files. They often hold passwords, and a compose file can mount the host's disks or run privileged containers, so writing one amounts to root on the host. That's why only admins can create, edit or delete stacks.
+Other users can't see the stack's files: only admins and whoever created the stack can. They often hold passwords, and a compose file can mount the host's disks or run privileged containers, so writing one amounts to root on the host. That's why only admins can edit any stack freely; power users and operators edit the stacks they created, and their deploys are [checked](#what-a-power-users-stack-may-do).
 
 ### Rolling back a stack
 
@@ -839,37 +839,69 @@ Inviting, changing roles or hosts and removing users need a [recent sign-in](#th
 
 ### Roles
 
-There are four roles. Each can do everything the one before it can.
+There are five roles. Each can do everything the one before it can. "Own" means only the stacks the user created and those stacks' containers (see [Power users](#power-users)).
 
-| | Viewer | Operator | Admin | Owner |
-| --- | :-: | :-: | :-: | :-: |
-| See hosts, containers, stacks, images, volumes, networks | ✓ | ✓ | ✓ | ✓ |
-| Read container logs | ✓ | ✓ | ✓ | ✓ |
-| Manage their own password, passkeys, recovery codes and sessions | ✓ | ✓ | ✓ | ✓ |
-| Create and revoke their own API tokens (up to their own role) | ✓ | ✓ | ✓ | ✓ |
-| Start, stop, restart, pause, kill and remove containers | | ✓ | ✓ | ✓ |
-| Pull & recreate containers; check for image updates; measure host folders | | ✓ | ✓ | ✓ |
-| Deploy, pull & redeploy, roll back, start, stop, restart and take down saved stacks | | ✓ | ✓ | ✓ |
-| Pull and remove images; remove networks; prune images, build cache and networks | | ✓ | ✓ | ✓ |
-| See environment values, label values, command arguments and health-check output | | | ✓ | ✓ |
-| Read and edit stack files; create and delete stacks; take over projects | | | ✓ | ✓ |
-| New container | | | ✓ | ✓ |
-| Move stacks and standalone containers to another host | | | ✓ | ✓ |
-| Turn automatic updates on or off for a stack or container | | | ✓ | ✓ |
-| Dismiss an **Update failed** alert | | | ✓ | ✓ |
-| Delete and prune volumes; remove a container with its volumes | | | ✓ | ✓ |
-| See a host's [automatic prune](#automatic-prune) schedule and last result on the Resources page | | ✓ | ✓ | ✓ |
-| Create [network share volumes](#network-shares-smb-and-nfs) and install the host's mount tools | | | ✓ | ✓ |
-| Open a terminal in a container | | | ✓ | ✓ |
-| Update TainerHub, agents, Docker Engine and OS packages; switch the stats source | | | ✓ | ✓ |
-| View the audit log | | | ✓ | ✓ |
-| Add, rename and remove hosts; create join tokens | | | ✓ | ✓ |
-| Invite users, change roles and hosts, remove users (lower roles only) | | | ✓ | ✓ |
-| See and revoke API tokens of users with a lower role | | | ✓ | ✓ |
-| Settings: HTTPS, passkeys, alerts, automatic update window, [automatic prune](#automatic-prune) (including volumes), registry logins | | | ✓ | ✓ |
-| Manage admins | | | | ✓ |
+| | Viewer | Power user | Operator | Admin | Owner |
+| --- | :-: | :-: | :-: | :-: | :-: |
+| See hosts, containers, stacks, images, volumes, networks | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Read container logs | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Manage their own password, passkeys, recovery codes and sessions | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Create and revoke their own API tokens (up to their own role) | ✓ | ✓ | ✓ | ✓ | ✓ |
+| New container; create stacks (their deploys are [checked](#what-a-power-users-stack-may-do)) | | ✓ | ✓ | ✓ | ✓ |
+| Read and edit stack files; delete stacks | | own | own | ✓ | ✓ |
+| Start, stop, restart, pause, kill and remove containers | | own | ✓ | ✓ | ✓ |
+| Pull & recreate containers | | own | ✓ | ✓ | ✓ |
+| Deploy, pull & redeploy, roll back, start, stop, restart and take down saved stacks | | own | ✓ | ✓ | ✓ |
+| Check for image updates; measure host folders | | | ✓ | ✓ | ✓ |
+| Pull and remove images; remove networks; prune images, build cache and networks | | | ✓ | ✓ | ✓ |
+| See a host's [automatic prune](#automatic-prune) schedule and last result on the Resources page | | | ✓ | ✓ | ✓ |
+| See environment values, label values, command arguments and health-check output | | | | ✓ | ✓ |
+| Edit any stack without the checks; take over projects; remove a stack from TainerHub only | | | | ✓ | ✓ |
+| Move stacks and standalone containers to another host | | | | ✓ | ✓ |
+| Turn automatic updates on or off for a stack or container | | | | ✓ | ✓ |
+| Dismiss an **Update failed** alert | | | | ✓ | ✓ |
+| Delete and prune volumes; remove a container with its volumes | | | | ✓ | ✓ |
+| Create [network share volumes](#network-shares-smb-and-nfs) and install the host's mount tools | | | | ✓ | ✓ |
+| Open a terminal in a container | | | | ✓ | ✓ |
+| Update TainerHub, agents, Docker Engine and OS packages; switch the stats source | | | | ✓ | ✓ |
+| View the audit log | | | | ✓ | ✓ |
+| Add, rename and remove hosts; create join tokens | | | | ✓ | ✓ |
+| Invite users, change roles and hosts, remove users (lower roles only) | | | | ✓ | ✓ |
+| See and revoke API tokens of users with a lower role | | | | ✓ | ✓ |
+| Settings: HTTPS, passkeys, alerts, automatic update window, [automatic prune](#automatic-prune) (including volumes), registry logins | | | | ✓ | ✓ |
+| Manage admins | | | | | ✓ |
 
 The owner is the account created at setup. There is one owner, and nobody else can change or remove it. These rules are enforced by the hub's API, not just hidden in the UI. To script TainerHub, see the [API guide](api.md).
+
+### Power users
+
+A power user runs their own apps without being able to touch anyone else's. They can:
+
+- create containers (**New container**) and stacks (**New stack**);
+- start, stop, restart, update, roll back, edit, read the logs of and delete the stacks they created, and those stacks' containers;
+- see everything else on their hosts read-only, like a viewer.
+
+TainerHub records who created each stack (every stack created from now on, by anyone). A container belongs to a user when it's part of a stack they created, on that host. So:
+
+- **Older stacks and containers have no owner.** Stacks created before this feature, compose projects started outside TainerHub and plain `docker run` containers are managed by operators and admins only.
+- **Removing a user leaves their stacks running, without an owner.** Operators and admins manage them from then on.
+- **Power users can't take over** a project started outside TainerHub, and can't remove a stack from TainerHub while leaving it running (**Remove from TainerHub only**): both are admin tasks.
+- **Operators rank above power users,** so they can create stacks too, and edit the ones they created. They still run every stack, as before.
+
+On the **Containers** and **Stacks** pages, **Only mine** shows just what you created (on by default for power users), and the host menu shows one host or all of them. The actions you can't take on someone else's things aren't shown. Combine power users with [Limiting a user to some hosts](#limiting-a-user-to-some-hosts) to keep them to, say, one test server.
+
+#### What a power user's stack may do
+
+A compose file can mount the host's disks or run privileged containers, which is root on that host. So when a power user (or an operator) saves a stack, its deploys are checked on the host before anything runs. The deploy fails, with the reasons in its output, if the stack:
+
+- runs privileged, adds capabilities beyond Docker's defaults, or turns off seccomp or AppArmor;
+- uses the host's network, PID, IPC, UTS or user namespace, joins another container's network, or maps devices;
+- mounts the Docker socket, or any folder on the host other than read-only files in the stack's own folder (`./config:/etc/app:ro` is fine; data goes in named volumes);
+- uses volumes or networks of other stacks (external ones, or ones named after another project), or volume drivers and options that mount host folders;
+- reads env files, secrets or labels from outside the stack's folder, or builds from outside it, with host networking or with the agent's SSH keys;
+- uses a compose setting TainerHub doesn't know yet.
+
+The stack's page says when a stack is checked like this. An admin who saves the stack approves what it does: the check no longer applies, until a power user saves it again. Hosts need an agent from this version or newer to deploy a power user's stack; older agents refuse it.
 
 ### Limiting a user to some hosts
 
@@ -961,7 +993,7 @@ Everyone: account menu → **Account & sign-in**. It shows your username and rol
 To create a token under **API tokens**:
 
 1. Name it after what will use it, for example `grafana-dashboard`.
-2. Pick its **Access**: **viewer**, **operator** or **admin**, up to your own role (the owner can also pick **owner**).
+2. Pick its **Access**: **viewer**, **power user**, **operator** or **admin**, up to your own role (the owner can also pick **owner**).
 3. Pick when it **Expires**: **30 days**, **90 days** (the default), **1 year** or **Never**.
 4. Click **Create**.
 
@@ -1006,7 +1038,7 @@ Start with a verb to act on a container straight away:
 | `stop server-1/mosquitto` | Stops mosquitto on server-1, when several hosts have one. |
 | `details grafana` | Opens grafana's details panel. |
 
-The verbs are `start`, `stop`, `restart`, `pause`, `unpause`, `kill`, `remove`, `logs` and `details`. Matching uses the host name, container name and image. Actions that change things ask for confirmation like the buttons do and need the operator role; viewers can use `logs` and `details`.
+The verbs are `start`, `stop`, `restart`, `pause`, `unpause`, `kill`, `remove`, `logs` and `details`. Matching uses the host name, container name and image. Actions that change things ask for confirmation like the buttons do and need the operator role (power users get them for their own containers); viewers can use `logs` and `details`.
 
 ## Phone layout
 

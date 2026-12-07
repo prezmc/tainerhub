@@ -2,7 +2,8 @@ import { useCallback, useMemo, useState } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, ArrowLeft, BadgeCheck, ClipboardPaste, Download, Rocket, Search, Server, Star, Undo2 } from 'lucide-react'
-import { api, errorText, stackProblem, type NetworkRes, type StackSaveResult } from '../api'
+import { api, can, errorText, stackProblem, type NetworkRes, type StackSaveResult } from '../api'
+import { useMe } from './AppLayout'
 import { Badge, Button, Card, ErrorNote, Input, PageHeader, cx, useConfirm, useToast } from '../ui'
 import { useFleet } from '../fleet'
 import { useOpenJob, useStacks } from '../stacks'
@@ -32,6 +33,9 @@ function defaultName(image: string) {
 
 export function NewContainerPage() {
   const navigate = useNavigate()
+  // Below admin, the deploy is checked (see ownership.ts): folders on the
+  // host are refused, so data goes in named volumes.
+  const admin = can(useMe().user, 'admin')
   const qc = useQueryClient()
   const toast = useToast()
   const confirm = useConfirm()
@@ -521,7 +525,11 @@ export function NewContainerPage() {
           )}
           <Rows
             title="Volumes"
-            hint="Keep data across updates. Source: a volume name (e.g. data), or a folder: /srv/app on the host, or ./config inside the stack's folder."
+            hint={
+              admin
+                ? "Keep data across updates. Source: a volume name (e.g. data), or a folder: /srv/app on the host, or ./config inside the stack's folder."
+                : "Keep data across updates. Source: a volume name (e.g. data). Your role can't use folders on the host."
+            }
             items={vols}
             setItems={setVols}
             blank={{ source: '', target: '' }}

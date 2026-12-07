@@ -157,8 +157,9 @@ func TestLastingAccessNeedsFreshSignIn(t *testing.T) {
 func TestInvitesRevokedFor(t *testing.T) {
 	for role, want := range map[string]string{
 		"admin":    "",
-		"operator": "admin,operator,viewer",
-		"viewer":   "admin,operator,viewer",
+		"operator": "admin,operator,power,viewer",
+		"power":    "admin,operator,power,viewer",
+		"viewer":   "admin,operator,power,viewer",
 	} {
 		if got := strings.Join(invitesRevokedFor(role), ","); got != want {
 			t.Errorf("invitesRevokedFor(%s) = %q, want %q", role, got, want)

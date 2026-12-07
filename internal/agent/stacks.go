@@ -49,6 +49,10 @@ type StackRunner struct {
 	// Images, if set, records and keeps the images stacks can roll back to
 	// (see stackrollback.go). Without it rollbacks are refused.
 	Images RollbackImages
+	// Resources, if set, says which compose project a volume or network
+	// belongs to, for the checks on power users' stacks (see
+	// wire.CheckRestricted). Without it those stacks are refused.
+	Resources func(ctx context.Context, kind, name string) (project string, exists bool, err error)
 
 	mu    sync.Mutex
 	busy  map[string]bool
@@ -58,7 +62,7 @@ type StackRunner struct {
 // Probe checks the compose binary and the stacks folder. The result is sent
 // to the hub in Hello so the UI can explain what is missing.
 func (r *StackRunner) Probe(ctx context.Context) wire.StackSupport {
-	sup := wire.StackSupport{Dir: r.Dir, Files: true, Rollback: r.Images != nil, Preflight: true}
+	sup := wire.StackSupport{Dir: r.Dir, Files: true, Rollback: r.Images != nil, Preflight: true, Restricted: r.Resources != nil}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	var out bytes.Buffer
@@ -304,6 +308,11 @@ func (cr composeRunner) writeFiles(ctx context.Context, c wire.StackCommand, dir
 		return false, fmt.Errorf("compose file is not valid: %w", err)
 	}
 	build = composeBuilds(resolved.Bytes())
+	if c.Restricted {
+		if err := cr.checkRestricted(ctx, c, staging, dir, out); err != nil {
+			return false, err
+		}
+	}
 	if len(c.Files) > 0 {
 		fmt.Fprintf(out, "Writing %d stack file(s)…\n", len(c.Files))
 	}

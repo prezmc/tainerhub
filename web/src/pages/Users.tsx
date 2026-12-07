@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link2, Server, Trash2, UserPlus, Users as UsersIcon } from 'lucide-react'
-import { api, errorText, needsReauth, roleRank, timeAgo, type Role, type User } from '../api'
+import { api, errorText, needsReauth, roleLabel, roleRank, timeAgo, type Role, type User } from '../api'
 import { Badge, Button, Card, CopyButton, ErrorNote, IconButton, Input, Modal, PageHeader, useConfirm, useToast } from '../ui'
 import { useMe } from './AppLayout'
 import { AllTokensSection } from '../tokens'
@@ -11,12 +11,13 @@ import { HostScopePicker } from '../hostscopeui'
 
 type UserRow = User & { hasPassword: boolean; manageable: boolean }
 
-/** "an" before admin and operator, "a" before viewer. */
+/** "an" before admin and operator, "a" before viewer and power user. */
 const article = (role: string) => (/^[aeiou]/.test(role) ? 'an' : 'a')
 type Invite = { id: string; role: Role; note: string; createdBy: string; createdAt: string; expiresAt: string; scoped?: boolean; hosts?: string[] }
 
 const ROLE_HELP: Record<Exclude<Role, 'owner'>, string> = {
   viewer: 'Sees everything, changes nothing.',
+  power: 'Also creates containers and stacks, and runs, updates, edits and removes the ones they created. Can’t touch anyone else’s, or use privileged settings, host folders or the Docker socket.',
   operator: 'Also starts, stops, restarts and updates containers and stacks.',
   admin: 'Also edits stacks, deletes volumes, opens terminals, manages hosts and users.',
 }
@@ -34,7 +35,7 @@ export function UsersPage() {
   const [link, setLink] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [hostsFor, setHostsFor] = useState<UserRow | null>(null)
-  const roles = (['viewer', 'operator', 'admin'] as const).filter((r) => roleRank[r] <= roleRank[me.user.role])
+  const roles = (['viewer', 'power', 'operator', 'admin'] as const).filter((r) => roleRank[r] <= roleRank[me.user.role])
   const hosts = useHostsQuery().data ?? []
 
   const refresh = () => qc.invalidateQueries({ queryKey: ['users'] })
@@ -50,7 +51,7 @@ export function UsersPage() {
   const setUserRole = useMutation({
     mutationFn: ({ u, r }: { u: UserRow; r: Role }) => api(`/api/users/${u.id}/role`, { method: 'PUT', body: { role: r } }),
     onSuccess: (_, { u, r }) => {
-      toast('good', `${u.username} is now ${article(r)} ${r}`)
+      toast('good', `${u.username} is now ${article(roleLabel(r))} ${roleLabel(r)}`)
       refresh()
     },
     onError: (e) => toast('bad', errorText(e)),
@@ -129,13 +130,13 @@ export function UsersPage() {
               >
                 {roles.map((r) => (
                   <option key={r} value={r} className="bg-panel">
-                    {r}
+                    {roleLabel(r)}
                   </option>
                 ))}
               </select>
             ) : (
               <Badge tone={u.role === 'owner' ? 'accent' : 'idle'} className="capitalize">
-                {u.role}
+                {roleLabel(u.role)}
               </Badge>
             )}
             <div className="w-8">
@@ -176,7 +177,7 @@ export function UsersPage() {
                   </div>
                   {i.scoped && <div className="mt-0.5 truncate text-xs text-amber-100/80">Only {scopeText(scopeOf(i), hosts)}</div>}
                 </div>
-                <Badge className="capitalize">{i.role}</Badge>
+                <Badge className="capitalize">{roleLabel(i.role)}</Badge>
                 <Button variant="dangerGhost" className="!px-2.5 !py-1 text-[11px]" onClick={() => revoke.mutate(i)}>
                   Revoke
                 </Button>
@@ -192,7 +193,7 @@ export function UsersPage() {
         {link ? (
           <div className="space-y-4 text-sm text-ink-100/80">
             <p>
-              Send it to them however you like. It works once, for 24 hours, and makes them {article(role)} <strong className="text-white">{role}</strong>
+              Send it to them however you like. It works once, for 24 hours, and makes them {article(roleLabel(role))} <strong className="text-white">{roleLabel(role)}</strong>
               {scope.scoped ? (
                 <>
                   {' '}on <strong className="text-white">{scopeText(scope, hosts)}</strong> only
@@ -223,7 +224,7 @@ export function UsersPage() {
                 <label key={r} className="flex cursor-pointer items-start gap-2.5 rounded-[3px] p-2.5 ring-1 ring-inset ring-line has-[:checked]:bg-lime-400/[0.07] has-[:checked]:ring-lime-400/50">
                   <input type="radio" name="role" value={r} checked={role === r} onChange={() => setRole(r)} className="mt-1 accent-lime-400" />
                   <span>
-                    <span className="block text-sm font-semibold capitalize text-white">{r}</span>
+                    <span className="block text-sm font-semibold capitalize text-white">{roleLabel(r)}</span>
                     <span className="block text-xs text-ink-100/60">{ROLE_HELP[r]}</span>
                   </span>
                 </label>
@@ -267,7 +268,7 @@ function HostsDialog({ u, hosts, busy, onSave, onClose }: { u: UserRow; hosts: P
         }}
       >
         <p className="text-sm text-ink-100/70">
-          As {article(u.role)} <strong className="text-white">{u.role}</strong>, they can act on the hosts they reach. Changes apply at once, to their API tokens too; open logs
+          As {article(roleLabel(u.role))} <strong className="text-white">{roleLabel(u.role)}</strong>, they can act on the hosts they reach. Changes apply at once, to their API tokens too; open logs
           and terminals on hosts they lose close within a minute.
         </p>
         <HostScopePicker value={scope} onChange={setScope} role={u.role} hosts={hosts} />

@@ -19,7 +19,7 @@ It covers tokens, the conventions every endpoint follows, live streams, a refere
 
 1. Open account menu → **Account & sign-in** and scroll to **API tokens**.
 2. Under **Create a token**, give it a name (for example `home-assistant`), an **Access** level and when it **Expires**, then click **Create**:
-   - Access: **viewer**, **operator** or **admin**, up to your own role (the owner can also pick **owner**).
+   - Access: **viewer**, **power** (power user), **operator** or **admin**, up to your own role (the owner can also pick **owner**).
    - Expires: **30 days**, **90 days**, **1 year** or **Never**.
 3. Copy the token. It's shown **once**. It looks like `thp_` followed by 43 characters. The dialog also gives you a `curl` command to try it.
 
@@ -181,7 +181,7 @@ Saving a stack with `"deploy": true` returns the `jobId` in the save response (o
 
 ## Endpoint reference
 
-**Role** is the minimum role: viewer < operator < admin < owner. **Token** says whether an API token may call it; with a token, the role check uses the token's effective access level. Public routes need no authentication.
+**Role** is the minimum role: viewer < power < operator < admin < owner. **own** means power users (and, on admin routes, operators) may call it only for the stacks they created and those stacks' containers; anything else answers `403` (`you can only manage stacks you created` / `... containers of stacks you created`). Higher roles aren't limited. **Token** says whether an API token may call it; with a token, the role check uses the token's effective access level. Public routes need no authentication.
 
 ### Public (no sign-in)
 
@@ -233,9 +233,9 @@ Public `POST`s still need `X-TainerHub: 1`. Sign-in endpoints are rate limited (
 | --- | --- | --- | --- | --- |
 | GET | `/api/hosts/{id}/containers/{cid}` | viewer | yes | Details. |
 | GET | `/api/hosts/{id}/containers/{cid}/logs` | viewer | yes | SSE log stream. |
-| POST | `/api/hosts/{id}/containers/{cid}/{action}` | operator | yes | `start`, `stop`, `restart`, `pause`, `unpause`, `kill`, `remove`. `204`. |
-| GET | `/api/hosts/{id}/containers/{cid}/recreate` | operator | yes | What updating this one container would touch: `{"project", "service", "stackId", "siblings", "dependents", "fileImage", "rolledBack", "refusal"}`. `dependents` run in its network and are recreated to join the new container; `fileImage` is the image the managed stack's compose file names for the service when it isn't the one the container runs (a redeploy puts it back); `refusal` is why it can't run now. |
-| POST | `/api/hosts/{id}/containers/{cid}/recreate` | operator | yes | Pull the image and recreate this container on its own, in a stack or not. `409` for TainerHub's own containers, a pinned image, or while a job runs for its stack. |
+| POST | `/api/hosts/{id}/containers/{cid}/{action}` | operator, power: own | yes | `start`, `stop`, `restart`, `pause`, `unpause`, `kill`, `remove`. `204`. |
+| GET | `/api/hosts/{id}/containers/{cid}/recreate` | operator, power: own | yes | What updating this one container would touch: `{"project", "service", "stackId", "siblings", "dependents", "fileImage", "rolledBack", "refusal"}`. `dependents` run in its network and are recreated to join the new container; `fileImage` is the image the managed stack's compose file names for the service when it isn't the one the container runs (a redeploy puts it back); `refusal` is why it can't run now. |
+| POST | `/api/hosts/{id}/containers/{cid}/recreate` | operator, power: own | yes | Pull the image and recreate this container on its own, in a stack or not. `409` for TainerHub's own containers, a pinned image, or while a job runs for its stack. |
 | POST | `/api/hosts/{id}/containers/{cid}/remove-with-volumes` | admin | yes | Remove with its anonymous volumes and the named ones you list. |
 | POST | `/api/hosts/{id}/containers/{cid}/measure-folders` | operator | yes | Measure the host folders the container bind-mounts now (up to 2 minutes each); the new sizes arrive with the next container list. `204`. |
 | GET | `/api/hosts/{id}/containers/{cid}/move` | admin | yes | Check a move. Query: `host=<target id>`. |
@@ -259,26 +259,26 @@ Public `POST`s still need `X-TainerHub: 1`. Sign-in endpoints are rate limited (
 
 | Method | Path | Role | Token | Notes |
 | --- | --- | --- | --- | --- |
-| GET | `/api/stacks` | viewer | yes | Every stack, managed or not. |
-| GET | `/api/stacks/{sid}` | viewer | yes | One managed stack. |
-| POST | `/api/stacks/{sid}/{action}` | operator | yes | `deploy`, `pull`, `start`, `stop`, `restart`, `down`. `202 {"jobId"}`. |
-| POST | `/api/stacks` | admin | yes | Create (and optionally deploy). `201`. |
-| PUT | `/api/stacks/{sid}` | admin | yes | Save the compose file, `.env` and other files. |
-| DELETE | `/api/stacks/{sid}` | admin | yes | Remove: `compose down`, then delete its files. `202 {"jobId"}`. |
+| GET | `/api/stacks` | viewer | yes | Every stack, managed or not. Managed stacks carry `ownerId` and `ownerName` (who created it; missing for older stacks) and `restricted`. |
+| GET | `/api/stacks/{sid}` | viewer | yes | One managed stack. Its files are included for admins and for the user who created it (`filesVisible`). |
+| POST | `/api/stacks/{sid}/{action}` | operator, power: own | yes | `deploy`, `pull`, `start`, `stop`, `restart`, `down`. `202 {"jobId"}`. |
+| POST | `/api/stacks` | power | yes | Create (and optionally deploy). `201`. The caller becomes the stack's owner (`ownerId`, `ownerName`). Saved below admin, the stack is `restricted`: its deploys are checked on the host (see [Security: Power users](security.md#power-users)). `adopt` (take over a running project) needs an admin. |
+| PUT | `/api/stacks/{sid}` | admin, power: own | yes | Save the compose file, `.env` and other files. Saved by an admin, `restricted` is cleared; below admin, it's set. |
+| DELETE | `/api/stacks/{sid}` | admin, power: own | yes | Remove: `compose down`, then delete its files. `202 {"jobId"}`. `?forget=1` (leave it running on the host) needs an admin. |
 | GET | `/api/stacks/{sid}/move` | admin | yes | Check a move. Query: `host=<target id>`. |
 | POST | `/api/stacks/{sid}/move` | admin | yes | Start a move: `202 {"jobId", "moveId"}`. |
 | DELETE | `/api/moves/{mid}/leftovers` | admin | yes | Delete what a finished stack or container move left behind. `204`. |
 | POST | `/api/moves/{mid}/dismiss` | admin | yes | Hide a failed or interrupted move's note. `409` while the move runs or while data it left on a host isn't deleted yet. `204`. |
-| POST | `/api/stacks/preflight` | admin | yes | Check a compose file against its host before deploying (below). |
+| POST | `/api/stacks/preflight` | power | yes | Check a compose file against its host before deploying (below). |
 | GET | `/api/hosts/{id}/folders` | admin | yes | Where the host keeps stacks and which host folders its containers mount: `{"stacksDir", "binds": [{"container", "image", "source", "target", ...}]}`. Used to suggest folders for new containers. |
 | POST | `/api/stacks/takeover-check` | admin | yes | Compare a pasted compose file with a running project. |
 | GET | `/api/stacks/takeover-source` | admin | yes | Read a running project's own files. Query: `host`, `name`. |
 | GET | `/api/jobs/{jid}` | viewer | yes | SSE job output. |
-| GET | `/api/dockerhub/search` | admin | yes | Query: `q` (1-100 characters). `[{"name", "description", "stars", "pulls", "official"}]`. |
-| GET | `/api/dockerhub/tags` | admin | yes | Query: `repo` (`nginx`, `linuxserver/plex`). `[{"name", "updated", "size"}]`. |
+| GET | `/api/dockerhub/search` | power | yes | Query: `q` (1-100 characters). `[{"name", "description", "stars", "pulls", "official"}]`. |
+| GET | `/api/dockerhub/tags` | power | yes | Query: `repo` (`nginx`, `linuxserver/plex`). `[{"name", "updated", "size"}]`. |
 | PUT | `/api/stacks/{sid}/auto-update` | admin | **no** | Turn [automatic updates](#automatic-updates) on or off for the stack. Body: `{"enabled": true}`. |
 | GET | `/api/stacks/{sid}/rollback` | viewer | yes | Preview a rollback (below). `404` when there's nothing to roll back to. |
-| POST | `/api/stacks/{sid}/rollback` | operator | yes | Roll back to the newest rollback point. `202 {"jobId"}`; `404` when there's none. Audited as `stack.rolled_back`. |
+| POST | `/api/stacks/{sid}/rollback` | operator, power: own | yes | Roll back to the newest rollback point. `202 {"jobId"}`; `404` when there's none. Audited as `stack.rolled_back`. |
 
 - **Stack summary** (list): `id` (empty for projects TainerHub doesn't manage), `name`, `hostId`, `hostName`, `managed`, `tainerhub` (TainerHub's own project), `online`, `status` (`running`, `partial`, `stopped`, `down`, `not deployed`, `unknown`), `containers`, `running`, `unhealthy`, `updatedAt`, `updatedBy`, `deployedAt`, `pending` (saved changes not yet deployed), `autoUpdate` (opted in to automatic updates), `job` (`{"id", "action"}` while one runs).
 - **Get** returns `{"stack", "summary", "filesVisible", "moves", "rollbackPoint"}`. `stack` has `id`, `hostId`, `name`, `compose`, `env`, `files` (`[{"path", "content", "executable"}]`), `createdAt`, `updatedAt`, `updatedBy`, `deployedAt`, and `rolledBackTo` while the stack runs a rollback (when the point it went back to was recorded). `rollbackPoint` is the newest rollback point, `{"id", "createdAt", "trigger", "createdBy", "services"}` (`services` is a count), or `null`. Below admin, `compose` and `env` are empty, `files` is `[]` and `filesVisible` is `false`.
@@ -382,7 +382,7 @@ Prune returns `{"deleted", "reclaimed" (bytes), "kept": [{"name", "reason"}]}`. 
 - **User** and **invite** objects have `scoped` (true when limited to some hosts) and, when scoped, `hosts` (host IDs). `GET /api/me` returns the same for you.
 - Every route in this section is for admins with every host. An admin limited to some hosts gets `403`.
 
-- **User:** `id`, `username`, `displayName`, `role` (`viewer`, `operator`, `admin`, `owner`), `createdAt`, `hasPassword`, `manageable` (you may change or remove them). **Invite:** `id`, `role`, `note`, `createdBy`, `createdAt`, `expiresAt`, `usedAt`.
+- **User:** `id`, `username`, `displayName`, `role` (`viewer`, `power`, `operator`, `admin`, `owner`), `createdAt`, `hasPassword`, `manageable` (you may change or remove them). **Invite:** `id`, `role`, `note`, `createdBy`, `createdAt`, `expiresAt`, `usedAt`.
 - You can't manage yourself, the owner, or anyone of your rank or above, nor give a role above your own.
 
 ### Trends and alerts

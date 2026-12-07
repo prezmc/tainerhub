@@ -20,7 +20,7 @@ import (
 
 const inviteTTL = 24 * time.Hour
 
-var assignable = map[string]bool{"admin": true, "operator": true, "viewer": true}
+var assignable = map[string]bool{"admin": true, "operator": true, "power": true, "viewer": true}
 
 func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 	users, err := s.Store.ListUsers(r.Context())
@@ -60,7 +60,7 @@ func (s *Server) createInvite(w http.ResponseWriter, r *http.Request) {
 	}
 	me := userFrom(r)
 	if !assignable[in.Role] || roleRank[in.Role] > roleRank[me.Role] {
-		jsonErr(w, http.StatusBadRequest, "pick a role: viewer, operator or admin (no higher than your own)")
+		jsonErr(w, http.StatusBadRequest, "pick a role: viewer, power, operator or admin (no higher than your own)")
 		return
 	}
 	in.Note = truncate(strings.TrimSpace(in.Note), 100)
@@ -135,7 +135,7 @@ func (s *Server) setRole(w http.ResponseWriter, r *http.Request) {
 	}
 	me := userFrom(r)
 	if !assignable[in.Role] || roleRank[in.Role] > roleRank[me.Role] {
-		jsonErr(w, http.StatusBadRequest, "pick a role: viewer, operator or admin (no higher than your own)")
+		jsonErr(w, http.StatusBadRequest, "pick a role: viewer, power, operator or admin (no higher than your own)")
 		return
 	}
 	if t.Scoped && roleRank[in.Role] >= roleRank["admin"] && slices.Contains(t.Hosts, s.localHostID()) {

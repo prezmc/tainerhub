@@ -141,6 +141,10 @@ type StackSupport struct {
 	// Preflight: the agent answers OpStackPreflight. Older agents only
 	// have OpStackPreview.
 	Preflight bool `json:"preflight,omitempty"`
+	// Restricted: the agent checks power users' stacks (StackCommand.
+	// Restricted). Older agents would ignore the flag, so the hub refuses
+	// to deploy those stacks to them.
+	Restricted bool `json:"restricted,omitempty"`
 }
 
 type Container struct {
@@ -199,7 +203,7 @@ type ContainerSize struct {
 	// VolumeList is each volume it mounts and its size, adding up to
 	// Volumes. Missing from older agents.
 	VolumeList []VolumeSize `json:"volume_list,omitempty"`
-	At      int64 `json:"at"` // unix seconds of the measurement
+	At         int64        `json:"at"` // unix seconds of the measurement
 	// Folders are the host folders it bind-mounts, measured less often
 	// (every few hours, or when asked): only the folder's own disk, not a
 	// share mounted inside it. System paths (the Docker socket, /etc/…)
@@ -583,6 +587,9 @@ type StackCommand struct {
 	Auth []RegistryAuth `json:"auth,omitempty"`
 	// Rollback lists the services and images a StackRollback goes back to.
 	Rollback []RollbackService `json:"rollback,omitempty"`
+	// Restricted (deploy): a power user saved the stack, so the agent checks
+	// the resolved file with CheckRestricted before anything runs.
+	Restricted bool `json:"restricted,omitempty"`
 }
 
 // ValidStackName accepts compose project names: lowercase letters, digits,
