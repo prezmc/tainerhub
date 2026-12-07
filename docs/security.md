@@ -112,7 +112,9 @@ A power user can create stacks and then run, update, edit and delete those stack
 
 - `privileged`, capabilities beyond Docker's defaults, `security_opt` other than `no-new-privileges`, `use_api_socket`, `devices` and device cgroup rules, runtimes other than runc and nvidia;
 - host `network_mode` (or another container's), and host `pid`, `ipc`, `uts`, `userns_mode` and `cgroup`, `cgroup_parent`;
-- bind mounts outside the stack's folder, and **writable** bind mounts inside it (a container could plant a symlink there for the next deploy to follow); binds that lead out of the folder through a symlink are refused too;
+- bind mounts outside the stack's folder, and binds that lead out of it through a symlink;
+- a writable bind of the whole stack folder or of TainerHub's own files in it (`compose.yaml`, `.env`, `.tainerhub-*`);
+- anything the host follows by path inside a folder a container can write: another bind mount, a stack file, an env or label file, a secret or config file, a build context or Dockerfile. A container can swap any folder below its mount for a symlink, and Docker follows bind sources again at every start; the folder it mounted itself can't be swapped from inside. The folders counted as writable are the stack's own writable binds and those of every container running on the host, since an old container keeps writing until the deploy replaces it;
 - external volumes and networks, volume and network names other than compose's own (`<project>_<name>`), names already used by another project, volume drivers and `driver_opts` (the local driver with `o=bind` mounts any folder), network drivers other than bridge;
 - `env_file`, `label_file`, secrets and configs from outside the stack's folder or from the agent's environment, `volumes_from` another container;
 - builds from outside the stack's folder, with host networking, SSH forwarding, entitlements or local cache paths;

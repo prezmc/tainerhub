@@ -33,8 +33,8 @@ function defaultName(image: string) {
 
 export function NewContainerPage() {
   const navigate = useNavigate()
-  // Below admin, the deploy is checked (see ownership.ts): folders on the
-  // host are refused, so data goes in named volumes.
+  // Below admin, the deploy is checked (see ownership.ts): only folders
+  // inside the stack's own folder (./config) and named volumes.
   const admin = can(useMe().user, 'admin')
   const qc = useQueryClient()
   const toast = useToast()
@@ -528,7 +528,7 @@ export function NewContainerPage() {
             hint={
               admin
                 ? "Keep data across updates. Source: a volume name (e.g. data), or a folder: /srv/app on the host, or ./config inside the stack's folder."
-                : "Keep data across updates. Source: a volume name (e.g. data). Your role can't use folders on the host."
+                : "Keep data across updates. Source: a volume name (e.g. data), or a folder inside this container's own folder, such as ./config. Your role can't use folders elsewhere on the host."
             }
             items={vols}
             setItems={setVols}
@@ -537,7 +537,7 @@ export function NewContainerPage() {
             error={basicErr('vols')}
             render={(v, set) => (
               <>
-                <input aria-label="Source" placeholder="data or /srv/app" list="share-volumes" value={v.source} onChange={(e) => set({ ...v, source: e.target.value.trim() })} className={field + ' min-w-0 flex-1'} />
+                <input aria-label="Source" placeholder={admin ? 'data or /srv/app' : 'data or ./config'} list="share-volumes" value={v.source} onChange={(e) => set({ ...v, source: e.target.value.trim() })} className={field + ' min-w-0 flex-1'} />
                 <span className="text-ink-100/40">→</span>
                 <input aria-label="Path in container" placeholder="/data" value={v.target} onChange={(e) => set({ ...v, target: e.target.value.trim() })} className={field + ' min-w-0 flex-1'} />
               </>

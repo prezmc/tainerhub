@@ -84,6 +84,7 @@ func main() {
 			OwnProject: docker.OwnProject,
 			Images:     docker,
 			Resources:  docker.ResourceProject,
+			Writable:   docker.WritableBinds,
 		},
 		Log: log,
 	}

@@ -50,9 +50,11 @@ function mostCommon(xs: string[]): string {
 /**
  * Folders to suggest for a volume mounted at target by app (the new
  * container's name), best first. stacksDir is where TainerHub keeps stacks
- * on the host; host is its name, for the explanation.
+ * on the host; host is its name, for the explanation. With ownFolderOnly
+ * (users below admin, whose stacks may only use their own folder) only the
+ * stack's folder is suggested.
  */
-export function recommendPaths(binds: BindMount[], o: { app: string; target: string; stacksDir?: string; host?: string }): PathRecommendation[] {
+export function recommendPaths(binds: BindMount[], o: { app: string; target: string; stacksDir?: string; host?: string; ownFolderOnly?: boolean }): PathRecommendation[] {
   const app = cleanSeg(o.app)
   const target = o.target.split(':')[0]
   const stacksDir = (o.stacksDir || DEFAULT_STACKS_DIR).replace(/\/+$/, '')
@@ -70,7 +72,7 @@ export function recommendPaths(binds: BindMount[], o: { app: string; target: str
   const roots = [...byRoot.entries()]
     .map(([root, ls]) => ({ root, ls, apps: [...new Set(ls.map((l) => l.app))] }))
     .sort((a, b) => b.apps.length - a.apps.length || b.ls.length - a.ls.length || a.root.localeCompare(b.root))
-  const best = roots[0]
+  const best = o.ownFolderOnly ? undefined : roots[0]
   if (best) {
     const same = best.ls.filter((l) => l.target === target)
     const suffix = same.length ? mostCommon(same.map((l) => l.suffix)) : '/' + cleanSeg(last(target))

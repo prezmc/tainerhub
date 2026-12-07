@@ -19,7 +19,7 @@ import (
 // reading env files, so their paths are still there to check, and refuses
 // bind sources that are symlinks leading out of the stack's folder.
 func (cr composeRunner) checkRestricted(ctx context.Context, c wire.StackCommand, staging, dir string, out io.Writer) error {
-	if cr.r.Resources == nil {
+	if cr.r.Resources == nil || cr.r.Writable == nil {
 		return errors.New("this agent can't check a power user's stack")
 	}
 	fmt.Fprintln(out, "Checking what a power user's stack may do…")
@@ -31,14 +31,35 @@ func (cr composeRunner) checkRestricted(ctx context.Context, c wire.StackCommand
 		"config", "--format", "json", "--no-env-resolution"); err != nil {
 		return fmt.Errorf("compose file is not valid: %w", err)
 	}
-	owner := func(kind, name string) (string, bool, error) { return cr.r.Resources(ctx, kind, name) }
-	problems := wire.CheckRestricted(resolved.Bytes(), c.Name, dir, owner)
-	problems = append(problems, bindSymlinks(resolved.Bytes(), dir)...)
+	files := make([]string, 0, len(c.Files))
+	for _, f := range c.Files {
+		files = append(files, f.Path)
+	}
+	problems, err := cr.r.restrictedProblems(ctx, resolved.Bytes(), c.Name, dir, files)
+	if err != nil {
+		return err
+	}
 	if len(problems) > 0 {
-		return fmt.Errorf("this stack was saved by a power user, and %s. An admin can approve it by saving it. Found: %s",
-			wire.RestrictedRule, strings.Join(problems, "; "))
+		return fmt.Errorf("this stack can't deploy yet: it was saved by a power user, and %s.\n- %s\nChange the compose file, or ask an admin to approve it by saving it",
+			wire.RestrictedRule, strings.Join(problems, "\n- "))
 	}
 	return nil
+}
+
+// restrictedProblems runs wire.CheckRestricted and the symlink check on a
+// resolved compose file for stack name in dir.
+func (r *StackRunner) restrictedProblems(ctx context.Context, resolved []byte, name, dir string, files []string) ([]string, error) {
+	writable, err := r.Writable(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("couldn't list the folders containers can write: %w", err)
+	}
+	opt := wire.RestrictedOptions{
+		Owner:      func(kind, n string) (string, bool, error) { return r.Resources(ctx, kind, n) },
+		StackFiles: files,
+		Writable:   writable,
+	}
+	problems := wire.CheckRestricted(resolved, name, dir, opt)
+	return append(problems, bindSymlinks(resolved, dir)...), nil
 }
 
 // bindSymlinks lists bind sources inside dir that exist and lead out of it

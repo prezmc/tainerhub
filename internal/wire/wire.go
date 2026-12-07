@@ -1041,6 +1041,10 @@ type StackPreflight struct {
 	// runtime or CDI devices are set up).
 	GPURuntime bool   `json:"gpu_runtime"`
 	Arch       string `json:"arch"` // the host's, as Docker names platforms (amd64, arm64, arm/v7)
+	// PowerUserChecked: the agent checked the file against the rules for
+	// power users' stacks (CheckRestricted); PowerUser lists what breaks them.
+	PowerUserChecked bool     `json:"power_user_checked,omitempty"`
+	PowerUser        []string `json:"power_user,omitempty"`
 }
 
 type PreflightService struct {

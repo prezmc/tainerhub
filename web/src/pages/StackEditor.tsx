@@ -249,7 +249,7 @@ export function NewStackPage() {
             <Lock className="mr-1 inline size-3" />
             {admin
               ? "A compose file can mount the host's disks or run privileged containers, so only admins edit stacks freely. Power users and operators edit the stacks they created, and their deploys are checked."
-              : "You manage the stacks you create. Deploys are checked: no privileged containers, host folders (beyond read-only files in the stack's folder), Docker socket, host networking or other stacks' volumes. Use named volumes for data."}
+              : "You manage the stacks you create. Deploys are checked: no privileged containers, folders outside the stack's own folder, Docker socket, host networking or other stacks' volumes. Keep data in folders such as ./config, or in named volumes."}
           </p>
         </div>
       </form>
@@ -481,7 +481,7 @@ function RestrictedNote({ admin, owner }: { admin: boolean; owner?: string }) {
       <ShieldCheck className="mt-0.5 size-4 shrink-0 text-cyan-300" />
       <p>
         Saved by {owner ? <strong className="text-white">{owner}</strong> : 'someone below admin'}, so deploys are checked: no privileged containers, extra capabilities, host networking or devices,
-        Docker socket or host folders (only read-only files from the stack's own folder), and no volumes or networks from other stacks. Use named volumes for data.
+        Docker socket or folders outside the stack's own folder, and no volumes or networks from other stacks. Keep data in folders inside it, such as ./config, or in named volumes.
         {admin && ' Saving it as an admin approves what it does and lifts the check.'}
       </p>
     </Card>

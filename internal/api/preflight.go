@@ -483,7 +483,7 @@ func (s *Server) checkPreflight(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	rep, err := s.preflight(r.Context(), h, stacks, in)
+	rep, err := s.preflight(r.Context(), h, stacks, in, ownerOnly(r))
 	if errors.Is(err, registry.ErrOffline) {
 		jsonErr(w, http.StatusServiceUnavailable, h.Name+" is offline")
 		return
@@ -495,7 +495,7 @@ func (s *Server) checkPreflight(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, rep)
 }
 
-func (s *Server) preflight(ctx context.Context, h store.Host, stacks []store.Stack, in preflightInput) (preflightReport, error) {
+func (s *Server) preflight(ctx context.Context, h store.Host, stacks []store.Stack, in preflightInput, restricted bool) (preflightReport, error) {
 	a := s.Reg.Get(h.ID)
 	if a == nil {
 		return preflightReport{}, registry.ErrOffline
@@ -513,7 +513,11 @@ func (s *Server) preflight(ctx context.Context, h store.Host, stacks []store.Sta
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return preflightReport{}, fmt.Errorf("unreadable answer: %w", err)
 		}
-		return preflightFromPreview(p, ph, in.Name), nil
+		rep := preflightFromPreview(p, ph, in.Name)
+		if restricted && p.ConfigError == "" {
+			rep.add("power-user", levelBlock, h.Name+"'s agent is too old for power users' stacks", "Ask an admin to update the TainerHub agent on "+h.Name+".")
+		}
+		return rep, nil
 	}
 	raw, err := a.Operate(ctx, wire.Operation{Kind: wire.OpStackPreflight, Target: in.Name, Files: files})
 	if err != nil {
@@ -523,7 +527,27 @@ func (s *Server) preflight(ctx context.Context, h store.Host, stacks []store.Sta
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return preflightReport{}, fmt.Errorf("unreadable answer: %w", err)
 	}
-	return buildPreflightReport(p, ph, in.Name), nil
+	rep := buildPreflightReport(p, ph, in.Name)
+	if restricted && p.ConfigError == "" {
+		addPowerUser(&rep, p, h.Name)
+	}
+	return rep, nil
+}
+
+// addPowerUser adds what the agent found against the rules for power users'
+// stacks (wire.CheckRestricted) to a preflight report.
+func addPowerUser(rep *preflightReport, p wire.StackPreflight, host string) {
+	switch {
+	case !p.PowerUserChecked:
+		rep.add("power-user", levelBlock, host+"'s agent is too old for power users' stacks", "Ask an admin to update the TainerHub agent on "+host+".")
+	case len(p.PowerUser) == 0:
+		rep.add("power-user", levelOK, "Fits what your role's stacks may do", "")
+	default:
+		for _, problem := range p.PowerUser {
+			rep.add("power-user", levelBlock, "Not allowed for your role: "+problem,
+				"Your role's stacks can use named volumes and folders inside the stack's own folder (such as ./config), but nothing that reaches the rest of the host. An admin can deploy it for you.")
+		}
+	}
 }
 
 // hostFolders answers GET /api/hosts/{id}/folders: where TainerHub keeps

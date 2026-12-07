@@ -896,12 +896,13 @@ A compose file can mount the host's disks or run privileged containers, which is
 
 - runs privileged, adds capabilities beyond Docker's defaults, or turns off seccomp or AppArmor;
 - uses the host's network, PID, IPC, UTS or user namespace, joins another container's network, or maps devices;
-- mounts the Docker socket, or any folder on the host other than read-only files in the stack's own folder (`./config:/etc/app:ro` is fine; data goes in named volumes);
+- mounts the Docker socket, or any folder outside the stack's own folder (`./config:/config` and `./app.conf:/etc/app.conf:ro` are fine, and so are named volumes);
+- mounts the whole stack folder writable, or puts anything the host reads inside a folder a container can write: another bind mount, a stack file, an env file, a secret or a Dockerfile (give each app its own folder, such as `./config` and `./media`);
 - uses volumes or networks of other stacks (external ones, or ones named after another project), or volume drivers and options that mount host folders;
 - reads env files, secrets or labels from outside the stack's folder, or builds from outside it, with host networking or with the agent's SSH keys;
 - uses a compose setting TainerHub doesn't know yet.
 
-The stack's page says when a stack is checked like this. An admin who saves the stack approves what it does: the check no longer applies, until a power user saves it again. Hosts need an agent from this version or newer to deploy a power user's stack; older agents refuse it.
+On **New container** and **New stack** the check runs before you deploy, and anything it would refuse is listed with the other problems. The stack's page says when a stack is checked like this. An admin who saves the stack approves what it does: the check no longer applies, until a power user saves it again. Hosts need an agent from this version or newer to deploy a power user's stack; older agents refuse it.
 
 ### Limiting a user to some hosts
 

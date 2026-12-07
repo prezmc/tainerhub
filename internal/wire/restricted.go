@@ -21,7 +21,7 @@ import (
 // compose option can't open a hole until someone has looked at it.
 
 // RestrictedRule is a short summary of the rules, for error messages and docs.
-const RestrictedRule = "power users' stacks can't run privileged, add capabilities, use host namespaces or devices, mount the Docker socket or host folders (only read-only files from the stack's own folder), or use volumes and networks of other stacks"
+const RestrictedRule = "power users' stacks can't run privileged, add capabilities, use host namespaces or devices, mount the Docker socket or folders outside the stack's own folder, or use volumes and networks of other stacks"
 
 // ResourceOwner looks up a Docker volume or network ("volume" or
 // "network") by name: exists is false if there is none; project is its
@@ -63,17 +63,35 @@ var checkedServiceKeys = map[string]bool{
 	"pre_stop": true, "isolation": true,
 }
 
+// RestrictedOptions is what the agent knows beyond the compose file.
+type RestrictedOptions struct {
+	// Owner, if not nil, checks that the volumes and networks the stack
+	// would use are new or already this project's.
+	Owner ResourceOwner
+	// StackFiles are the stack's extra files, relative to its folder.
+	StackFiles []string
+	// Writable maps host folders that running containers can write (their
+	// read-write bind mounts) to a container's name.
+	Writable map[string]string
+}
+
 // CheckRestricted checks a resolved compose project (`compose config
 // --format json --no-env-resolution`) for project, whose folder is dir,
-// against the rules for power users' stacks. owner, if not nil, checks that
-// the volumes and networks it would use are new or already this project's.
-// It returns every problem found (nil: it may deploy).
-func CheckRestricted(resolved []byte, project, dir string, owner ResourceOwner) []string {
+// against the rules for power users' stacks. It returns every problem found
+// (nil: it may deploy).
+//
+// Writable bind mounts are allowed inside the stack's folder, but nothing
+// the host reads by path may sit inside one: a container can replace any
+// folder below its mount with a symlink, and Docker (or compose, or the
+// agent) would follow it to anywhere on the host the next time it mounts or
+// reads that path. Container's mount roots themselves are safe: a container
+// can't replace the folder it has mounted.
+func CheckRestricted(resolved []byte, project, dir string, opt RestrictedOptions) []string {
 	var cfg map[string]json.RawMessage
 	if err := json.Unmarshal(resolved, &cfg); err != nil {
 		return []string{"couldn't read the resolved compose file: " + err.Error()}
 	}
-	c := restrictedCheck{project: project, dir: filepath.Clean(dir), owner: owner}
+	c := restrictedCheck{project: project, dir: filepath.Clean(dir), owner: opt.Owner}
 	for k := range cfg {
 		switch {
 		case k == "name", k == "services", k == "volumes", k == "networks", k == "secrets", k == "configs", strings.HasPrefix(k, "x-"):
@@ -95,6 +113,7 @@ func CheckRestricted(resolved []byte, project, dir string, owner ResourceOwner) 
 	c.topNetworks(cfg["networks"])
 	c.topFiles("secrets", cfg["secrets"])
 	c.topFiles("configs", cfg["configs"])
+	c.overlaps(opt)
 	return c.problems
 }
 
@@ -102,6 +121,84 @@ type restrictedCheck struct {
 	project, dir string
 	owner        ResourceOwner
 	problems     []string
+	// binds and files are paths in the stack's folder that something
+	// other than a container follows: bind sources (Docker, at every
+	// start) and files compose or Docker read (env and label files,
+	// secrets, configs, build contexts and Dockerfiles).
+	binds, files []pathUse
+	// zones are folders in the stack's folder that a container can write.
+	zones []pathUse
+}
+
+// pathUse is an absolute path and what uses it, for messages.
+type pathUse struct{ path, what string }
+
+// abs makes a compose path absolute (relative ones are to the stack's folder).
+func (c *restrictedCheck) abs(p string) string {
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(c.dir, p)
+	}
+	return filepath.Clean(p)
+}
+
+// show writes a path in the stack's folder as ./rel.
+func (c *restrictedCheck) show(p string) string {
+	if rel, err := filepath.Rel(c.dir, p); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		if rel == "." {
+			return "the stack's folder"
+		}
+		return "./" + filepath.ToSlash(rel)
+	}
+	return p
+}
+
+// within reports whether p is strictly inside folder.
+func within(p, folder string) bool {
+	return strings.HasPrefix(p, folder+string(filepath.Separator))
+}
+
+// tainerHubFile reports whether rel (relative to the stack's folder) is or
+// is under a file TainerHub itself writes there: the compose file, .env and
+// its .tainerhub-* files. A container that can write them could change what
+// the next start runs without the check seeing it.
+func tainerHubFile(rel string) bool {
+	first := strings.SplitN(filepath.ToSlash(rel), "/", 2)[0]
+	return first == "compose.yaml" || first == ".env" || strings.HasPrefix(first, ".tainerhub")
+}
+
+// overlaps refuses paths the host follows that sit inside a folder a
+// container can write: this stack's writable binds, and those of containers
+// already running (an old container keeps writing until it is replaced).
+func (c *restrictedCheck) overlaps(opt RestrictedOptions) {
+	zones := append([]pathUse(nil), c.zones...)
+	running := make([]string, 0, len(opt.Writable))
+	for src := range opt.Writable {
+		running = append(running, src)
+	}
+	sort.Strings(running)
+	for _, src := range running {
+		if p := filepath.Clean(src); c.inDir(p) {
+			zones = append(zones, pathUse{p, "container " + opt.Writable[src]})
+		}
+	}
+	files := append([]pathUse(nil), c.files...)
+	for _, f := range opt.StackFiles {
+		files = append(files, pathUse{c.abs(filepath.FromSlash(f)), "stack file"})
+	}
+	for _, z := range zones {
+		for _, b := range c.binds {
+			if within(b.path, z.path) {
+				c.bad("%s: bind mount %s is inside %s, which %s can write. Mount %s itself, or move it out of that folder",
+					b.what, c.show(b.path), c.show(z.path), z.what, c.show(z.path))
+			}
+		}
+		for _, f := range files {
+			if f.path == z.path || within(f.path, z.path) {
+				c.bad("%s %s is inside %s, which %s can write. Move it out of that folder",
+					f.what, c.show(f.path), c.show(z.path), z.what)
+			}
+		}
+	}
 }
 
 func (c *restrictedCheck) bad(format string, args ...any) {
@@ -228,12 +325,16 @@ func (c *restrictedCheck) service(name string, svc map[string]json.RawMessage, a
 			for _, f := range files {
 				if !c.inDir(f.Path) {
 					c.bad("%s: env_file %s is outside the stack's folder", where, f.Path)
+				} else {
+					c.files = append(c.files, pathUse{c.abs(f.Path), where + ": env_file"})
 				}
 			}
 		case "label_file":
 			for _, f := range strList(v) {
 				if !c.inDir(f) {
 					c.bad("%s: label_file %s is outside the stack's folder", where, f)
+				} else {
+					c.files = append(c.files, pathUse{c.abs(f), where + ": label_file"})
 				}
 			}
 		case "post_start", "pre_stop":
@@ -260,6 +361,7 @@ func (c *restrictedCheck) service(name string, svc map[string]json.RawMessage, a
 }
 
 func (c *restrictedCheck) mounts(where string, raw json.RawMessage) {
+	// where is "service <name>"
 	var ms []struct {
 		Type     string `json:"type"`
 		Source   string `json:"source"`
@@ -271,13 +373,20 @@ func (c *restrictedCheck) mounts(where string, raw json.RawMessage) {
 		switch m.Type {
 		case "volume", "tmpfs", "image":
 		case "bind":
+			src := c.abs(m.Source)
+			rel, _ := filepath.Rel(c.dir, src)
 			switch {
 			case !c.inDir(m.Source):
-				c.bad("%s: bind mount %s is outside the stack's folder (use a named volume)", where, m.Source)
-			case !m.ReadOnly:
-				// A writable folder on the host lets a container plant
-				// symlinks that a later deploy's binds would follow.
-				c.bad("%s: bind mount %s must be read-only (add :ro, or use a named volume for data)", where, m.Source)
+				c.bad("%s: bind mount %s is outside the stack's folder. Use a folder inside it, such as ./data, or a named volume", where, m.Source)
+			case m.ReadOnly:
+				c.binds = append(c.binds, pathUse{src, where})
+			case rel == ".":
+				c.bad("%s: the whole stack folder can't be mounted writable (it holds the compose file). Mount a folder inside it, such as ./data", where)
+			case tainerHubFile(rel):
+				c.bad("%s: %s is TainerHub's own file and can't be mounted writable", where, c.show(src))
+			default:
+				c.binds = append(c.binds, pathUse{src, where})
+				c.zones = append(c.zones, pathUse{src, where})
 			}
 		default:
 			c.bad("%s: %s mounts aren't allowed", where, m.Type)
@@ -290,6 +399,15 @@ func (c *restrictedCheck) build(where string, raw json.RawMessage) {
 	if json.Unmarshal(raw, &b) != nil {
 		c.bad("%s: build isn't readable", where)
 		return
+	}
+	if ctx := str(b["context"]); ctx != "" && !strings.Contains(ctx, "://") && !strings.HasPrefix(ctx, "git@") && c.inDir(ctx) {
+		c.files = append(c.files, pathUse{c.abs(ctx), where + ": build context"})
+		if f := str(b["dockerfile"]); f != "" {
+			if !filepath.IsAbs(f) {
+				f = filepath.Join(c.abs(ctx), f)
+			}
+			c.files = append(c.files, pathUse{filepath.Clean(f), where + ": dockerfile"})
+		}
 	}
 	for k, v := range b {
 		switch k {
@@ -403,6 +521,8 @@ func (c *restrictedCheck) topFiles(kind string, raw json.RawMessage) {
 			c.bad("%s: environment isn't allowed", where)
 		case !empty(f["file"]) && !c.inDir(str(f["file"])):
 			c.bad("%s: file %s is outside the stack's folder", where, str(f["file"]))
+		case !empty(f["file"]):
+			c.files = append(c.files, pathUse{c.abs(str(f["file"])), where + ": file"})
 		}
 	}
 }

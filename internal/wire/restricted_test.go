@@ -10,7 +10,7 @@ const dir = "/opt/tainerhub/stacks/demo"
 
 func check(t *testing.T, resolved string, owner ResourceOwner) []string {
 	t.Helper()
-	return CheckRestricted([]byte(resolved), "demo", dir, owner)
+	return CheckRestricted([]byte(resolved), "demo", dir, RestrictedOptions{Owner: owner})
 }
 
 func TestRestrictedAllowsOrdinaryStack(t *testing.T) {
@@ -61,7 +61,11 @@ func TestRestrictedRefusesEscalation(t *testing.T) {
 		"host root":      {`{"services":{"a":{"image":"x","volumes":[{"type":"bind","source":"/","target":"/host","read_only":true}]}}}`, "outside"},
 		"dotdot":         {`{"services":{"a":{"image":"x","volumes":[{"type":"bind","source":"/opt/tainerhub/stacks/demo/../other","target":"/o","read_only":true}]}}}`, "outside"},
 		"sibling prefix": {`{"services":{"a":{"image":"x","volumes":[{"type":"bind","source":"/opt/tainerhub/stacks/demo2","target":"/o","read_only":true}]}}}`, "outside"},
-		"writable bind":  {`{"services":{"a":{"image":"x","volumes":[{"type":"bind","source":"/opt/tainerhub/stacks/demo/data","target":"/d"}]}}}`, "read-only"},
+		"writable root":  {`{"services":{"a":{"image":"x","volumes":[{"type":"bind","source":"/opt/tainerhub/stacks/demo","target":"/d"}]}}}`, "whole stack folder"},
+		"writable env":   {`{"services":{"a":{"image":"x","volumes":[{"type":"bind","source":"/opt/tainerhub/stacks/demo/.env","target":"/d"}]}}}`, "TainerHub's own file"},
+		"writable cfile": {`{"services":{"a":{"image":"x","volumes":[{"type":"bind","source":"/opt/tainerhub/stacks/demo/compose.yaml","target":"/d"}]}}}`, "TainerHub's own file"},
+		"writable thub":  {`{"services":{"a":{"image":"x","volumes":[{"type":"bind","source":"/opt/tainerhub/stacks/demo/.tainerhub-staging/x","target":"/d"}]}}}`, "TainerHub's own file"},
+		"writable out":   {`{"services":{"a":{"image":"x","volumes":[{"type":"bind","source":"/srv/media","target":"/d"}]}}}`, "outside"},
 		"api socket":     {`{"services":{"a":{"image":"x","use_api_socket":true}}}`, "use_api_socket"},
 		"host network":   {`{"services":{"a":{"image":"x","network_mode":"host"}}}`, "network_mode host"},
 		"container net":  {`{"services":{"a":{"image":"x","network_mode":"container:hub"}}}`, "network_mode container:hub"},
@@ -129,5 +133,65 @@ func TestRestrictedOtherProjectsResources(t *testing.T) {
 func TestRestrictedBadJSON(t *testing.T) {
 	if p := check(t, "not json", nil); len(p) != 1 {
 		t.Fatalf("got %v", p)
+	}
+}
+
+// bind is a bind mount in the stack's folder,, read-write unless ro.
+func bind(src, target string, ro bool) string {
+	return `{"type":"bind","source":"/opt/tainerhub/stacks/demo/` + src + `","target":"` + target + `","read_only":` + map[bool]string{true: "true", false: "false"}[ro] + `}`
+}
+
+func TestRestrictedWritableFolders(t *testing.T) {
+	// The usual layout: each app writes its own folder in the stack.
+	ok := `{"services":{
+	  "app": {"image":"x","volumes":[` + bind("config", "/config", false) + `,` + bind("media", "/media", false) + `,` + bind("app.conf", "/etc/app.conf", true) + `]},
+	  "web": {"image":"x","volumes":[` + bind("config", "/srv", true) + `,` + bind(".", "/stack", true) + `]},
+	  "same": {"image":"x","volumes":[` + bind("media", "/media", false) + `]}
+	}}`
+	opt := RestrictedOptions{StackFiles: []string{"app.conf", "extra/nginx.conf"}, Writable: map[string]string{dir + "/config": "demo-app-1", "/srv/other": "elsewhere"}}
+	if p := CheckRestricted([]byte(ok), "demo", dir, opt); len(p) != 0 {
+		t.Fatalf("writable folders refused: %v", p)
+	}
+
+	cases := map[string]struct {
+		json string
+		opt  RestrictedOptions
+		want string
+	}{
+		"bind inside writable": {
+			`{"services":{"a":{"image":"x","volumes":[` + bind("data", "/data", false) + `]},"b":{"image":"x","volumes":[` + bind("data/x", "/x", true) + `]}}}`,
+			RestrictedOptions{}, "bind mount ./data/x is inside ./data, which service a can write",
+		},
+		"nested writable": {
+			`{"services":{"a":{"image":"x","volumes":[` + bind("data", "/data", false) + `,` + bind("data/sub", "/sub", false) + `]}}}`,
+			RestrictedOptions{}, "./data/sub is inside ./data",
+		},
+		"inside a running container's folder": {
+			// The old container still writes ./data until the new one replaces it.
+			`{"services":{"a":{"image":"x","volumes":[` + bind("data/x", "/x", true) + `]}}}`,
+			RestrictedOptions{Writable: map[string]string{dir + "/data": "demo-old-1"}}, "container demo-old-1 can write",
+		},
+		"stack file inside writable": {
+			`{"services":{"a":{"image":"x","volumes":[` + bind("config", "/config", false) + `]}}}`,
+			RestrictedOptions{StackFiles: []string{"config/app.yml"}}, "stack file ./config/app.yml is inside ./config",
+		},
+		"env_file inside writable": {
+			`{"services":{"a":{"image":"x","env_file":[{"path":"/opt/tainerhub/stacks/demo/data/app.env"}],"volumes":[` + bind("data", "/data", false) + `]}}}`,
+			RestrictedOptions{}, "env_file ./data/app.env is inside ./data",
+		},
+		"secret inside writable": {
+			`{"services":{"a":{"image":"x","volumes":[` + bind("data", "/data", false) + `]}},"secrets":{"s":{"name":"demo_s","file":"/opt/tainerhub/stacks/demo/data/s"}}}`,
+			RestrictedOptions{}, "secret s: file ./data/s is inside ./data",
+		},
+		"dockerfile inside writable": {
+			`{"services":{"a":{"build":{"context":"/opt/tainerhub/stacks/demo","dockerfile":"data/Dockerfile"},"volumes":[` + bind("data", "/data", false) + `]}}}`,
+			RestrictedOptions{}, "dockerfile ./data/Dockerfile is inside ./data",
+		},
+	}
+	for name, tc := range cases {
+		p := CheckRestricted([]byte(tc.json), "demo", dir, tc.opt)
+		if len(p) == 0 || !strings.Contains(strings.Join(p, "; "), tc.want) {
+			t.Errorf("%s: problems %v, want one mentioning %q", name, p, tc.want)
+		}
 	}
 }

@@ -53,6 +53,10 @@ type StackRunner struct {
 	// belongs to, for the checks on power users' stacks (see
 	// wire.CheckRestricted). Without it those stacks are refused.
 	Resources func(ctx context.Context, kind, name string) (project string, exists bool, err error)
+	// Writable, if set, lists the host folders running containers can
+	// write (read-write bind mounts), each with a container's name. The
+	// checks on power users' stacks need it too.
+	Writable func(ctx context.Context) (map[string]string, error)
 
 	mu    sync.Mutex
 	busy  map[string]bool
@@ -62,7 +66,7 @@ type StackRunner struct {
 // Probe checks the compose binary and the stacks folder. The result is sent
 // to the hub in Hello so the UI can explain what is missing.
 func (r *StackRunner) Probe(ctx context.Context) wire.StackSupport {
-	sup := wire.StackSupport{Dir: r.Dir, Files: true, Rollback: r.Images != nil, Preflight: true, Restricted: r.Resources != nil}
+	sup := wire.StackSupport{Dir: r.Dir, Files: true, Rollback: r.Images != nil, Preflight: true, Restricted: r.Resources != nil && r.Writable != nil}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	var out bytes.Buffer

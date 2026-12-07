@@ -48,3 +48,9 @@ test('never the folder of an app that already exists, nor TainerHub’s own stac
   // /srv/appdata/prowlarr is in use by the running prowlarr, so only the stack folder is left
   assert.deepEqual(recs.map((r) => r.kind), ['stack'])
 })
+
+test('users whose stacks only use their own folder get the stack folder only', () => {
+  const binds = [b('sonarr', 'linuxserver/sonarr', '/srv/appdata/sonarr/config', '/config'), b('radarr', 'linuxserver/radarr', '/srv/appdata/radarr/config', '/config')]
+  const recs = recommendPaths(binds, { app: 'prowlarr', target: '/config', ownFolderOnly: true })
+  assert.deepEqual(recs.map((r) => [r.kind, r.value]), [['stack', './config']])
+})

@@ -229,3 +229,21 @@ func TestPreflightPortsOnSharedNetwork(t *testing.T) {
 		t.Errorf("gluetun's port is checked as usual: %+v", it)
 	}
 }
+
+func TestPreflightPowerUser(t *testing.T) {
+	var rep preflightReport
+	addPowerUser(&rep, wire.StackPreflight{}, "box")
+	if !rep.Blocked || !strings.Contains(rep.Items[0].Title, "too old") {
+		t.Fatalf("an agent that didn't check must block: %+v", rep)
+	}
+	rep = preflightReport{}
+	addPowerUser(&rep, wire.StackPreflight{PowerUserChecked: true}, "box")
+	if rep.Blocked || rep.Items[0].Level != levelOK {
+		t.Fatalf("a clean check must pass: %+v", rep)
+	}
+	rep = preflightReport{}
+	addPowerUser(&rep, wire.StackPreflight{PowerUserChecked: true, PowerUser: []string{"service a: privileged isn't allowed", "service b: x"}}, "box")
+	if !rep.Blocked || len(rep.Items) != 2 || !strings.Contains(rep.Items[0].Title, "privileged") {
+		t.Fatalf("each problem must block: %+v", rep)
+	}
+}
