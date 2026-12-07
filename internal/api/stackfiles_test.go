@@ -3,15 +3,11 @@ package api
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"io"
-	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 
-	"github.com/prezmc/tainerhub/internal/auth"
 	"github.com/prezmc/tainerhub/internal/store"
 	"github.com/prezmc/tainerhub/internal/wire"
 )
@@ -84,24 +80,14 @@ func TestChangedFilesAndHiding(t *testing.T) {
 	}
 }
 
-// Writing stack files is root on the host: only admins can create or
-// change stacks, so an operator's files never reach the store.
+// Writing stack files is root on the host: below admin, only stacks the
+// caller created can be changed (see owner_test.go for the rest).
 func TestStackWritesAdminOnly(t *testing.T) {
-	user := store.User{ID: "u1", Username: "op", Role: "operator"}
-	s := &Server{
-		Auth:  &auth.Service{},
-		Log:   slog.New(slog.NewTextHandler(io.Discard, nil)),
-		authn: func(*http.Request) (store.User, *auth.TokenInfo, error) { return user, nil, nil },
-	}
-	h := s.Handler()
-	body := `{"hostId":"0b6b7a4e-55a4-4c2e-9d64-1c1f0f2a9b10","name":"web","compose":"services: {}","files":[{"path":"Dockerfile","content":"FROM alpine"}]}`
-	for _, c := range [][2]string{{"POST", "/api/stacks"}, {"PUT", "/api/stacks/0b6b7a4e-55a4-4c2e-9d64-1c1f0f2a9b10"}} {
-		r := httptest.NewRequest(c[0], c[1], strings.NewReader(body))
-		r.Header.Set("X-TainerHub", "1")
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
-		if w.Code != http.StatusForbidden {
-			t.Errorf("%s %s by an operator: %d %s", c[0], c[1], w.Code, w.Body)
-		}
+	x, _ := newOwnerRig(t)
+	x.user = store.User{ID: "u-op", Username: "op", Role: "operator"}
+	body := `{"compose":"services: {}","files":[{"path":"Dockerfile","content":"FROM alpine"}]}`
+	w := x.do("PUT", "/api/stacks/"+stackMine, body)
+	if w.Code != http.StatusForbidden {
+		t.Errorf("PUT another's stack by an operator: %d %s", w.Code, w.Body)
 	}
 }

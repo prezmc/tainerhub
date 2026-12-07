@@ -3,7 +3,8 @@
 // The parser (and the yaml package) load only when the dialog first opens.
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { api } from '../api'
+import { api, can } from '../api'
+import { useMe } from './AppLayout'
 import { recommendPaths, type BindMount, type PathRecommendation } from '../hostpaths'
 import { localTimeZone } from '../recommend'
 import { AlertTriangle, ClipboardPaste, Dices, Info, Layers, LoaderCircle, Server, Wand2, X } from 'lucide-react'
@@ -49,6 +50,8 @@ export function ComposeImportDialog({
   /** Host ports already published on that host ("8080/tcp" -> container). */
   usedPorts: Map<string, string>
 }) {
+  // Below admin, stacks may only use their own folder (see ownership.ts).
+  const admin = can(useMe().user, 'admin')
   const [lib, setLib] = useState<Lib | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [text, setText] = useState('')
@@ -79,17 +82,17 @@ export function ComposeImportDialog({
   const folders = useQuery({
     queryKey: ['host-folders', hostId],
     queryFn: () => api<{ stacksDir: string; binds: BindMount[] }>(`/api/hosts/${hostId}/folders`),
-    enabled: open && needFolders && !!hostId && hostOnline,
+    enabled: open && needFolders && !!hostId && hostOnline && admin,
     staleTime: 60_000,
     retry: false,
   })
-  const folderLookup = needFolders && !!hostId && hostOnline && folders.isPending && folders.fetchStatus !== 'idle'
+  const folderLookup = needFolders && !!hostId && hostOnline && admin && folders.isPending && folders.fetchStatus !== 'idle'
   const recs = useMemo(() => {
     const m: Record<string, PathRecommendation[]> = {}
     for (const ph of first?.placeholders ?? [])
-      if (ph.kind === 'volume') m[ph.id] = recommendPaths(folders.data?.binds ?? [], { app: first!.name, target: ph.target ?? '', stacksDir: folders.data?.stacksDir, host: hostName })
+      if (ph.kind === 'volume') m[ph.id] = recommendPaths(folders.data?.binds ?? [], { app: first!.name, target: ph.target ?? '', stacksDir: folders.data?.stacksDir, host: hostName, ownFolderOnly: !admin })
     return m
-  }, [first, folders.data, hostName])
+  }, [first, folders.data, hostName, admin])
   const edits = useMemo(() => {
     const d: Record<string, string> = {}
     for (const [id, rs] of Object.entries(recs)) if (replacements[id] === undefined && rs[0] && !folderLookup) d[id] = rs[0].value

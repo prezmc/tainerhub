@@ -83,6 +83,8 @@ func main() {
 			CheckMount: docker.CheckSameMount,
 			OwnProject: docker.OwnProject,
 			Images:     docker,
+			Resources:  docker.ResourceProject,
+			Writable:   docker.WritableBinds,
 		},
 		Log: log,
 	}

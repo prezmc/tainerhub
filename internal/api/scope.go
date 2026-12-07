@@ -46,7 +46,8 @@ type route struct {
 	pattern string
 	role    string
 	scope   scope
-	stream  bool // long-lived response: re-checks the session (see streams.go)
+	stream  bool    // long-lived response: re-checks the session (see streams.go)
+	own     ownRule // power users may use it on their own things (see owner.go)
 	fn      http.HandlerFunc
 }
 
@@ -56,6 +57,9 @@ type route struct {
 type access struct {
 	role  string
 	hosts []string
+	// ownerOnly: the caller is below the route's role and was let through
+	// for their own stacks and containers only (see owner.go).
+	ownerOnly bool
 }
 
 type accessKey struct{}

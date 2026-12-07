@@ -726,6 +726,14 @@ type Stack struct {
 	// RolledBackTo is set while the stack runs a rollback: when the rollback
 	// point it went back to was recorded.
 	RolledBackTo *time.Time `json:"rolledBackTo,omitempty"`
+	// OwnerID is the user who created the stack ("" for stacks from before
+	// owners were recorded, or whose creator was removed); OwnerName is
+	// their username. Power users manage only their own stacks.
+	OwnerID   string `json:"ownerId,omitempty"`
+	OwnerName string `json:"ownerName,omitempty"`
+	// Restricted: a power user saved the current contents, so deploys go
+	// through the agent's checks (wire.CheckRestricted).
+	Restricted bool `json:"restricted,omitempty"`
 }
 
 // StackFile is one of a stack's extra files. Content is UTF-8 text.
@@ -735,12 +743,13 @@ type StackFile struct {
 	Executable bool   `json:"executable,omitempty"`
 }
 
-const stackCols = `id::text, host_id::text, name, compose, env, files, created_at, updated_at, updated_by, deployed_at, deployed_hash, rolled_back_to`
+const stackCols = `id::text, host_id::text, name, compose, env, files, created_at, updated_at, updated_by, deployed_at, deployed_hash, rolled_back_to,
+	coalesce(owner_id::text, ''), coalesce((SELECT username FROM users WHERE users.id = stacks.owner_id), ''), restricted`
 
 func scanStack(row pgx.Row) (Stack, error) {
 	var st Stack
 	var files []byte
-	err := row.Scan(&st.ID, &st.HostID, &st.Name, &st.Compose, &st.Env, &files, &st.CreatedAt, &st.UpdatedAt, &st.UpdatedBy, &st.DeployedAt, &st.DeployedHash, &st.RolledBackTo)
+	err := row.Scan(&st.ID, &st.HostID, &st.Name, &st.Compose, &st.Env, &files, &st.CreatedAt, &st.UpdatedAt, &st.UpdatedBy, &st.DeployedAt, &st.DeployedHash, &st.RolledBackTo, &st.OwnerID, &st.OwnerName, &st.Restricted)
 	if err == nil {
 		err = json.Unmarshal(files, &st.Files)
 	}
@@ -783,8 +792,9 @@ func (s *Store) GetStack(ctx context.Context, id string) (Stack, error) {
 // CreateStack returns ErrConflict if the host already has a stack with that name.
 func (s *Store) CreateStack(ctx context.Context, st Stack) (Stack, error) {
 	out, err := scanStack(s.db.QueryRow(ctx,
-		`INSERT INTO stacks (host_id, name, compose, env, files, updated_by) VALUES ($1::uuid, $2, $3, $4, $6::jsonb, $5) RETURNING `+stackCols,
-		st.HostID, st.Name, st.Compose, st.Env, st.UpdatedBy, filesJSON(st.Files)))
+		`INSERT INTO stacks (host_id, name, compose, env, files, updated_by, owner_id, restricted)
+		 VALUES ($1::uuid, $2, $3, $4, $6::jsonb, $5, nullif($7, '')::uuid, $8) RETURNING `+stackCols,
+		st.HostID, st.Name, st.Compose, st.Env, st.UpdatedBy, filesJSON(st.Files), st.OwnerID, st.Restricted))
 	if isUniqueViolation(err) {
 		return Stack{}, ErrConflict
 	}
@@ -796,12 +806,12 @@ var ErrStale = errors.New("stack was changed by someone else")
 
 // UpdateStack saves new contents if the stack still has the updated_at the
 // caller loaded (optimistic locking), so two editors can't silently
-// overwrite each other.
-func (s *Store) UpdateStack(ctx context.Context, id, compose, env string, files []StackFile, by string, loadedAt time.Time) (Stack, error) {
+// overwrite each other. restricted says whether a power user saved it.
+func (s *Store) UpdateStack(ctx context.Context, id, compose, env string, files []StackFile, by string, restricted bool, loadedAt time.Time) (Stack, error) {
 	st, err := scanStack(s.db.QueryRow(ctx,
-		`UPDATE stacks SET compose = $2, env = $3, files = $6::jsonb, updated_by = $4, updated_at = now()
+		`UPDATE stacks SET compose = $2, env = $3, files = $6::jsonb, updated_by = $4, updated_at = now(), restricted = $7
 		 WHERE id = $1::uuid AND date_trunc('milliseconds', updated_at) = date_trunc('milliseconds', $5::timestamptz) RETURNING `+stackCols,
-		id, compose, env, by, loadedAt, filesJSON(files)))
+		id, compose, env, by, loadedAt, filesJSON(files), restricted))
 	if errors.Is(err, ErrNotFound) {
 		if _, gerr := s.GetStack(ctx, id); gerr == nil {
 			return Stack{}, ErrStale

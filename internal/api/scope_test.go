@@ -204,7 +204,7 @@ func TestRouteScopes(t *testing.T) {
 // skip TestRouteScopes: need() and stream() are called only in Handler.
 func TestRoutesOnlyFromTable(t *testing.T) {
 	files, _ := filepath.Glob("*.go")
-	call := regexp.MustCompile(`s\.(need|stream)\(`)
+	call := regexp.MustCompile(`s\.(need|needOwn|stream)\(`)
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
 			continue
@@ -217,7 +217,7 @@ func TestRoutesOnlyFromTable(t *testing.T) {
 		want := 0
 		switch f {
 		case "api.go":
-			want = 2 // the loop in Handler
+			want = 3 // the loop in Handler, and need() is needOwn() without an ownership rule
 		case "streams.go":
 			want = 1 // stream() is need() plus re-checks
 		}

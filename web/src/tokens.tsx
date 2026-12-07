@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, KeySquare, Plus, Trash2 } from 'lucide-react'
-import { api, errorText, needsReauth, roleRank, timeAgo, type Role, type User } from './api'
+import { api, errorText, needsReauth, roleLabel, roleRank, timeAgo, type Role, type User } from './api'
 import { Badge, Button, Card, CopyButton, ErrorNote, IconButton, Input, Modal, useConfirm, useToast } from './ui'
 
 /** An API token's metadata (the token itself is only ever shown once). */
@@ -19,7 +19,7 @@ export interface ApiToken {
   lastUsedIp: string
 }
 
-const ROLES: Role[] = ['viewer', 'operator', 'admin', 'owner']
+const ROLES: Role[] = ['viewer', 'power', 'operator', 'admin', 'owner']
 const EXPIRY = [
   { days: 30, label: '30 days' },
   { days: 90, label: '90 days' },
@@ -128,7 +128,7 @@ export function ApiTokensCard({ user, onReauth }: { user: User; onReauth: () => 
           <select aria-label="Access level" value={role} onChange={(e) => setRole(e.target.value as Role)} className={selectClass}>
             {roles.map((r) => (
               <option key={r} value={r} className="bg-panel">
-                {r}
+                {roleLabel(r)}
               </option>
             ))}
           </select>

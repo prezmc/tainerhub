@@ -105,7 +105,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/logout", s.logout)
 
 	for _, rt := range s.routes() {
-		h := s.need(rt.role, rt.scope, rt.fn)
+		h := s.needOwn(rt.role, rt.scope, rt.own, rt.fn)
 		if rt.stream {
 			h = s.stream(rt.role, rt.scope, rt.fn)
 		}
@@ -127,6 +127,11 @@ func (s *Server) routes() []route {
 	}
 	stream := func(pattern, role string, sc scope, fn http.HandlerFunc) route {
 		return route{pattern: pattern, role: role, scope: sc, fn: fn, stream: true}
+	}
+	// owned lets power users use rt on their own stacks and containers (see owner.go).
+	owned := func(o ownRule, rt route) route {
+		rt.own = o
+		return rt
 	}
 	out := []route{
 		// any signed-in user: their own account
@@ -163,15 +168,15 @@ func (s *Server) routes() []route {
 		rt("POST /api/incidents/{iid}/dismiss", "admin", scopeFiltered, s.dismissIncident),
 
 		// operators
-		rt("POST /api/hosts/{id}/containers/{cid}/{action}", "operator", scopeHost, s.containerAction),
+		owned(mineContainer, rt("POST /api/hosts/{id}/containers/{cid}/{action}", "operator", scopeHost, s.containerAction)),
 		rt("POST /api/hosts/{id}/images/pull", "operator", scopeHost, s.pullImage),
 		// image updates: check now, and pull & recreate one container
 		rt("POST /api/hosts/{id}/check-updates", "operator", scopeHost, func(w http.ResponseWriter, r *http.Request) {
 			s.runOp(w, r, wire.Operation{Kind: wire.OpImagesCheckUpdates}, "images")
 		}),
 		// Update one container on its own, in a stack or not (see recreate.go).
-		rt("GET /api/hosts/{id}/containers/{cid}/recreate", "operator", scopeHost, s.recreatePreview),
-		rt("POST /api/hosts/{id}/containers/{cid}/recreate", "operator", scopeHost, s.recreate),
+		owned(mineContainer, rt("GET /api/hosts/{id}/containers/{cid}/recreate", "operator", scopeHost, s.recreatePreview)),
+		owned(mineContainer, rt("POST /api/hosts/{id}/containers/{cid}/recreate", "operator", scopeHost, s.recreate)),
 		rt("DELETE /api/hosts/{id}/images/{rid}", "operator", scopeHost, s.removeResource(wire.OpImageRemove)),
 		rt("DELETE /api/hosts/{id}/networks/{rid}", "operator", scopeHost, s.removeResource(wire.OpNetworkRemove)),
 		rt("POST /api/hosts/{id}/images/prune", "operator", scopeHost, s.prune(wire.OpImagesPrune)),
@@ -196,11 +201,11 @@ func (s *Server) routes() []route {
 		rt("POST /api/hosts/{id}/share-tools", "admin", scopeHost, s.installShareTools),
 		rt("POST /api/hosts/{id}/containers/{cid}/remove-with-volumes", "admin", scopeHost, s.removeWithVolumes),
 		// stack lifecycle on definitions an admin has saved
-		rt("POST /api/stacks/{sid}/{action}", "operator", scopeStack, s.stackAction),
+		owned(mineStack, rt("POST /api/stacks/{sid}/{action}", "operator", scopeStack, s.stackAction)),
 		rt("GET /api/stacks/{sid}/rollback", "viewer", scopeStack, s.getRollback),
-		rt("POST /api/stacks/{sid}/rollback", "operator", scopeStack, s.rollbackStack),
+		owned(mineStack, rt("POST /api/stacks/{sid}/rollback", "operator", scopeStack, s.rollbackStack)),
 		rt("POST /api/stacks/takeover-check", "admin", scopeFiltered, s.checkTakeover),
-		rt("POST /api/stacks/preflight", "admin", scopeFiltered, s.checkPreflight),
+		owned(mineCreate, rt("POST /api/stacks/preflight", "admin", scopeFiltered, s.checkPreflight)),
 		rt("GET /api/hosts/{id}/folders", "admin", scopeHost, s.hostFolders),
 		rt("GET /api/stacks/takeover-source", "admin", scopeFiltered, s.takeoverSource),
 		// moves need both hosts: the path names the source, the handler checks the target
@@ -212,12 +217,12 @@ func (s *Server) routes() []route {
 		rt("POST /api/hosts/{id}/containers/{cid}/move", "admin", scopeHost, s.startContainerMove),
 		rt("GET /api/container-moves", "admin", scopeFiltered, s.containerMoves),
 		// writing a compose file is root on the host: admins only (see stacks.go)
-		rt("POST /api/stacks", "admin", scopeFiltered, s.createStack),
+		owned(mineCreate, rt("POST /api/stacks", "admin", scopeFiltered, s.createStack)),
 		// Docker Hub lookups for the "New container" page (which creates a stack)
-		rt("GET /api/dockerhub/search", "admin", scopeAny, s.hubSearch),
-		rt("GET /api/dockerhub/tags", "admin", scopeAny, s.hubTags),
-		rt("PUT /api/stacks/{sid}", "admin", scopeStack, s.updateStack),
-		rt("DELETE /api/stacks/{sid}", "admin", scopeStack, s.deleteStack),
+		owned(mineCreate, rt("GET /api/dockerhub/search", "admin", scopeAny, s.hubSearch)),
+		owned(mineCreate, rt("GET /api/dockerhub/tags", "admin", scopeAny, s.hubTags)),
+		owned(mineStack, rt("PUT /api/stacks/{sid}", "admin", scopeStack, s.updateStack)),
+		owned(mineStack, rt("DELETE /api/stacks/{sid}", "admin", scopeStack, s.deleteStack)),
 
 		// admins
 		rt("POST /api/hosts", "admin", scopeHub, s.createHost),
@@ -395,6 +400,13 @@ func localOnlyHost(host string) bool {
 // need authenticates the caller, checks their role, then the route's host
 // scope (see scope.go), before running fn.
 func (s *Server) need(role string, sc scope, fn http.HandlerFunc) http.Handler {
+	return s.needOwn(role, sc, mineNone, fn)
+}
+
+// needOwn is need for a route with an ownership rule: callers below role
+// but at least "power" may use it on their own stacks and containers.
+func (s *Server) needOwn(role string, sc scope, own ownRule, fn http.HandlerFunc) http.Handler {
+	min := route{role: role, own: own}.minRole()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		authn := s.authn
 		if authn == nil {
@@ -412,17 +424,24 @@ func (s *Server) need(role string, sc scope, fn http.HandlerFunc) http.Handler {
 			jsonErr(w, http.StatusUnauthorized, "not signed in")
 			return
 		}
-		if roleRank[u.Role] < roleRank[role] {
+		if roleRank[u.Role] < roleRank[min] {
 			jsonErr(w, http.StatusForbidden, "your role can't do that")
 			return
 		}
+		acc := &access{role: role}
+		if roleRank[u.Role] < roleRank[role] {
+			acc.role, acc.ownerOnly = min, true
+		}
 		ctx := context.WithValue(r.Context(), ctxKey{}, u)
-		ctx = context.WithValue(ctx, accessKey{}, &access{role: role})
+		ctx = context.WithValue(ctx, accessKey{}, acc)
 		if tok != nil {
 			ctx = auth.WithToken(ctx, tok)
 		}
 		r, ok := s.authorize(w, r.WithContext(ctx), sc)
 		if !ok {
+			return
+		}
+		if acc.ownerOnly && !s.checkOwner(w, r, own) {
 			return
 		}
 		fn(w, r)

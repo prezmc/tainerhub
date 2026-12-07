@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { getRouteApi, Link, useBlocker, useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowDownToLine, ArrowLeft, Download, FileCode, FilePlus, FileText, Hammer, Lock, Pencil, Play, RefreshCw, RotateCw, Save, ScrollText, Square, Terminal, Trash2, Undo2 } from 'lucide-react'
+import { ArrowDownToLine, ArrowLeft, Download, FileCode, FilePlus, FileText, Hammer, Lock, Pencil, Play, RefreshCw, RotateCw, Save, ScrollText, ShieldCheck, Square, Terminal, Trash2, Undo2 } from 'lucide-react'
 import { api, ApiError, can, errorText, stackProblem, timeAgo, type StackAction, type StackDetail, type StackFile, type StackSaveResult, type StackSummary } from '../api'
 import { Badge, Button, Card, ErrorNote, IconButton, Input, Modal, PageHeader, StateBadge, cx, useConfirm, useToast } from '../ui'
 import { useFleet, useOpenDetails, useOpenLogs } from '../fleet'
@@ -17,6 +17,7 @@ import { RollbackButton, RolledBackBanner } from '../rollbackui'
 import { clearStackDraft, peekStackDraft } from '../stackdraft'
 import { PreflightPanel, usePreflight } from '../preflight'
 import { SourceNote, TakeoverPanel, takeoverReady, useTakeoverCheck, useTakeoverSource } from '../takeover'
+import { canEditStack, canRunStack } from '../ownership'
 import { StackShareHelper } from '../sharestack'
 import {
   composeBuilds,
@@ -87,6 +88,7 @@ export function NewStackPage() {
   const openJob = useOpenJob()
   const { hosts } = useFleet()
   const stacks = useStacks()
+  const admin = can(useMe().user, 'admin')
   const adopting = !!search.name
   // A compose file pasted on New container, when it was sent here to run as a stack.
   const [draft] = useState(() => (adopting ? null : peekStackDraft()))
@@ -245,7 +247,9 @@ export function NewStackPage() {
           </Card>
           <p className="px-1 text-xs leading-relaxed text-ink-100/50">
             <Lock className="mr-1 inline size-3" />
-            Only admins can create or edit stacks: a compose file can mount the host's disks or run privileged containers. Operators can deploy, start and stop saved stacks.
+            {admin
+              ? "A compose file can mount the host's disks or run privileged containers, so only admins edit stacks freely. Power users and operators edit the stacks they created, and their deploys are checked."
+              : "You manage the stacks you create. Deploys are checked: no privileged containers, folders outside the stack's own folder, Docker socket, host networking or other stacks' volumes. Keep data in folders such as ./config, or in named volumes."}
           </p>
         </div>
       </form>
@@ -268,7 +272,6 @@ export function StackPage() {
   const { stackId } = getRouteApi('/app/stacks/$stackId').useParams()
   const me = useMe()
   const admin = can(me.user, 'admin')
-  const operator = can(me.user, 'operator')
   const detail = useQuery({ queryKey: ['stack', stackId], queryFn: () => api<StackDetail>(`/api/stacks/${stackId}`), retry: (n, e) => !(e instanceof ApiError && e.status === 404) && n < 2 })
   const stacks = useStacks()
   const { containers, hosts } = useFleet()
@@ -289,6 +292,10 @@ export function StackPage() {
   // the first deploy goes through the takeover check.
   // Containers left by TainerHub's own first deploy that failed aren't one.
   const takeover = (d.takeover ?? true) && !d.stack.deployedAt && s.containers > 0 && s.online
+  // Operators run any stack; power users the ones they created. Admins
+  // edit any stack; power users and operators the ones they created.
+  const operator = canRunStack(me.user, d.stack)
+  const editor = canEditStack(me.user, d.stack) && d.filesVisible
   return (
     <div>
       <BackLink />
@@ -310,19 +317,20 @@ export function StackPage() {
           </span>
         }
       >
-        {operator && stackHost && s.containers > 0 && <CheckUpdatesButton hosts={[stackHost]} summarize={(results) => summarizeStack(s, containers, results)} />}
+        {can(me.user, 'operator') && stackHost && s.containers > 0 && <CheckUpdatesButton hosts={[stackHost]} summarize={(results) => summarizeStack(s, containers, results)} />}
         {operator && <LifecycleButtons d={d} s={s} takeover={takeover} />}
       </PageHeader>
 
       <div className="space-y-6">
         <RolledBackBanner d={d} s={s} operator={operator} />
         {takeover && admin && <TakeoverDeploy d={d} s={s} />}
+        {s.managed && d.stack.restricted && <RestrictedNote admin={admin} owner={d.stack.ownerName} />}
         <StackContainers s={s} />
         {s.managed && d.stack.compose && <StartOrder compose={d.stack.compose} />}
         {admin && s.managed && <AutoUpdateToggle stackId={d.stack.id} hostId={d.stack.hostId} name={d.stack.name} />}
-        {admin ? <FilesEditor d={d} /> : <FilesLocked />}
+        {editor ? <FilesEditor d={d} /> : <FilesLocked />}
         {admin && s.managed && <MoveSection d={d} s={s} />}
-        {admin && <DangerZone s={s} />}
+        {editor && <DangerZone s={s} forget={admin} />}
       </div>
     </div>
   )
@@ -466,11 +474,25 @@ function StackContainers({ s }: { s: StackSummary }) {
   )
 }
 
+/** A stack a power user (or operator) saved: what its deploys may do. */
+function RestrictedNote({ admin, owner }: { admin: boolean; owner?: string }) {
+  return (
+    <Card className="flex items-start gap-3 p-5 text-sm text-ink-100/70">
+      <ShieldCheck className="mt-0.5 size-4 shrink-0 text-cyan-300" />
+      <p>
+        Saved by {owner ? <strong className="text-white">{owner}</strong> : 'someone below admin'}, so deploys are checked: no privileged containers, extra capabilities, host networking or devices,
+        Docker socket or folders outside the stack's own folder, and no volumes or networks from other stacks. Keep data in folders inside it, such as ./config, or in named volumes.
+        {admin && ' Saving it as an admin approves what it does and lifts the check.'}
+      </p>
+    </Card>
+  )
+}
+
 function FilesLocked() {
   return (
     <Card className="flex items-start gap-3 p-5 text-sm text-ink-100/70">
       <Lock className="mt-0.5 size-4 shrink-0 text-ink-100/50" />
-      Only admins can view this stack's compose file, .env and other files, because they often hold passwords and can grant access to the whole host.
+      Only admins and whoever created this stack can view its compose file, .env and other files, because they often hold passwords and can grant access to the whole host.
     </Card>
   )
 }
@@ -598,7 +620,7 @@ function FilesEditor({ d }: { d: StackDetail }) {
   )
 }
 
-function DangerZone({ s }: { s: StackSummary }) {
+function DangerZone({ s, forget }: { s: StackSummary; forget: boolean }) {
   const navigate = useNavigate()
   const qc = useQueryClient()
   const toast = useToast()
@@ -641,11 +663,17 @@ function DangerZone({ s }: { s: StackSummary }) {
             </span>
           </label>
           <Input label={`Type ${s.name} to confirm`} value={confirmName} onChange={(e) => setConfirmName(e.target.value)} autoFocus />
-          {!s.online && <p className="text-xs text-amber-200">{s.hostName} is offline, so only “Remove from TainerHub” is possible. Its containers keep running.</p>}
+          {!s.online && (
+            <p className="text-xs text-amber-200">
+              {forget ? `${s.hostName} is offline, so only “Remove from TainerHub” is possible. Its containers keep running.` : `${s.hostName} is offline: try again once it's back.`}
+            </p>
+          )}
           <div className="flex flex-wrap justify-end gap-2">
-            <Button variant="ghost" loading={del.isPending && del.variables === 'forget'} disabled={confirmName !== s.name || del.isPending} onClick={() => del.mutate('forget')}>
-              Remove from TainerHub only
-            </Button>
+            {forget && (
+              <Button variant="ghost" loading={del.isPending && del.variables === 'forget'} disabled={confirmName !== s.name || del.isPending} onClick={() => del.mutate('forget')}>
+                Remove from TainerHub only
+              </Button>
+            )}
             <Button
               variant="danger"
               icon={Trash2}

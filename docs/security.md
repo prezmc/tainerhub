@@ -75,9 +75,10 @@ An enrolled agent is trusted with its own server, not with the hub. What an agen
 
 ## Users and roles
 
-There are four roles: **owner**, **admin**, **operator** and **viewer**. The full table is in [Features: Users and roles](features.md#roles). In short:
+There are five roles: **owner**, **admin**, **operator**, **power user** and **viewer**. The full table is in [Features: Users and roles](features.md#roles). In short:
 
 - **Viewers** see everything except secrets, and can read logs. They change nothing.
+- **Power users** also create containers and stacks, and manage only the ones they created (see [Power users](#power-users)).
 - **Operators** also start, stop, restart, remove and update containers, run saved stacks, and clean up images and networks.
 - **Admins** also edit stacks, open terminals, delete volumes, create network share volumes, see secrets, move containers and stacks, manage hosts and users, update TainerHub, Docker and the host's OS packages, and read the audit log.
 - **The owner** is the account created at setup. It can also manage admins. Nobody can change or remove it.
@@ -85,6 +86,44 @@ There are four roles: **owner**, **admin**, **operator** and **viewer**. The ful
 Roles are enforced by the hub's API on every request, not just hidden in the UI. Admins can only manage users with a lower role than their own, can't change their own account from the Users page, and can't hand out a role above their own. A role change or removal only applies if the user's role is still the one the admin saw; otherwise it's refused and the admin reloads.
 
 Lowering someone's role or removing them takes effect on their open pages too: see [Open streams are re-checked](#open-streams-are-re-checked).
+
+### Power users
+
+A power user can create stacks and then run, update, edit and delete those stacks and their containers. Everything else on their hosts they see like a viewer. The hub enforces this on every request: each route that power users may use names an ownership rule, and the check runs in one place before the route's own code (`internal/api/owner.go`). A test goes over the whole route table, so every other route still refuses them.
+
+**Ownership.** Each stack records the user who created it. A container is a user's when it belongs to the compose project of a stack they created on that host *and* was deployed from that stack's folder (compose's `working_dir` label), so a container merely labelled with the project's name doesn't count. The request is then sent to the agent with the container's full ID, never a name that might resolve to another container. Stacks from before owners were recorded, projects started outside TainerHub and plain containers have no owner. When a user is removed their stacks lose their owner and keep running.
+
+**Decisions, and why:**
+
+| | Power user | Why |
+| --- | --- | --- |
+| See others' containers and stacks | Read-only, like a viewer | It's what the role ranks above; secrets stay hidden as for viewers. |
+| Logs of their own containers | Yes | Viewers already read every log on their hosts. |
+| Terminal (exec) | No, not even their own | A shell sees everything in the container, and terminals stay admin-only. |
+| Volumes: delete, prune, remove a container with its volumes | No | Deleting a stack with **Also delete its named volumes** removes their own stack's volumes. |
+| Roll back their own stack | Yes | It only goes back to images the stack ran before. |
+| Pull & recreate their own container | Yes | Same settings, newer image. |
+| Move a stack or container to another host | No | Moves copy data and folders between hosts: admin. |
+| Take over a project started outside TainerHub | No | It would make someone else's containers theirs. |
+| Remove a stack from TainerHub only (forget) | No | It would leave containers running with nobody to manage them. |
+| Automatic updates, check for updates, pull or prune images | No | Hub- or host-wide. |
+
+**Stopping a compose file from being root on the host.** A compose file can mount `/`, the Docker socket or run privileged containers. So when someone below admin saves a stack, it's marked *restricted*, and every deploy of it (by anyone, including automatic updates and moves) asks the agent to check it first. The agent resolves the staged files with `docker compose config --format json --no-env-resolution` and refuses, before anything runs:
+
+- `privileged`, capabilities beyond Docker's defaults, `security_opt` other than `no-new-privileges`, `use_api_socket`, `devices` and device cgroup rules, runtimes other than runc and nvidia;
+- host `network_mode` (or another container's), and host `pid`, `ipc`, `uts`, `userns_mode` and `cgroup`, `cgroup_parent`;
+- bind mounts outside the stack's folder, and binds that lead out of it through a symlink;
+- a writable bind of the whole stack folder or of TainerHub's own files in it (`compose.yaml`, `.env`, `.tainerhub-*`);
+- anything the host follows by path inside a folder a container can write: another bind mount, a stack file, an env or label file, a secret or config file, a build context or Dockerfile. A container can swap any folder below its mount for a symlink, and Docker follows bind sources again at every start; the folder it mounted itself can't be swapped from inside. The folders counted as writable are the stack's own writable binds and those of every container running on the host, since an old container keeps writing until the deploy replaces it;
+- external volumes and networks, volume and network names other than compose's own (`<project>_<name>`), names already used by another project, volume drivers and `driver_opts` (the local driver with `o=bind` mounts any folder), network drivers other than bridge;
+- `env_file`, `label_file`, secrets and configs from outside the stack's folder or from the agent's environment, `volumes_from` another container;
+- builds from outside the stack's folder, with host networking, SSH forwarding, entitlements or local cache paths;
+- the reserved labels `com.docker.compose.*` and `tainerhub.*`;
+- any setting it doesn't know (the check is an allowlist).
+
+An admin who saves the stack takes responsibility for it, and the check stops applying until someone below admin saves it again. The hub refuses to deploy a restricted stack to an agent too old to check it. Operators rank above power users, so they can create stacks too; theirs are restricted the same way.
+
+**What's left.** A power user can publish ports, use the host's CPU, memory and disk, pull any image and reach the network like any container. Compose's error messages, shown in the deploy output, could echo a line of a file the agent reads while resolving the stack. Combine the role with [Users limited to some hosts](#users-limited-to-some-hosts) to keep them to the machines they should use.
 
 ### Users limited to some hosts
 
@@ -100,7 +139,7 @@ Secrets often live in places Docker shows freely. For everyone below admin, the 
 - **Label values**, except Compose and image labels (`com.docker.compose.*`, `org.opencontainers.image.*`). Reverse-proxy labels, for example, can hold password hashes or API tokens.
 - **Command arguments.** The program is shown, its arguments are not. Think `--password=...`.
 - **Health-check output.** Pass or fail and exit codes are shown; whatever the check printed is not.
-- **Stack files:** the compose file, `.env` and any other files saved with a stack.
+- **Stack files:** the compose file, `.env` and any other files saved with a stack (the user who created the stack sees their own).
 
 Terminals are admin-only for the same reason: a shell in a container sees all of its environment.
 

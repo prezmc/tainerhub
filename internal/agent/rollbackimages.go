@@ -215,3 +215,23 @@ func rollbackTagsOf(tags []string) []string {
 	}
 	return out
 }
+
+// ResourceProject says which compose project the volume or network ("volume"
+// or "network") called name belongs to, by its label; exists is false when
+// there is none.
+func (d *SocketDocker) ResourceProject(ctx context.Context, kind, name string) (project string, exists bool, err error) {
+	path := "/volumes/"
+	if kind == "network" {
+		path = "/networks/"
+	}
+	var v struct {
+		Labels map[string]string `json:"Labels"`
+	}
+	if err := d.getJSON(ctx, path+url.PathEscape(name), nil, &v); err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "no such") || strings.Contains(strings.ToLower(err.Error()), "not found") {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	return v.Labels["com.docker.compose.project"], true, nil
+}

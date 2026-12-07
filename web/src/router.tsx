@@ -63,7 +63,10 @@ const stacksRoute = createRoute({
   path: '/stacks',
   component: StacksPage,
   // ?q= prefills the filter (links from a container's stack label)
-  validateSearch: (s: Record<string, unknown>): { q?: string } => ({ q: typeof s.q === 'string' ? s.q : undefined }),
+  validateSearch: (s: Record<string, unknown>): { q?: string; host?: string } => ({
+    q: typeof s.q === 'string' ? s.q : undefined,
+    host: typeof s.host === 'string' ? s.host : undefined,
+  }),
 })
 const newStackRoute = createRoute({
   getParentRoute: () => appRoute,

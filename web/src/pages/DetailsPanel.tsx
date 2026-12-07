@@ -6,7 +6,8 @@ import { api, can, errorText, isStoppable, mem, timeAgo, type Container, type Co
 import { addressText, loopback, portMappings } from '../ports'
 import { PublishedLink } from './HostPorts'
 import { useContainerAction, useContainerDetail, useOpenLogs, useOpenTerminal } from '../fleet'
-import { StackLink } from '../stacks'
+import { StackLink, useStacks } from '../stacks'
+import { canManageContainer, ownedProjects } from '../ownership'
 import { useFleet } from '../fleet'
 import { networkOwner, networkUsers } from '../sharednet'
 import { Badge, Button, ErrorNote, IconButton, StatusDot, cx, toneOf, useLayer, useToast } from '../ui'
@@ -36,7 +37,9 @@ export function DetailsPanel({ container, onClose }: { container: Container; onC
 
   const d = q.data?.detail
   const running = container.state === 'running'
-  const operator = can(me.user, 'operator')
+  const stacks = useStacks()
+  // Operators act on any container; power users on their own stacks' only.
+  const operator = canManageContainer(me.user, container, ownedProjects(stacks.data, me.user))
   const admin = can(me.user, 'admin')
   const openTerminal = useOpenTerminal()
   const [moving, setMoving] = useState(false)

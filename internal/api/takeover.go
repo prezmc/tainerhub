@@ -307,6 +307,16 @@ func (s *Server) requireTakeoverAck(w http.ResponseWriter, r *http.Request, host
 	return true
 }
 
+// takeoverAllowed is requireTakeoverAck for create and edit: the first
+// deploy of a taken-over project is an admin's (as on stack actions).
+func (s *Server) takeoverAllowed(w http.ResponseWriter, r *http.Request, hostID, name, compose, env, ack string) bool {
+	if ownerOnly(r) {
+		jsonErr(w, http.StatusForbidden, "this is the first deploy of a project taken over from outside TainerHub: an admin has to check and deploy it")
+		return false
+	}
+	return s.requireTakeoverAck(w, r, hostID, name, compose, env, ack)
+}
+
 func firstBlock(rep takeoverReport) string {
 	for _, i := range rep.Issues {
 		if i.Level == levelBlock {

@@ -1,0 +1,528 @@
+package wire
+
+import (
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+// Power users (see internal/api/owner.go) may write compose files, but a
+// compose file can mount the host's filesystem, the Docker socket or run
+// privileged containers, which is root on the host. So a stack a power user
+// saved deploys "restricted": the agent resolves it with `compose config
+// --format json --no-env-resolution` and CheckRestricted refuses anything
+// that reaches beyond the stack's own containers, folder, volumes and
+// networks. An admin saving the stack lifts the restriction: they approved
+// what it does.
+//
+// The check is an allowlist: a setting it doesn't know is refused, so a new
+// compose option can't open a hole until someone has looked at it.
+
+// RestrictedRule is a short summary of the rules, for error messages and docs.
+const RestrictedRule = "power users' stacks can't run privileged, add capabilities, use host namespaces or devices, mount the Docker socket or folders outside the stack's own folder, or use volumes and networks of other stacks"
+
+// ResourceOwner looks up a Docker volume or network ("volume" or
+// "network") by name: exists is false if there is none; project is its
+// com.docker.compose.project label.
+type ResourceOwner func(kind, name string) (project string, exists bool, err error)
+
+// dockerDefaultCaps are the capabilities Docker gives every container;
+// adding one of them changes nothing.
+var dockerDefaultCaps = map[string]bool{
+	"CHOWN": true, "DAC_OVERRIDE": true, "FSETID": true, "FOWNER": true, "MKNOD": true,
+	"NET_RAW": true, "SETGID": true, "SETUID": true, "SETFCAP": true, "SETPCAP": true,
+	"NET_BIND_SERVICE": true, "SYS_CHROOT": true, "KILL": true, "AUDIT_WRITE": true,
+}
+
+// restrictedServiceKeys are the service settings a power user's stack may
+// use without further checks. Settings checked below are listed in
+// checkedServiceKeys.
+var restrictedServiceKeys = map[string]bool{
+	"annotations": true, "attach": true, "blkio_config": true, "command": true, "container_name": true,
+	"cpu_count": true, "cpu_percent": true, "cpu_period": true, "cpu_quota": true, "cpu_rt_period": true,
+	"cpu_rt_runtime": true, "cpu_shares": true, "cpus": true, "cpuset": true, "depends_on": true,
+	"deploy": true, "develop": true, "dns": true, "dns_opt": true, "dns_search": true, "domainname": true,
+	"entrypoint": true, "environment": true, "expose": true, "extra_hosts": true, "gpus": true,
+	"group_add": true, "healthcheck": true, "hostname": true, "image": true, "init": true, "labels": true,
+	"links": true, "logging": true, "mac_address": true, "mem_limit": true, "mem_reservation": true,
+	"mem_swappiness": true, "memswap_limit": true, "networks": true, "oom_kill_disable": true,
+	"oom_score_adj": true, "pids_limit": true, "platform": true, "ports": true, "profiles": true,
+	"pull_policy": true, "read_only": true, "restart": true, "scale": true, "shm_size": true,
+	"stdin_open": true, "stop_grace_period": true, "stop_signal": true, "storage_opt": true,
+	"sysctls": true, "tmpfs": true, "tty": true, "ulimits": true, "user": true, "working_dir": true,
+	"secrets": true, "configs": true, "cap_drop": true,
+}
+
+var checkedServiceKeys = map[string]bool{
+	"privileged": true, "cap_add": true, "security_opt": true, "network_mode": true, "pid": true,
+	"ipc": true, "uts": true, "userns_mode": true, "cgroup": true, "cgroup_parent": true, "devices": true,
+	"device_cgroup_rules": true, "volumes": true, "volumes_from": true, "env_file": true,
+	"label_file": true, "build": true, "runtime": true, "use_api_socket": true, "post_start": true,
+	"pre_stop": true, "isolation": true,
+}
+
+// RestrictedOptions is what the agent knows beyond the compose file.
+type RestrictedOptions struct {
+	// Owner, if not nil, checks that the volumes and networks the stack
+	// would use are new or already this project's.
+	Owner ResourceOwner
+	// StackFiles are the stack's extra files, relative to its folder.
+	StackFiles []string
+	// Writable maps host folders that running containers can write (their
+	// read-write bind mounts) to a container's name.
+	Writable map[string]string
+}
+
+// CheckRestricted checks a resolved compose project (`compose config
+// --format json --no-env-resolution`) for project, whose folder is dir,
+// against the rules for power users' stacks. It returns every problem found
+// (nil: it may deploy).
+//
+// Writable bind mounts are allowed inside the stack's folder, but nothing
+// the host reads by path may sit inside one: a container can replace any
+// folder below its mount with a symlink, and Docker (or compose, or the
+// agent) would follow it to anywhere on the host the next time it mounts or
+// reads that path. Container's mount roots themselves are safe: a container
+// can't replace the folder it has mounted.
+func CheckRestricted(resolved []byte, project, dir string, opt RestrictedOptions) []string {
+	var cfg map[string]json.RawMessage
+	if err := json.Unmarshal(resolved, &cfg); err != nil {
+		return []string{"couldn't read the resolved compose file: " + err.Error()}
+	}
+	c := restrictedCheck{project: project, dir: filepath.Clean(dir), owner: opt.Owner}
+	for k := range cfg {
+		switch {
+		case k == "name", k == "services", k == "volumes", k == "networks", k == "secrets", k == "configs", strings.HasPrefix(k, "x-"):
+		default:
+			c.bad("top-level %s isn't allowed", k)
+		}
+	}
+	var services map[string]map[string]json.RawMessage
+	_ = json.Unmarshal(cfg["services"], &services)
+	names := make([]string, 0, len(services))
+	for n := range services {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		c.service(n, services[n], services)
+	}
+	c.topVolumes(cfg["volumes"])
+	c.topNetworks(cfg["networks"])
+	c.topFiles("secrets", cfg["secrets"])
+	c.topFiles("configs", cfg["configs"])
+	c.overlaps(opt)
+	return c.problems
+}
+
+type restrictedCheck struct {
+	project, dir string
+	owner        ResourceOwner
+	problems     []string
+	// binds and files are paths in the stack's folder that something
+	// other than a container follows: bind sources (Docker, at every
+	// start) and files compose or Docker read (env and label files,
+	// secrets, configs, build contexts and Dockerfiles).
+	binds, files []pathUse
+	// zones are folders in the stack's folder that a container can write.
+	zones []pathUse
+}
+
+// pathUse is an absolute path and what uses it, for messages.
+type pathUse struct{ path, what string }
+
+// abs makes a compose path absolute (relative ones are to the stack's folder).
+func (c *restrictedCheck) abs(p string) string {
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(c.dir, p)
+	}
+	return filepath.Clean(p)
+}
+
+// show writes a path in the stack's folder as ./rel.
+func (c *restrictedCheck) show(p string) string {
+	if rel, err := filepath.Rel(c.dir, p); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		if rel == "." {
+			return "the stack's folder"
+		}
+		return "./" + filepath.ToSlash(rel)
+	}
+	return p
+}
+
+// within reports whether p is strictly inside folder.
+func within(p, folder string) bool {
+	return strings.HasPrefix(p, folder+string(filepath.Separator))
+}
+
+// tainerHubFile reports whether rel (relative to the stack's folder) is or
+// is under a file TainerHub itself writes there: the compose file, .env and
+// its .tainerhub-* files. A container that can write them could change what
+// the next start runs without the check seeing it.
+func tainerHubFile(rel string) bool {
+	first := strings.SplitN(filepath.ToSlash(rel), "/", 2)[0]
+	return first == "compose.yaml" || first == ".env" || strings.HasPrefix(first, ".tainerhub")
+}
+
+// overlaps refuses paths the host follows that sit inside a folder a
+// container can write: this stack's writable binds, and those of containers
+// already running (an old container keeps writing until it is replaced).
+func (c *restrictedCheck) overlaps(opt RestrictedOptions) {
+	zones := append([]pathUse(nil), c.zones...)
+	running := make([]string, 0, len(opt.Writable))
+	for src := range opt.Writable {
+		running = append(running, src)
+	}
+	sort.Strings(running)
+	for _, src := range running {
+		if p := filepath.Clean(src); c.inDir(p) {
+			zones = append(zones, pathUse{p, "container " + opt.Writable[src]})
+		}
+	}
+	files := append([]pathUse(nil), c.files...)
+	for _, f := range opt.StackFiles {
+		files = append(files, pathUse{c.abs(filepath.FromSlash(f)), "stack file"})
+	}
+	for _, z := range zones {
+		for _, b := range c.binds {
+			if within(b.path, z.path) {
+				c.bad("%s: bind mount %s is inside %s, which %s can write. Mount %s itself, or move it out of that folder",
+					b.what, c.show(b.path), c.show(z.path), z.what, c.show(z.path))
+			}
+		}
+		for _, f := range files {
+			if f.path == z.path || within(f.path, z.path) {
+				c.bad("%s %s is inside %s, which %s can write. Move it out of that folder",
+					f.what, c.show(f.path), c.show(z.path), z.what)
+			}
+		}
+	}
+}
+
+func (c *restrictedCheck) bad(format string, args ...any) {
+	c.problems = append(c.problems, fmt.Sprintf(format, args...))
+}
+
+// inDir reports whether path p is the stack folder or inside it.
+func (c *restrictedCheck) inDir(p string) bool {
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(c.dir, p)
+	}
+	p = filepath.Clean(p)
+	return p == c.dir || strings.HasPrefix(p, c.dir+string(filepath.Separator))
+}
+
+func str(raw json.RawMessage) string {
+	var s string
+	_ = json.Unmarshal(raw, &s)
+	return s
+}
+
+func isTrue(raw json.RawMessage) bool {
+	var b bool
+	_ = json.Unmarshal(raw, &b)
+	return b
+}
+
+func strList(raw json.RawMessage) []string {
+	var l []string
+	_ = json.Unmarshal(raw, &l)
+	return l
+}
+
+func empty(raw json.RawMessage) bool {
+	s := strings.TrimSpace(string(raw))
+	return s == "" || s == "null" || s == "[]" || s == "{}" || s == `""` || s == "false" || s == "0"
+}
+
+func (c *restrictedCheck) service(name string, svc map[string]json.RawMessage, all map[string]map[string]json.RawMessage) {
+	where := "service " + name
+	sibling := func(ref, prefix string) bool { // "service:x" with x in this file
+		x, ok := strings.CutPrefix(ref, prefix)
+		_, known := all[x]
+		return ok && known
+	}
+	keys := make([]string, 0, len(svc))
+	for k := range svc {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		v := svc[k]
+		if strings.HasPrefix(k, "x-") || restrictedServiceKeys[k] {
+			continue
+		}
+		if !checkedServiceKeys[k] {
+			if !empty(v) {
+				c.bad("%s: %s isn't allowed", where, k)
+			}
+			continue
+		}
+		switch k {
+		case "privileged":
+			if isTrue(v) {
+				c.bad("%s: privileged isn't allowed", where)
+			}
+		case "use_api_socket":
+			if isTrue(v) {
+				c.bad("%s: use_api_socket (the Docker socket) isn't allowed", where)
+			}
+		case "cap_add":
+			for _, cp := range strList(v) {
+				cp = strings.TrimPrefix(strings.ToUpper(cp), "CAP_")
+				if !dockerDefaultCaps[cp] {
+					c.bad("%s: cap_add %s isn't allowed", where, cp)
+				}
+			}
+		case "security_opt":
+			for _, o := range strList(v) {
+				switch strings.ReplaceAll(o, "=", ":") {
+				case "no-new-privileges", "no-new-privileges:true":
+				default:
+					c.bad("%s: security_opt %s isn't allowed", where, o)
+				}
+			}
+		case "network_mode":
+			m := str(v)
+			if m != "" && m != "bridge" && m != "none" && !sibling(m, "service:") {
+				c.bad("%s: network_mode %s isn't allowed", where, m)
+			}
+		case "ipc":
+			m := str(v)
+			if m != "" && m != "private" && m != "shareable" && m != "none" && !sibling(m, "service:") {
+				c.bad("%s: ipc %s isn't allowed", where, m)
+			}
+		case "cgroup":
+			if m := str(v); m != "" && m != "private" {
+				c.bad("%s: cgroup %s isn't allowed", where, m)
+			}
+		case "isolation":
+			if m := str(v); m != "" && m != "default" {
+				c.bad("%s: isolation %s isn't allowed", where, m)
+			}
+		case "runtime":
+			if m := str(v); m != "" && m != "runc" && m != "nvidia" {
+				c.bad("%s: runtime %s isn't allowed", where, m)
+			}
+		case "pid", "uts", "userns_mode", "cgroup_parent", "devices", "device_cgroup_rules":
+			if !empty(v) {
+				c.bad("%s: %s isn't allowed", where, k)
+			}
+		case "volumes_from":
+			for _, f := range strList(v) {
+				src := strings.SplitN(f, ":", 2)[0]
+				if strings.HasPrefix(f, "container:") || all[src] == nil {
+					c.bad("%s: volumes_from %s isn't allowed (only services of this stack)", where, f)
+				}
+			}
+		case "env_file":
+			var files []struct {
+				Path string `json:"path"`
+			}
+			_ = json.Unmarshal(v, &files)
+			for _, f := range files {
+				if !c.inDir(f.Path) {
+					c.bad("%s: env_file %s is outside the stack's folder", where, f.Path)
+				} else {
+					c.files = append(c.files, pathUse{c.abs(f.Path), where + ": env_file"})
+				}
+			}
+		case "label_file":
+			for _, f := range strList(v) {
+				if !c.inDir(f) {
+					c.bad("%s: label_file %s is outside the stack's folder", where, f)
+				} else {
+					c.files = append(c.files, pathUse{c.abs(f), where + ": label_file"})
+				}
+			}
+		case "post_start", "pre_stop":
+			var hooks []map[string]json.RawMessage
+			_ = json.Unmarshal(v, &hooks)
+			for _, h := range hooks {
+				if isTrue(h["privileged"]) {
+					c.bad("%s: a privileged %s hook isn't allowed", where, k)
+				}
+			}
+		case "volumes":
+			c.mounts(where, v)
+		case "build":
+			c.build(where, v)
+		}
+	}
+	var labels map[string]string
+	_ = json.Unmarshal(svc["labels"], &labels)
+	for l := range labels {
+		if strings.HasPrefix(l, "com.docker.compose.") || strings.HasPrefix(l, "tainerhub.") {
+			c.bad("%s: label %s is reserved", where, l)
+		}
+	}
+}
+
+func (c *restrictedCheck) mounts(where string, raw json.RawMessage) {
+	// where is "service <name>"
+	var ms []struct {
+		Type     string `json:"type"`
+		Source   string `json:"source"`
+		Target   string `json:"target"`
+		ReadOnly bool   `json:"read_only"`
+	}
+	_ = json.Unmarshal(raw, &ms)
+	for _, m := range ms {
+		switch m.Type {
+		case "volume", "tmpfs", "image":
+		case "bind":
+			src := c.abs(m.Source)
+			rel, _ := filepath.Rel(c.dir, src)
+			switch {
+			case !c.inDir(m.Source):
+				c.bad("%s: bind mount %s is outside the stack's folder. Use a folder inside it, such as ./data, or a named volume", where, m.Source)
+			case m.ReadOnly:
+				c.binds = append(c.binds, pathUse{src, where})
+			case rel == ".":
+				c.bad("%s: the whole stack folder can't be mounted writable (it holds the compose file). Mount a folder inside it, such as ./data", where)
+			case tainerHubFile(rel):
+				c.bad("%s: %s is TainerHub's own file and can't be mounted writable", where, c.show(src))
+			default:
+				c.binds = append(c.binds, pathUse{src, where})
+				c.zones = append(c.zones, pathUse{src, where})
+			}
+		default:
+			c.bad("%s: %s mounts aren't allowed", where, m.Type)
+		}
+	}
+}
+
+func (c *restrictedCheck) build(where string, raw json.RawMessage) {
+	var b map[string]json.RawMessage
+	if json.Unmarshal(raw, &b) != nil {
+		c.bad("%s: build isn't readable", where)
+		return
+	}
+	if ctx := str(b["context"]); ctx != "" && !strings.Contains(ctx, "://") && !strings.HasPrefix(ctx, "git@") && c.inDir(ctx) {
+		c.files = append(c.files, pathUse{c.abs(ctx), where + ": build context"})
+		if f := str(b["dockerfile"]); f != "" {
+			if !filepath.IsAbs(f) {
+				f = filepath.Join(c.abs(ctx), f)
+			}
+			c.files = append(c.files, pathUse{filepath.Clean(f), where + ": dockerfile"})
+		}
+	}
+	for k, v := range b {
+		switch k {
+		case "context":
+			ctx := str(v)
+			if strings.Contains(ctx, "://") || strings.HasPrefix(ctx, "git@") {
+				continue // a remote context: nothing from this host
+			}
+			if !c.inDir(ctx) {
+				c.bad("%s: build context %s is outside the stack's folder", where, ctx)
+			}
+		case "dockerfile":
+			if f := str(v); filepath.IsAbs(f) && !c.inDir(f) {
+				c.bad("%s: dockerfile %s is outside the stack's folder", where, f)
+			}
+		case "network":
+			if m := str(v); m != "" && m != "default" && m != "bridge" && m != "none" {
+				c.bad("%s: build network %s isn't allowed", where, m)
+			}
+		case "args", "dockerfile_inline", "labels", "target", "tags", "platforms", "pull", "no_cache",
+			"shm_size", "ulimits", "extra_hosts", "isolation", "secrets", "provenance", "sbom":
+		default:
+			if !empty(v) {
+				// ssh (the agent's SSH keys), entitlements, privileged,
+				// additional_contexts and cache_from/cache_to (local paths).
+				c.bad("%s: build %s isn't allowed", where, k)
+			}
+		}
+	}
+}
+
+func (c *restrictedCheck) topVolumes(raw json.RawMessage) {
+	var vs map[string]map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &vs)
+	for key, v := range vs {
+		name := str(v["name"])
+		where := "volume " + key
+		if isTrue(v["external"]) {
+			c.bad("%s: external volumes aren't allowed", where)
+			continue
+		}
+		if d := str(v["driver"]); d != "" && d != "local" {
+			c.bad("%s: driver %s isn't allowed", where, d)
+		}
+		if !empty(v["driver_opts"]) {
+			// The local driver with o=bind mounts any host folder.
+			c.bad("%s: driver_opts aren't allowed", where)
+		}
+		c.ownName("volume", where, key, name)
+	}
+}
+
+func (c *restrictedCheck) topNetworks(raw json.RawMessage) {
+	var ns map[string]map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &ns)
+	for key, n := range ns {
+		name := str(n["name"])
+		where := "network " + key
+		if isTrue(n["external"]) {
+			c.bad("%s: external networks aren't allowed (they reach other stacks' containers)", where)
+			continue
+		}
+		if d := str(n["driver"]); d != "" && d != "bridge" {
+			c.bad("%s: driver %s isn't allowed", where, d)
+		}
+		if !empty(n["driver_opts"]) {
+			c.bad("%s: driver_opts aren't allowed", where)
+		}
+		c.ownName("network", where, key, name)
+	}
+}
+
+// ownName checks a volume or network carries the name compose gives it by
+// default (project_key), and isn't another project's already.
+func (c *restrictedCheck) ownName(kind, where, key, name string) {
+	if name != "" && name != c.project+"_"+key {
+		c.bad("%s: a custom name (%s) isn't allowed", where, name)
+		return
+	}
+	if name == "" {
+		name = c.project + "_" + key
+	}
+	if c.owner == nil {
+		return
+	}
+	project, exists, err := c.owner(kind, name)
+	switch {
+	case err != nil:
+		c.bad("%s: couldn't check who %s belongs to: %v", where, name, err)
+	case exists && project != c.project:
+		c.bad("%s: %s %s already exists and belongs to %s", where, kind, name, orNone(project))
+	}
+}
+
+func orNone(p string) string {
+	if p == "" {
+		return "no stack"
+	}
+	return "another stack"
+}
+
+func (c *restrictedCheck) topFiles(kind string, raw json.RawMessage) {
+	var fs map[string]map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &fs)
+	for key, f := range fs {
+		where := strings.TrimSuffix(kind, "s") + " " + key
+		switch {
+		case isTrue(f["external"]):
+			c.bad("%s: external %s aren't allowed", where, kind)
+		case !empty(f["environment"]):
+			c.bad("%s: environment isn't allowed", where)
+		case !empty(f["file"]) && !c.inDir(str(f["file"])):
+			c.bad("%s: file %s is outside the stack's folder", where, str(f["file"]))
+		case !empty(f["file"]):
+			c.files = append(c.files, pathUse{c.abs(str(f["file"])), where + ": file"})
+		}
+	}
+}

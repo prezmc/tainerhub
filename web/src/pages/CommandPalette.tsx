@@ -24,6 +24,8 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { can, type Container } from '../api'
+import { useStacks } from '../stacks'
+import { canManageContainer, ownedProjects } from '../ownership'
 import { hubAdmin } from '../hostscope'
 import { ACTIONS, useContainerAction, useFleet, type Action } from '../fleet'
 import { Kbd, StatusDot, cx, toneOf, useLayer } from '../ui'
@@ -54,8 +56,10 @@ function Palette({ onClose, onLogs, onDetails }: Props) {
   // The selected item's id, so the list changing underneath (live updates) can't retarget Enter.
   const [selId, setSelId] = useState<string | null>(null)
   const root = useRef<HTMLDivElement>(null)
-  const operator = can(me.user, 'operator')
+  const operator = can(me.user, 'power')
   const admin = can(me.user, 'admin')
+  const stacks = useStacks()
+  const owned = useMemo(() => ownedProjects(stacks.data, me.user), [stacks.data, me.user])
   useLayer(true, root, onClose, { modal: true })
 
   const items = useMemo<Item[]>(() => {
@@ -71,8 +75,9 @@ function Palette({ onClose, onLogs, onDetails }: Props) {
 
     if (verb) {
       if (verb !== 'logs' && verb !== 'details' && !operator) return []
+      const allowed = (c: Container) => verb === 'logs' || verb === 'details' || canManageContainer(me.user, c, owned)
       return containers
-        .filter(match)
+        .filter((c) => match(c) && allowed(c))
         .slice(0, 8)
         .map((c) => ({
           id: `${verb}-${c.hostId}-${c.id}`,
@@ -108,7 +113,7 @@ function Palette({ onClose, onLogs, onDetails }: Props) {
       .filter((h) => text && h.name.toLowerCase().includes(text))
       .map((h) => ({ id: `h-${h.id}`, icon: Server, label: h.name, hint: h.online ? 'online' : 'offline', run: close(() => navigate({ to: '/hosts' })) }))
     return [...pages, ...cs, ...hs]
-  }, [q, containers, hosts, operator, admin, me.user, navigate, onClose, onLogs, onDetails, run])
+  }, [q, containers, hosts, operator, admin, me.user, owned, navigate, onClose, onLogs, onDetails, run])
 
   // Falls back to the first item when the selected one is gone (or nothing is picked yet).
   const selIndex = Math.max(0, items.findIndex((it) => it.id === selId))

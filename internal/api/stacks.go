@@ -16,6 +16,10 @@ import (
 
 // Who can do what with stacks:
 //   - viewers see every stack's status and containers;
+//   - power users create stacks, and see, edit, run and delete the ones
+//     they created (see owner.go). What they save deploys restricted: the
+//     agent refuses privileged containers, host folders, the Docker socket
+//     and the like (wire.CheckRestricted);
 //   - operators run lifecycle actions (deploy, pull, start, stop, restart,
 //     down) on definitions an admin has already saved;
 //   - admins see and edit compose files and .env, and create or delete
@@ -40,6 +44,9 @@ type stackSummary struct {
 	Pending    bool       `json:"pending"`              // saved changes that haven't been deployed
 	AutoUpdate bool       `json:"autoUpdate,omitempty"` // opted in to automatic updates
 	Job        *jobRef    `json:"job,omitempty"`
+	OwnerID    string     `json:"ownerId,omitempty"` // who created it (see owner.go)
+	OwnerName  string     `json:"ownerName,omitempty"`
+	Restricted bool       `json:"restricted,omitempty"` // a power user saved it: deploys are checked
 }
 
 func summarize(sum *stackSummary, cs []wire.Container) {
@@ -117,6 +124,7 @@ func (s *Server) stackSummaries(ctx context.Context) ([]stackSummary, error) {
 			ID: st.ID, Name: st.Name, HostID: st.HostID, HostName: hostName[st.HostID], Managed: true, Online: online,
 			UpdatedAt: &updated, UpdatedBy: st.UpdatedBy, DeployedAt: st.DeployedAt,
 			Pending: st.DeployedHash != stackHash(st), AutoUpdate: auto[st.ID],
+			OwnerID: st.OwnerID, OwnerName: st.OwnerName, Restricted: st.Restricted,
 		}
 		if j, ok := jobs[st.ID]; ok {
 			sum.Job = &j
@@ -191,7 +199,7 @@ func (s *Server) getStack(w http.ResponseWriter, r *http.Request) {
 	}
 	// Compose files, .env and the other files often hold passwords, like
 	// container env values.
-	canView := roleRank[userFrom(r).Role] >= roleRank["admin"]
+	canView := filesVisible(userFrom(r), st)
 	if !canView {
 		hideStackFiles(&st)
 	}
@@ -214,6 +222,12 @@ func (s *Server) getStack(w http.ResponseWriter, r *http.Request) {
 	// elsewhere, and goes through the takeover check.
 	writeJSON(w, http.StatusOK, map[string]any{"stack": st, "summary": sum, "filesVisible": canView, "moves": moves, "rollbackPoint": point,
 		"takeover": s.isTakeover(st.HostID, st.Name, st.DeployedAt != nil)})
+}
+
+// filesVisible: admins see every stack's files, power users and operators
+// those of the stacks they created.
+func filesVisible(u store.User, st store.Stack) bool {
+	return roleRank[u.Role] >= roleRank["admin"] || (roleRank[u.Role] >= roleRank["power"] && st.OwnerID != "" && st.OwnerID == u.ID)
 }
 
 type stackInput struct {
@@ -274,6 +288,10 @@ func (s *Server) createStack(w http.ResponseWriter, r *http.Request) {
 	if !s.allowHosts(w, r, in.HostID) {
 		return
 	}
+	if in.Adopt && ownerOnly(r) {
+		jsonErr(w, http.StatusForbidden, "only an admin can take over a compose project started outside TainerHub")
+		return
+	}
 	h, err := s.Store.GetHost(r.Context(), in.HostID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -307,11 +325,12 @@ func (s *Server) createStack(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if in.Deploy && s.isTakeover(h.ID, in.Name, false) && !s.requireTakeoverAck(w, r, h.ID, in.Name, in.Compose, in.Env, in.Ack) {
+	if in.Deploy && s.isTakeover(h.ID, in.Name, false) && !s.takeoverAllowed(w, r, h.ID, in.Name, in.Compose, in.Env, in.Ack) {
 		return
 	}
 	u := userFrom(r)
-	st, err := s.Store.CreateStack(r.Context(), store.Stack{HostID: h.ID, Name: in.Name, Compose: in.Compose, Env: in.Env, Files: in.files(nil), UpdatedBy: u.Username})
+	st, err := s.Store.CreateStack(r.Context(), store.Stack{HostID: h.ID, Name: in.Name, Compose: in.Compose, Env: in.Env, Files: in.files(nil), UpdatedBy: u.Username,
+		OwnerID: u.ID, Restricted: ownerOnly(r)})
 	if errors.Is(err, store.ErrConflict) {
 		jsonErr(w, http.StatusConflict, "this host already has a stack called "+in.Name)
 		return
@@ -323,6 +342,9 @@ func (s *Server) createStack(w http.ResponseWriter, r *http.Request) {
 	details := map[string]any{"host": h.Name}
 	if in.Adopt {
 		details["adopted"] = "yes"
+	}
+	if st.Restricted {
+		details["restricted"] = "yes"
 	}
 	if len(st.Files) > 0 {
 		details["files"] = filePaths(st.Files)
@@ -372,12 +394,12 @@ func (s *Server) updateStack(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if in.Deploy && s.isTakeover(st.HostID, st.Name, st.DeployedAt != nil) && !s.requireTakeoverAck(w, r, st.HostID, st.Name, in.Compose, in.Env, in.Ack) {
+	if in.Deploy && s.isTakeover(st.HostID, st.Name, st.DeployedAt != nil) && !s.takeoverAllowed(w, r, st.HostID, st.Name, in.Compose, in.Env, in.Ack) {
 		return
 	}
 	u := userFrom(r)
 	before := st.Files
-	st, err := s.Store.UpdateStack(r.Context(), st.ID, in.Compose, in.Env, in.files(st.Files), u.Username, in.UpdatedAt)
+	st, err := s.Store.UpdateStack(r.Context(), st.ID, in.Compose, in.Env, in.files(st.Files), u.Username, ownerOnly(r), in.UpdatedAt)
 	if errors.Is(err, store.ErrStale) {
 		jsonErr(w, http.StatusConflict, "someone else saved this stack after you opened it; reload to see their changes")
 		return
@@ -386,9 +408,15 @@ func (s *Server) updateStack(w http.ResponseWriter, r *http.Request) {
 		s.notFoundOr(w, err)
 		return
 	}
-	var details map[string]any
+	details := map[string]any{}
 	if changed := changedFiles(before, st.Files); len(changed) > 0 {
-		details = map[string]any{"files": changed}
+		details["files"] = changed
+	}
+	if st.Restricted {
+		details["restricted"] = "yes"
+	}
+	if len(details) == 0 {
+		details = nil
 	}
 	s.record(r, &u, "stack.updated", s.hostName(r.Context(), st.HostID)+"/"+st.Name, details)
 	res := map[string]any{"stack": st}
@@ -446,6 +474,12 @@ func (s *Server) deleteStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Query().Get("forget") == "1" {
+		// Forgetting leaves the containers running with nobody to manage
+		// them: admins only.
+		if ownerOnly(r) {
+			jsonErr(w, http.StatusForbidden, "only an admin can remove a stack from TainerHub without removing it from the host")
+			return
+		}
 		if err := s.Store.DeleteStack(r.Context(), st.ID); err != nil {
 			s.notFoundOr(w, err)
 			return
@@ -536,12 +570,14 @@ func (s *Server) launchStackJob(st store.Stack, action string, opts stackJobOpts
 		return nil, errors.New("this host's agent is too old for stacks with extra files (such as a Dockerfile); update it to the latest tainerhub-agent image")
 	} else if action == wire.StackRollback && !hello.Stacks.Rollback {
 		return nil, errors.New("this host's agent can't roll back stacks; update it to the latest tainerhub-agent image")
+	} else if action == wire.StackDeploy && st.Restricted && !hello.Stacks.Restricted {
+		return nil, errors.New("this host's agent is too old to check a stack a power user saved; update it to the latest tainerhub-agent image, or have an admin save the stack")
 	}
 	j, ok := s.jobs.start(&job{StackID: st.ID, Stack: st.Name, HostID: st.HostID, Host: a.Name, Action: actionLabel(action, pull), Actor: actor.Name})
 	if !ok {
 		return nil, &busyError{jobID: j.ID, action: j.Action}
 	}
-	cmd := wire.StackCommand{Action: action, Name: st.Name, Pull: pull, Volumes: volumes}
+	cmd := wire.StackCommand{Action: action, Name: st.Name, Pull: pull, Volumes: volumes, Restricted: st.Restricted}
 	hash := ""
 	if action == wire.StackDeploy {
 		cmd.Compose, cmd.Env, cmd.Files = st.Compose, st.Env, wireFiles(st.Files)

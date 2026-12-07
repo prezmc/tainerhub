@@ -452,6 +452,11 @@ type fakeHost struct {
 	opErrors  map[string]string
 	// onOp runs (in the agent's goroutine) before an operation is answered.
 	onOp func(wire.Operation)
+	// See owner_test.go: container actions and stack commands received;
+	// anyStack accepts stack commands other than a deploy with pull.
+	actions   []wire.ContainerAction
+	stackCmds []wire.StackCommand
+	anyStack  bool
 }
 
 // fakeImageID is a container's image ID in the fake: changes with its ID.
@@ -540,6 +545,11 @@ func (h *fakeHost) serve() {
 				continue
 			}
 			switch {
+			case cmd.Action != nil:
+				h.mu.Lock()
+				h.actions = append(h.actions, *cmd.Action)
+				h.mu.Unlock()
+				go h.reply(cmd.ID, nil, "")
 			case cmd.Op != nil && cmd.Op.Kind == wire.OpImagesCheckUpdates:
 				h.mu.Lock()
 				res := wire.ImageUpdates{Images: h.updates}
@@ -595,8 +605,12 @@ func (h *fakeHost) serve() {
 				}
 				go h.reply(cmd.ID, res, fail)
 			case cmd.Stack != nil:
+				h.mu.Lock()
+				h.stackCmds = append(h.stackCmds, *cmd.Stack)
+				anyStack := h.anyStack
+				h.mu.Unlock()
 				go func(cmd wire.Command) {
-					if !cmd.Stack.Pull || cmd.Stack.Action != wire.StackDeploy {
+					if !anyStack && (!cmd.Stack.Pull || cmd.Stack.Action != wire.StackDeploy) {
 						h.rig.t.Errorf("stack command %+v, want a deploy with pull", cmd.Stack)
 					}
 					fail := h.failWith

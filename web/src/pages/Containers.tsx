@@ -12,6 +12,9 @@ import { ownContainer } from '../own'
 import { networkOwner } from '../sharednet'
 import { bytes, storageDetail, storageOf } from '../storage'
 import { CheckUpdatesButton, UpdateTag } from '../checkupdatesui'
+import { useStacks } from '../stacks'
+import { canCreate, canManageContainer, isMine, ownOnly, ownedProjects } from '../ownership'
+import { HostPicker, MineToggle } from '../ownershipui'
 
 const routeApi = getRouteApi('/app/containers')
 
@@ -68,8 +71,15 @@ export function ContainersPage() {
   const { collapsed, toggle, setAll } = useCollapsed()
   const operator = can(me.user, 'operator')
   const admin = can(me.user, 'admin')
+  const stacks = useStacks()
+  const owned = useMemo(() => ownedProjects(stacks.data, me.user), [stacks.data, me.user])
+  // "Only mine": the containers of the stacks the caller created. On by
+  // default for power users, who can't act on the rest.
+  const offerMine = ownOnly(me.user) || owned.size > 0
+  const [mineOnly, setMineOnly] = useState(() => loadPref('th.mine', ['on', 'off'] as const, ownOnly(me.user) ? 'on' : 'off') === 'on')
+  const mine = offerMine && mineOnly
 
-  const scoped = onlyHost ? containers.filter((c) => c.hostId === onlyHost.id) : containers
+  const scoped = containers.filter((c) => (!onlyHost || c.hostId === onlyHost.id) && (!mine || isMine(c, owned)))
   const counts = {
     all: scoped.length,
     running: scoped.filter((c) => c.state === 'running').length,
@@ -82,6 +92,7 @@ export function ContainersPage() {
     const f = q.trim().toLowerCase()
     const list = ordered.filter((c) => {
         if (onlyHost && c.hostId !== onlyHost.id) return false
+        if (mine && !isMine(c, owned)) return false
         if (view === 'running' && c.state !== 'running') return false
         if (view === 'stopped' && c.state === 'running') return false
         if (view === 'issues' && !isUnhealthy(c)) return false
@@ -117,7 +128,7 @@ export function ContainersPage() {
       ['stopped', 'Stopped and paused', 'bg-ink-500', (c) => c.state !== 'running' && !isUnhealthy(c)],
     ]
     return states.map(([key, title, accent, fn]) => ({ key: 'state:' + key, title, subtitle: '', items: list.filter(fn), accent })).filter((s) => s.items.length > 0)
-  }, [ordered, hosts, view, group, q, onlyHost])
+  }, [ordered, hosts, view, group, q, onlyHost, mine, owned])
 
   const pickSort = (k: SortKey) => {
     if (k === sort) setResorts((n) => n + 1)
@@ -160,15 +171,28 @@ export function ContainersPage() {
             <span className="tabular-nums opacity-80">{counts[k]}</span>
           </button>
         ))}
-        {onlyHost && (
-          <button
-            onClick={() => navigate({ to: '/containers', search: {} })}
-            title="Show all hosts"
-            className="flex items-center gap-1.5 rounded-[2px] bg-lime-400/10 px-3 py-1.5 font-display text-[12px] font-semibold uppercase tracking-[0.08em] text-lime-200 ring-1 ring-inset ring-lime-400/40 hover:bg-lime-400/20"
-          >
-            Host: {onlyHost.name}
-            <X className="size-3.5" />
-          </button>
+        {hosts.length > 1 ? (
+          <HostPicker hosts={hosts} value={onlyHost?.id ?? ''} onChange={(id) => navigate({ to: '/containers', search: { ...search, host: id || undefined } })} />
+        ) : (
+          onlyHost && (
+            <button
+              onClick={() => navigate({ to: '/containers', search: {} })}
+              title="Show all hosts"
+              className="flex items-center gap-1.5 rounded-[2px] bg-lime-400/10 px-3 py-1.5 font-display text-[12px] font-semibold uppercase tracking-[0.08em] text-lime-200 ring-1 ring-inset ring-lime-400/40 hover:bg-lime-400/20"
+            >
+              Host: {onlyHost.name}
+              <X className="size-3.5" />
+            </button>
+          )
+        )}
+        {offerMine && (
+          <MineToggle
+            on={mine}
+            onChange={(on) => {
+              setMineOnly(on)
+              savePref('th.mine', on ? 'on' : 'off')
+            }}
+          />
         )}
         {onlyHost && <HostPortsButton h={onlyHost} className="text-xs text-ink-100/70" />}
         <div className="ml-auto flex flex-wrap items-center gap-2.5">
@@ -198,7 +222,7 @@ export function ContainersPage() {
             ))}
           </div>
           {operator && <CheckUpdatesButton hosts={hosts} />}
-          {admin && (
+          {canCreate(me.user) && (
             <Button variant="primary" icon={Plus} onClick={() => navigate({ to: '/containers/new' })}>
               New container
             </Button>
@@ -235,7 +259,11 @@ export function ContainersPage() {
             <ErrorNote error={`Couldn't load containers: ${error}`} />
           </div>
         ) : (
-          sections.length === 0 && <p className="px-4 py-10 text-center text-sm text-ink-100/50">{containers.length ? 'Nothing matches.' : 'No containers yet.'}</p>
+          sections.length === 0 && (
+            <p className="px-4 py-10 text-center text-sm text-ink-100/50">
+              {mine && !containers.some((c) => isMine(c, owned)) ? 'You haven’t created any containers yet.' : containers.length ? 'Nothing matches.' : 'No containers yet.'}
+            </p>
+          )
         )}
         {sections.map((s) => {
           const folded = collapsed.has(s.key)
@@ -264,7 +292,7 @@ export function ContainersPage() {
               <div className="border-b border-line px-4 py-4 text-sm text-ink-100/50">No containers{q || view !== 'all' ? ' match' : ''}.</div>
             ) : (
               s.items.map((c) => (
-                <Row key={c.hostId + c.id} c={c} host={hostById.get(c.hostId)} operator={operator} admin={admin} showHost={group !== 'host'} busy={pendingId === c.id} run={run} via={viaOf.get(c.hostId + c.id)} />
+                <Row key={c.hostId + c.id} c={c} host={hostById.get(c.hostId)} operator={canManageContainer(me.user, c, owned)} admin={admin} showHost={group !== 'host'} busy={pendingId === c.id} run={run} via={viaOf.get(c.hostId + c.id)} />
               ))
             )}
           </section>
@@ -294,6 +322,7 @@ function SortHead({ k, label, right, sort, onPick }: { k: SortKey; label: string
 type RowProps = {
   c: Container
   host?: Host
+  /** The caller may act on this container (operators: any; power users: their own). */
   operator: boolean
   admin: boolean
   showHost: boolean
