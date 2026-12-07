@@ -3,7 +3,7 @@
 
 # The official, statically linked `docker compose` binary for running stacks.
 # Dependabot (docker ecosystem) keeps this tag and digest current.
-FROM docker/compose-bin:v5.8.0@sha256:c9f99a4efa43ca83e5acc056da938c38504010c10a2dd804569032be5d3b0dd5 AS compose
+FROM docker/compose-bin:v5.8.1@sha256:37ba7d58d1177e10aa5a1bd0053aab6b8c4e09f20f24f5f27b5684bd430164cb AS compose
 
 FROM --platform=$BUILDPLATFORM golang:1-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
 ARG TARGETOS TARGETARCH VERSION=dev
