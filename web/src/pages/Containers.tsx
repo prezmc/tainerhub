@@ -1,17 +1,17 @@
 import { memo, useMemo, useState } from 'react'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
-import { useQueryClient } from '@tanstack/react-query'
-import { ArrowDown, ArrowRightLeft, Boxes, X, ChevronDown, Download, RefreshCw, SquareTerminal, ChevronsDownUp, ChevronsUpDown, Ellipsis, Info, Pause, Play, Plus, RotateCw, ScrollText, Search, Square, Trash2, WifiOff, Zap } from 'lucide-react'
+import { ArrowDown, ArrowRightLeft, Boxes, X, ChevronDown, Download, SquareTerminal, ChevronsDownUp, ChevronsUpDown, Ellipsis, Info, Pause, Play, Plus, RotateCw, ScrollText, Search, Square, Trash2, WifiOff, Zap } from 'lucide-react'
 import { HostPortsButton } from './HostPorts'
-import { api, can, hostAddress, isStoppable, isUnhealthy, mem, publishedPort, timeAgo, type Container, type Host } from '../api'
+import { can, hostAddress, isStoppable, isUnhealthy, mem, publishedPort, type Container, type Host } from '../api'
 import { loadPref, savePref, sortFns, useContainerAction, useFleet, useOpenDetails, useOpenLogs, useOpenTerminal, type Action, type SortKey, useSteadySort } from '../fleet'
-import { Button, ErrorNote, IconButton, Menu, StatusDot, cx, toneOf, useToast } from '../ui'
+import { Button, ErrorNote, IconButton, Menu, StatusDot, cx, toneOf } from '../ui'
 import { useMe } from './AppLayout'
 import { StackLink, useUpdatesViaStack } from '../stacks'
 import { MoveContainerDialog, movable } from './MoveContainer'
 import { ownContainer } from '../own'
 import { networkOwner } from '../sharednet'
 import { bytes, storageDetail, storageOf } from '../storage'
+import { CheckUpdatesButton, UpdateTag } from '../checkupdatesui'
 
 const routeApi = getRouteApi('/app/containers')
 
@@ -361,11 +361,7 @@ const Row = memo(function Row({ c, host, operator, admin, showHost, busy, run, v
         <span className="mono truncate text-xs text-ink-100/60" title={c.image}>
           {c.image}
         </span>
-        {c.update && (
-          <span title="A newer image is available for this tag" className="shrink-0 rounded-[2px] bg-lime-400/15 px-1 py-[2px] font-mono text-[10px] uppercase leading-none tracking-wider text-lime-300 ring-1 ring-inset ring-lime-400/30">
-            update
-          </span>
-        )}
+        {c.update && <UpdateTag />}
       </div>
       <div className="mono hidden truncate text-xs text-ink-100/70 @[67rem]:block" title={ports.join(', ')}>
         {ports.length === 0 && via ? (
@@ -439,47 +435,6 @@ const Row = memo(function Row({ c, host, operator, admin, showHost, busy, run, v
     </div>
   )
 }, sameRow)
-
-/** Asks every online host to check for newer images now. */
-function CheckUpdatesButton({ hosts }: { hosts: Host[] }) {
-  const toast = useToast()
-  const qc = useQueryClient()
-  const [busy, setBusy] = useState(false)
-  const run = async () => {
-    setBusy(true)
-    let found = 0
-    const failed: string[] = []
-    await Promise.all(
-      hosts
-        .filter((h) => h.online)
-        .map(async (h) => {
-          try {
-            const r = await api<{ images: Record<string, boolean> }>(`/api/hosts/${h.id}/check-updates`, { method: 'POST' })
-            found += Object.values(r.images ?? {}).filter(Boolean).length
-          } catch {
-            failed.push(h.name)
-          }
-        }),
-    )
-    setBusy(false)
-    setTimeout(() => qc.invalidateQueries({ queryKey: ['containers'] }), 1500)
-    qc.invalidateQueries({ queryKey: ['hosts'] })
-    toast(failed.length ? 'bad' : 'good', `${found ? `${found} newer image${found === 1 ? '' : 's'} available` : 'Everything is up to date'}${failed.length ? ` (couldn't check ${failed.join(', ')})` : ''}`)
-  }
-  // The oldest online host's last check, so "checked X ago" holds for all of them.
-  const online = hosts.filter((h) => h.online)
-  const checked = online.every((h) => h.imagesCheckedAt) ? online.map((h) => h.imagesCheckedAt!).sort((a, b) => Date.parse(a) - Date.parse(b))[0] : undefined
-  return (
-    <Button
-      icon={RefreshCw}
-      loading={busy}
-      onClick={run}
-      title={`Ask each host's registry for newer images now (also happens every few hours)${checked ? `. Last checked ${timeAgo(checked)}` : ''}`}
-    >
-      Check for updates
-    </Button>
-  )
-}
 
 /** A published port as a link to http://<host>:<port>. */
 export function PortLink({ port, host }: { port: string; host?: Host }) {

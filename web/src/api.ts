@@ -414,6 +414,8 @@ export interface StackSummary {
   /** Opted in to automatic updates. */
   autoUpdate?: boolean
   job?: { id: string; action: string }
+  /** Containers with a newer image available. Counted in the browser from the live fleet (withLive). */
+  updates?: number
 }
 
 export type { StackFile }

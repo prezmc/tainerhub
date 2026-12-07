@@ -11,6 +11,8 @@ import { HostSelect, useDefaultHost } from '../placement'
 import { MoveSection } from './MoveStack'
 import { conditionText, startSteps } from '../startorder'
 import { AutoUpdateToggle } from '../autoupdatesui'
+import { CheckUpdatesButton, UpdateTag } from '../checkupdatesui'
+import { summarizeStack } from '../checkupdates'
 import { RollbackButton, RolledBackBanner } from '../rollbackui'
 import { clearStackDraft, peekStackDraft } from '../stackdraft'
 import { PreflightPanel, usePreflight } from '../preflight'
@@ -271,6 +273,7 @@ export function StackPage() {
   const stacks = useStacks()
   const { containers, hosts } = useFleet()
   const live = stacks.data?.find((s) => s.id === stackId) ?? (detail.data && withLive(detail.data.summary, containers, hosts))
+  const stackHost = hosts.find((h) => h.id === detail.data?.stack.hostId)
 
   if (detail.isPending) return <p className="text-sm text-ink-100/60">Loading…</p>
   if (detail.isError)
@@ -296,12 +299,18 @@ export function StackPage() {
             <span>{s.hostName}</span>
             <StackStatusBadge s={s} />
             {s.pending && d.stack.deployedAt && <Badge tone="warn">changes not deployed</Badge>}
+            {!!s.updates && (
+              <Badge tone="accent">
+                {s.updates} update{s.updates === 1 ? '' : 's'}
+              </Badge>
+            )}
             {s.autoUpdate && <Badge tone="info">auto updates</Badge>}
             {d.stack.rolledBackTo && <Badge tone="warn">rolled back</Badge>}
             <span className="text-ink-100/50">{d.stack.deployedAt ? `Deployed ${timeAgo(d.stack.deployedAt)}` : s.containers > 0 && !takeover ? 'First deploy failed' : 'Never deployed'}</span>
           </span>
         }
       >
+        {operator && stackHost && s.containers > 0 && <CheckUpdatesButton hosts={[stackHost]} summarize={(results) => summarizeStack(s, containers, results)} />}
         {operator && <LifecycleButtons d={d} s={s} takeover={takeover} />}
       </PageHeader>
 
@@ -439,9 +448,12 @@ function StackContainers({ s }: { s: StackSummary }) {
             <div key={c.id} className="flex flex-wrap items-center gap-3 px-5 py-3">
               <button onClick={() => openDetails(c)} className="min-w-0 flex-1 text-left">
                 <div className="truncate text-sm font-semibold text-white hover:underline">{c.name}</div>
-                <div className="mono truncate text-xs text-ink-100/50">
-                  {c.image}
-                  {c.ports && c.ports.length > 0 && ` · ${c.ports.join(', ')}`}
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="mono truncate text-xs text-ink-100/50">
+                    {c.image}
+                    {c.ports && c.ports.length > 0 && ` · ${c.ports.join(', ')}`}
+                  </span>
+                  {c.update && <UpdateTag />}
                 </div>
               </button>
               <StateBadge state={c.state} status={c.status} />

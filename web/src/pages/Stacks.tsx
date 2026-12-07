@@ -5,6 +5,9 @@ import { can, timeAgo, type StackAction, type StackSummary } from '../api'
 import { Badge, Button, Card, EmptyState, IconButton, Menu, PageHeader, StatusDot, cx, type MenuItem } from '../ui'
 import { ACTION_LABELS, StackStatusBadge, stackTone, useStackAction, useStacks } from '../stacks'
 import { useMe } from './AppLayout'
+import { useFleet } from '../fleet'
+import { CheckUpdatesButton } from '../checkupdatesui'
+import { summarizeStacks } from '../checkupdates'
 
 const actionIcons: Record<StackAction, typeof Play> = {
   deploy: RefreshCw,
@@ -24,6 +27,9 @@ export function StacksPage() {
   const search = getRouteApi('/app/stacks').useSearch()
   const [filter, setFilter] = useState(search.q ?? '')
   const navigate = useNavigate()
+  const { containers, hosts } = useFleet()
+  // Check the hosts that run a stack; the check covers every container there.
+  const stackHosts = useMemo(() => hosts.filter((h) => stacks.data?.some((s) => s.hostId === h.id)), [hosts, stacks.data])
 
   const list = useMemo(() => {
     const f = filter.trim().toLowerCase()
@@ -48,6 +54,7 @@ export function StacksPage() {
             className="w-44 rounded-[2px] bg-ink-950/70 py-2 pl-9 pr-3 text-sm text-white ring-1 ring-inset ring-white/12 outline-none placeholder:text-ink-100/35 focus:ring-lime-400/60"
           />
         </div>
+        {operator && stackHosts.length > 0 && <CheckUpdatesButton hosts={stackHosts} summarize={(results) => summarizeStacks(stacks.data ?? [], containers, results)} />}
         {admin && (
           <Button variant="primary" icon={Plus} onClick={() => navigate({ to: '/stacks/new', search: {} })}>
             New stack
@@ -142,6 +149,13 @@ function StackRow({ s, actions, adopt }: { s: StackSummary; actions: MenuItem[];
             <PencilLine className="size-3" />
             changes not deployed
           </Badge>
+        )}
+        {!!s.updates && (
+          <span title={`${s.updates} of its containers ${s.updates === 1 ? 'has' : 'have'} a newer image. ${s.managed ? 'Pull & redeploy to update it.' : 'Update them from the Containers page.'}`}>
+            <Badge tone="accent">
+              {s.updates} update{s.updates === 1 ? '' : 's'}
+            </Badge>
+          </span>
         )}
         {s.autoUpdate && (
           <span title="Updated automatically in the maintenance window">

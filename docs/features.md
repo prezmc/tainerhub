@@ -182,7 +182,7 @@ The hub has each host check for newer images 2–3 minutes after its agent conne
 - Each container is compared on its own: two stacks that use `postgres:16` each show their own answer.
 - The badge goes away as soon as the container runs the newer image, without waiting for the next check.
 - Images pinned by digest (`image@sha256:...`) are never reported as outdated, and neither are images built on the host.
-- Operators can click **Check for updates** on the Containers page to check every online host now. Hover over it to see when the hosts were last checked.
+- Operators can click **Check for updates** on the Containers page to check every online host now. Hover over it to see when the hosts were last checked. The [Stacks page](#stacks) and each stack's page have the same button.
 - Agents also check on their own every 6 hours, without registry logins, unless the hub checked in the last 5 hours.
 
 To update:
@@ -305,7 +305,10 @@ A stack is a compose file that TainerHub deploys to one host and keeps track of.
 Each row shows the host, when it was last deployed, who last edited it, how many containers are running, and its status. Badges:
 
 - **changes not deployed**: the saved files differ from what's running.
+- **N updates**: that many of its containers run an older image than the registry has (see [Image updates](#image-updates)). Update a managed stack with **Pull & redeploy**.
 - **auto**: [automatic updates](#automatic-updates) are on.
+
+Operators can click **Check for updates** to have every online host that runs a stack check for newer images now, as on the Containers page. When it's done it names the stacks that have newer images, and their badges update. Hover over the button to see when the hosts were last checked. A stack's page has the same button for its own host: it says how many of the stack's containers have a newer image, and marks each one with an **update** tag in its Containers list.
 
 Services start in the order the compose file's `depends_on` gives, also after the host reboots: see [Start order](#start-order).
 
@@ -350,6 +353,7 @@ On a stack's page, operators and admins have:
 | Button | What it does |
 | --- | --- |
 | **Deploy** | Runs `docker compose up -d` with the saved files. |
+| **Check for updates** | Has the stack's host check for newer images now. Containers with one get an **update** tag. |
 | **Pull & redeploy** | Pulls newer images (and rebuilds), then recreates containers whose image changed. This is how you update a stack. |
 | **Roll back** | Puts every service back on the images it ran before. See [Rolling back a stack](#rolling-back-a-stack). |
 | **Restart**, **Stop**, **Start** | Act on the stack's containers. **Stop** also ends a restart loop. |

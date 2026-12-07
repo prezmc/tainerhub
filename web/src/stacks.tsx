@@ -39,7 +39,8 @@ export function withLive(s: StackSummary, containers: Container[], hosts: Host[]
   else if (running === mine.length) status = 'running'
   else if (running === 0) status = 'stopped'
   else status = 'partial'
-  return { ...s, online, containers: mine.length, running, unhealthy, status }
+  const updates = mine.filter((c) => c.update).length
+  return { ...s, online, containers: mine.length, running, unhealthy, status, updates }
 }
 
 const statusTone: Record<StackStatus, Tone> = {
