@@ -263,6 +263,8 @@ func run(log *slog.Logger) error {
 	go (&registry.UpdateChecker{Reg: reg, Every: cfg.UpdateCheckEvery, Log: log.With("component", "update-checks")}).Run(ctx)
 	// Opt-in automatic updates, in the maintenance window set under Settings.
 	go apiSrv.RunAutoUpdates(ctx)
+	// Automatic prune (off until an admin turns it on under Settings).
+	go apiSrv.RunAutoPrune(ctx)
 	if err := apiSrv.LoadStatsSettings(ctx); err != nil {
 		log.Warn("load stats settings", "err", err)
 	}

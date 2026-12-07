@@ -904,6 +904,12 @@ const (
 	// (PruneResult). Images and volumes are never touched.
 	OpBuildCacheSize  = "buildcache.size"
 	OpBuildCachePrune = "buildcache.prune"
+	// OpContainersPrune removes stopped containers (exited, created or
+	// dead) that stopped more than Arg days ago (1 to 3650). Containers of
+	// a compose project are left (take the stack down instead), and so are
+	// TainerHub's own. Their volumes stay. Result: PruneResult (Reclaimed:
+	// the containers' writable layers).
+	OpContainersPrune = "containers.prune"
 	// OpHostDirStat describes the host folder Target (HostDirStat).
 	OpHostDirStat = "hostdir.stat"
 	// OpHostDirClear deletes what's inside the host folder Target. The agent
@@ -1384,7 +1390,7 @@ var OpKinds = map[string]bool{
 	OpContainerInspect: false, OpImagesList: false, OpVolumesList: false, OpNetworksList: false,
 	OpImagePull: true, OpImageRemove: true, OpImagesPrune: true,
 	OpVolumeRemove: true, OpVolumesPrune: true, OpNetworkRemove: true, OpNetworksPrune: true,
-	OpBuildCacheSize: false, OpBuildCachePrune: true,
+	OpBuildCacheSize: false, OpBuildCachePrune: true, OpContainersPrune: true,
 	OpHostDirStat: false, OpHostDirClear: true, OpFoldersMeasure: false,
 	OpContainerRemoveVolumes: true, OpSelfUpdate: true,
 	OpImagesCheckUpdates: false, OpContainerRecreate: true,
@@ -1477,6 +1483,10 @@ func ValidOperation(op Operation) error {
 	case OpImagesPrune, OpVolumesPrune, OpNetworksPrune:
 		if op.Arg != "" && op.Arg != "all" {
 			return errors.New("invalid prune mode")
+		}
+	case OpContainersPrune:
+		if _, err := PruneDays(op.Arg); err != nil {
+			return err
 		}
 	case OpContainerCreate:
 		if op.Share != nil {
@@ -1680,6 +1690,18 @@ type PruneResult struct {
 	// (pruning every unused image, and network share volumes a full volume
 	// prune leaves alone).
 	Kept []KeptItem `json:"kept,omitempty"`
+}
+
+// MaxPruneDays bounds OpContainersPrune's age (ten years).
+const MaxPruneDays = 3650
+
+// PruneDays reads OpContainersPrune's Arg: whole days, 1 to MaxPruneDays.
+func PruneDays(arg string) (int, error) {
+	n, err := strconv.Atoi(arg)
+	if err != nil || n < 1 || n > MaxPruneDays || strconv.Itoa(n) != arg {
+		return 0, fmt.Errorf("stopped for how long: give whole days from 1 to %d", MaxPruneDays)
+	}
+	return n, nil
 }
 
 type KeptItem struct {

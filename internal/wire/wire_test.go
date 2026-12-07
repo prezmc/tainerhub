@@ -45,3 +45,22 @@ func TestDecoderLimit(t *testing.T) {
 		t.Fatal("oversized message should fail")
 	}
 }
+
+func TestPruneDays(t *testing.T) {
+	for _, ok := range []string{"1", "30", "3650"} {
+		if _, err := PruneDays(ok); err != nil {
+			t.Errorf("%s: %v", ok, err)
+		}
+		if err := ValidOperation(Operation{Kind: OpContainersPrune, Arg: ok}); err != nil {
+			t.Errorf("op %s: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "0", "-1", "3651", "07", "1.5", "all", " 3"} {
+		if _, err := PruneDays(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+		if err := ValidOperation(Operation{Kind: OpContainersPrune, Arg: bad}); err == nil {
+			t.Errorf("op %q accepted", bad)
+		}
+	}
+}

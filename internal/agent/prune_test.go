@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/prezmc/tainerhub/internal/wire"
 )
@@ -168,5 +169,92 @@ func TestPruneAllVolumesKeepsShares(t *testing.T) {
 	shares = false
 	if _, err := d.Operate(t.Context(), wire.Operation{Kind: wire.OpVolumesPrune, Arg: "all"}); err != nil || pruned != 1 {
 		t.Fatalf("err %v, prune calls %d", err, pruned)
+	}
+}
+
+// TestPruneStoppedContainers: only standalone containers stopped (or never
+// started) before the cutoff go; compose projects' and TainerHub's own
+// stay, volumes are never removed with them, and Docker's refusals are
+// reported.
+func TestPruneStoppedContainers(t *testing.T) {
+	dir, err := os.MkdirTemp("", "thc") // short: unix socket paths are limited
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "d.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	deleted := []string{}
+	inspect := map[string]string{
+		"old":     `{"Created":"2026-01-01T00:00:00Z","State":{"FinishedAt":"2026-11-01T10:00:00.5Z"}}`,
+		"recent":  `{"Created":"2026-01-01T00:00:00Z","State":{"FinishedAt":"2026-12-05T10:00:00Z"}}`,
+		"never":   `{"Created":"2026-10-01T00:00:00Z","State":{"FinishedAt":"0001-01-01T00:00:00Z"}}`,
+		"refused": `{"Created":"2026-01-01T00:00:00Z","State":{"FinishedAt":"2026-10-01T00:00:00Z"}}`,
+		"garbled": `{"Created":"yesterday","State":{"FinishedAt":"soon"}}`,
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /containers/json", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("all") != "1" || !strings.Contains(q.Get("filters"), `"exited"`) || strings.Contains(q.Get("filters"), `"running"`) {
+			t.Errorf("list query: %s", r.URL.RawQuery)
+		}
+		w.Write([]byte(`[
+			{"Id":"old","Names":["/radarr-old"],"Image":"radarr:5","SizeRw":100},
+			{"Id":"recent","Names":["/radarr-new"],"Image":"radarr:5","SizeRw":50},
+			{"Id":"never","Names":["/gluetun-test"],"Image":"gluetun:3","SizeRw":7},
+			{"Id":"refused","Names":["/stuck"],"Image":"busybox","SizeRw":1},
+			{"Id":"garbled","Names":["/odd"],"Image":"busybox","SizeRw":1},
+			{"Id":"stack","Names":["/media-sonarr-1"],"Image":"sonarr:4","Labels":{"com.docker.compose.project":"media"}},
+			{"Id":"hub","Names":["/tainerhub-db"],"Image":"postgres:17"},
+			{"Id":"agent","Names":["/edge-agent"],"Image":"ghcr.io/prezmc/tainerhub-agent:1.2"}]`))
+	})
+	mux.HandleFunc("GET /containers/{id}/json", func(w http.ResponseWriter, r *http.Request) {
+		body, ok := inspect[r.PathValue("id")]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"message":"no such container"}`))
+			return
+		}
+		w.Write([]byte(body))
+	})
+	mux.HandleFunc("DELETE /containers/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if r.URL.RawQuery != "" {
+			t.Errorf("removal must not force or take volumes: %s", r.URL.RawQuery)
+		}
+		if id == "refused" {
+			w.WriteHeader(http.StatusConflict)
+			w.Write([]byte(`{"message":"removal of container stuck is already in progress"}`))
+			return
+		}
+		mu.Lock()
+		deleted = append(deleted, id)
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	})
+	srv := &http.Server{Handler: mux}
+	go srv.Serve(l)
+	t.Cleanup(func() { srv.Close() })
+
+	d := NewSocketDocker(sock)
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	pr, err := d.pruneStoppedContainers(t.Context(), 30*24*time.Hour, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(deleted, ",") != "old,never" {
+		t.Fatalf("removed %v, want old and never", deleted)
+	}
+	if pr.Deleted != 2 || pr.Reclaimed != 107 || len(pr.Kept) != 1 || pr.Kept[0].Name != "stuck" {
+		t.Fatalf("result %+v", pr)
+	}
+
+	// Through Operate, with the days as the argument.
+	if _, err := d.Operate(t.Context(), wire.Operation{Kind: wire.OpContainersPrune, Arg: "0"}); err == nil {
+		t.Fatal("0 days accepted")
 	}
 }

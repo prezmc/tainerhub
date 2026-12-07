@@ -6,6 +6,7 @@ import { Badge, Button, Card, CopyButton, ErrorNote, Input, PageHeader, useConfi
 import { RegistriesCard } from '../registries'
 import { AlertsCard } from '../alertsui'
 import { AutoUpdatesCard, Switch } from '../autoupdatesui'
+import { AutoPruneCard } from '../autopruneui'
 
 type HTTPSSettings = {
   publicURL: string
@@ -111,6 +112,7 @@ export function SettingsPage() {
         <PageHeader title="Settings" />
         <AlertsCard />
         <AutoUpdatesCard />
+        <AutoPruneCard />
         <RegistriesCard />
       </div>
     )
@@ -119,7 +121,7 @@ export function SettingsPage() {
 
   return (
     <div className="max-w-4xl space-y-6">
-      <PageHeader title="Settings" subtitle="HTTPS and passkeys through the reverse proxy you already run, automatic updates, and logins for private container registries." />
+      <PageHeader title="Settings" subtitle="HTTPS and passkeys through the reverse proxy you already run, automatic updates and prune, and logins for private container registries." />
 
       <Card className="flex flex-wrap items-center gap-4 px-5 py-4">
         {on ? <Lock className="size-5 text-lime-300" /> : <LockOpen className="size-5 text-ink-100/50" />}
@@ -287,6 +289,7 @@ export function SettingsPage() {
 
       <AlertsCard />
       <AutoUpdatesCard />
+      <AutoPruneCard />
       <RegistriesCard />
     </div>
   )

@@ -354,6 +354,18 @@ Prune returns `{"deleted", "reclaimed" (bytes), "kept": [{"name", "reason"}]}`. 
 - **Opting in** a container needs its host online: `404` if there's no container of that name, `409` if it shares its compose project with other containers or belongs to a stack TainerHub manages (opt the stack in instead) or is one of TainerHub's own, `400` if its image is pinned by digest, `503` if the host is offline. Opting out always works. A stack that is TainerHub's own project is refused with `409`.
 - All changes need a recent sign-in (`403 {"reauth": true}` otherwise) and refuse API tokens.
 
+### Automatic prune
+
+| Method | Path | Role | Token | Notes |
+| --- | --- | --- | --- | --- |
+| GET | `/api/auto-prune` | admin | yes | `{"window": {"settings", "zone", "next", "nextText"}, "run"}`: the settings and the current or last run (kept across restarts), or `null`. |
+| PUT | `/api/auto-prune/settings` | admin | **no** | Change the settings (below). Returns `window`. |
+| POST | `/api/auto-prune/run` | admin | **no** | Run the saved settings now (even while off). `202 {"runId"}`; `409 {"error", "runId"}` while a run is going. |
+| GET | `/api/hosts/{id}/auto-prune` | operator | yes | One host's part: `{"enabled", "included", "resources", "images", "stoppedDays", "nextText"?, "running"?, "last"}` (`last`: its outcome in the last run, or `null`). |
+
+- **Settings:** the schedule as for automatic updates (`enabled`, `days`, `time`, `timeZone`, `maxMinutes`; default off, Sundays at 04:00 for 1 hour), plus `allHosts` (true: every host, also later ones) or `hosts` (IDs), `images` (`""`, `dangling` or `unused`), `buildCache`, `networks`, `stoppedContainers` with `stoppedDays` (1 to 3650; default 30), and `volumes` (unused anonymous volumes; default off). At least one host and one resource; `400` with the reason otherwise.
+- **Run:** `id`, `trigger` (`window` or `manual`), `startedBy`, `startedAt`, `deadline`, `finishedAt`, `running`, `error`, `resources` (in the order pruned: `containers`, `images`, `networks`, `buildCache`, `volumes`), `freed` (bytes, all hosts), `hosts`: `[{"hostId", "host", "result" (ok, failed, skipped), "reason", "freed", "deleted", "steps": [{"resource", "deleted", "reclaimed", "error", "kept"}], "at"}]`.
+
 ### Users and invites
 
 | Method | Path | Role | Token | Notes |

@@ -576,6 +576,30 @@ The **Prune** menu cleans up one host at a time. Options are grouped under **On*
 
 If Docker refuses to remove an image during **All unused images**, the result names it and gives Docker's reason.
 
+#### Automatic prune
+
+Automatic prune is off until an admin with every host turns it on under **Settings → Automatic prune**. It runs the same prunes as the menu above on a schedule, so the same things stay: images kept for a stack's rollback (`tainerhub-rollback/…`), network share volumes, and anything a container uses.
+
+- **When.** **Days**, a **Start time**, a **Time zone** and how long to keep starting hosts (1 hour by default), like the [automatic update](#automatic-updates) window. The default is Sundays at 04:00. **Run now** runs the saved choice straight away, even while it's off.
+- **Hosts.** **All hosts**, including hosts added later, or **Only some hosts**.
+- **What to prune.** Each is a checkbox:
+
+| Option | Removes | Default |
+| --- | --- | --- |
+| **Images** | **dangling only** (untagged leftovers), **all unused**, or **leave them** | dangling only |
+| **Build cache** | what `docker build` keeps | on |
+| **Unused networks** | networks no container is attached to | on |
+| **Stopped containers** older than *N* days | standalone containers that stopped (or were created and never started) more than *N* days ago (30 by default). Containers of a compose project and TainerHub's own stay, and so do their volumes. Needs an agent from this version or later; an older one reports that it needs an update. | off |
+| **Unused anonymous volumes** | unnamed volumes no container uses. **Their data is deleted.** Named volumes and network shares stay. Turning it on asks you to confirm. | off |
+
+A run prunes each host in this order: stopped containers, images, networks, build cache, volumes. It works on up to four hosts at once and skips:
+
+- hosts that are offline,
+- a host while a job runs there (a deploy, a rollback, a move). If one starts in the middle, the rest is left for the next run,
+- everything while [automatic updates](#automatic-updates) are running: the run waits for them to finish, and skips the hosts if they're still going when its time is up.
+
+**Results.** The card's **Last run** lists each host with what it freed, or why it failed or was skipped; the last run is kept across hub restarts. On the Resources page, picking a host shows a line with its schedule and its last result (operators and up). Each pruned host is written to the [audit log](#audit-log) (action `prune.auto`, actor `automatic prune`) with the space freed, and raises a **Container activity** [alert](#alerts) ("Automatic prune freed 1.2 GB on alpha", or that it failed and why). Saving the settings is logged as `prune.auto_settings` and **Run now** as `prune.auto_run`. Saving and **Run now** need a [recent sign-in](#the-fresh-sign-in-rule).
+
 ### Network shares (SMB and NFS)
 
 For a full example (a download stack using a NAS share), see the [download stack guide](media-stack.md).
@@ -745,10 +769,10 @@ TainerHub checks every 30 seconds, from what agents already send, for:
 | **Security change** | a role or a user's hosts change, a passkey, password or recovery codes change, an API token is made or revoked, sign-in or HTTPS settings change, or a host is enrolled again (its old certificate stops working) | on | warning |
 | **Failed sign-ins** | this many failed sign-ins within 10 minutes (at most one notice per 10 minutes) | 5 | warning |
 | **Stack activity** | someone creates, edits, deploys, stops, removes or rolls back a stack | on | info |
-| **Container activity** | someone starts, stops, restarts, updates, creates or removes a container, or removes an image, volume or network | on | info |
+| **Container activity** | someone starts, stops, restarts, updates, creates or removes a container, or removes an image, volume or network; and what each [automatic prune](#automatic-prune) freed, or why it failed | on | info |
 | **Host changes** | a host is added, removed or renamed, or its agent, Docker Engine or OS packages are updated | on | info |
 | **User changes** | someone is invited, joins or is removed | on | info |
-| **Settings changes** | alert rules or channels, registry logins, automatic update or other settings change | on | info |
+| **Settings changes** | alert rules or channels, registry logins, automatic update or prune settings, or other settings change | on | info |
 
 The activity alerts come from the [audit log](#audit-log), so they say who did what. Automatic updates have their own alerts (**Update failed**, **Automatic update done**), not activity notices.
 
@@ -834,6 +858,7 @@ There are four roles. Each can do everything the one before it can.
 | Turn automatic updates on or off for a stack or container | | | ✓ | ✓ |
 | Dismiss an **Update failed** alert | | | ✓ | ✓ |
 | Delete and prune volumes; remove a container with its volumes | | | ✓ | ✓ |
+| See a host's [automatic prune](#automatic-prune) schedule and last result on the Resources page | | ✓ | ✓ | ✓ |
 | Create [network share volumes](#network-shares-smb-and-nfs) and install the host's mount tools | | | ✓ | ✓ |
 | Open a terminal in a container | | | ✓ | ✓ |
 | Update TainerHub, agents, Docker Engine and OS packages; switch the stats source | | | ✓ | ✓ |
@@ -841,7 +866,7 @@ There are four roles. Each can do everything the one before it can.
 | Add, rename and remove hosts; create join tokens | | | ✓ | ✓ |
 | Invite users, change roles and hosts, remove users (lower roles only) | | | ✓ | ✓ |
 | See and revoke API tokens of users with a lower role | | | ✓ | ✓ |
-| Settings: HTTPS, passkeys, alerts, automatic update window, registry logins | | | ✓ | ✓ |
+| Settings: HTTPS, passkeys, alerts, automatic update window, [automatic prune](#automatic-prune) (including volumes), registry logins | | | ✓ | ✓ |
 | Manage admins | | | | ✓ |
 
 The owner is the account created at setup. There is one owner, and nobody else can change or remove it. These rules are enforced by the hub's API, not just hidden in the UI. To script TainerHub, see the [API guide](api.md).
@@ -884,6 +909,7 @@ It records, among other things:
 - hosts added, renamed and removed, and agents enrolled,
 - TainerHub, Docker Engine and OS package updates, mount tools installed, and stats-source changes,
 - automatic update settings, opt-ins and every update they make,
+- automatic prune settings, **Run now**, and what each run freed on each host,
 - users invited, joined, changed and removed, and API tokens created and revoked,
 - registry logins and HTTPS and sign-in settings,
 - alerts starting and clearing, alert rules, and channels added, changed and removed.
@@ -896,11 +922,12 @@ The hub deletes entries older than 365 days. To change that, set `TAINERHUB_AUDI
 
 <img src="images/settings-https.png" width="900" alt="Settings: HTTPS &amp; passkeys, with the steps for Nginx Proxy Manager">
 
-Admins with every host: **Settings**. It has four parts.
+Admins with every host: **Settings**. It has five parts.
 
 - **HTTPS and passkeys.** Whether HTTPS and passkeys are on, and four steps to set them up through your reverse proxy. Once HTTPS is on, a switch makes **accounts with a passkey use it on the secure address**, and a warning appears if no trusted proxy is set. Turning HTTPS on or off and changing the switch need a [recent sign-in](#the-fresh-sign-in-rule). See [HTTPS and passkeys](https-and-passkeys.md).
 - **Alerts.** Where alerts are sent and which to watch for. See [Where alerts go](#where-alerts-go).
 - **Automatic updates.** The window and the recent results. See [Automatic updates](#automatic-updates).
+- **Automatic prune.** The schedule, hosts, what to prune and the last run. See [Automatic prune](#automatic-prune).
 - **Container registries.** Logins for private images (below).
 
 ### Private registries

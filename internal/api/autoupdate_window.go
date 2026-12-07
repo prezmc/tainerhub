@@ -66,7 +66,7 @@ func (s *autoSettings) validate() error {
 		seen[d] = true
 	}
 	if len(seen) == 0 {
-		return errors.New("choose at least one day (or turn automatic updates off)")
+		return errors.New("choose at least one day (or turn the schedule off)")
 	}
 	days := []string{}
 	for _, w := range append(weekdays[1:], weekdays[0]) { // Monday first

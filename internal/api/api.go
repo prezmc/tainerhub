@@ -71,6 +71,7 @@ type Server struct {
 	autoDB   autoUpdateStore // automatic updates and stack jobs (see autoupdate.go)
 
 	autoUp autoUpdater // automatic updates: window schedule and runs
+	pruner autoPruner  // automatic prune: schedule and runs (see autoprune.go)
 
 	// Mon keeps trends and raises alerts (see alerts.go); nil in tests
 	// that don't need it.
@@ -181,6 +182,8 @@ func (s *Server) routes() []route {
 		rt("GET /api/hosts/{id}/build-cache", "operator", scopeHost, func(w http.ResponseWriter, r *http.Request) {
 			s.runOp(w, r, wire.Operation{Kind: wire.OpBuildCacheSize}, "")
 		}),
+		// the Resources page's line about automatic prune on this host
+		rt("GET /api/hosts/{id}/auto-prune", "operator", scopeHost, s.hostAutoPrune),
 		rt("POST /api/hosts/{id}/build-cache/prune", "operator", scopeHost, func(w http.ResponseWriter, r *http.Request) {
 			s.runOp(w, r, wire.Operation{Kind: wire.OpBuildCachePrune}, "build cache")
 		}),
@@ -264,6 +267,10 @@ func (s *Server) routes() []route {
 		rt("PUT /api/auto-updates/settings", "admin", scopeHub, s.putAutoSettings),
 		rt("POST /api/auto-updates/run", "admin", scopeHub, s.runAutoUpdatesNow),
 		rt("GET /api/auto-updates/runs/latest", "admin", scopeHub, s.latestAutoRunHandler),
+		// automatic prune (see autoprune.go); changes need a fresh sign-in
+		rt("GET /api/auto-prune", "admin", scopeHub, s.getAutoPrune),
+		rt("PUT /api/auto-prune/settings", "admin", scopeHub, s.putAutoPrune),
+		rt("POST /api/auto-prune/run", "admin", scopeHub, s.runAutoPruneNow),
 		rt("PUT /api/stacks/{sid}/auto-update", "admin", scopeStack, s.stackAutoUpdate),
 		rt("PUT /api/hosts/{id}/containers/{name}/auto-update", "admin", scopeHost, s.containerAutoUpdate),
 		rt("POST /api/hosts/{id}/update", "admin", scopeHost, s.updateHost),
