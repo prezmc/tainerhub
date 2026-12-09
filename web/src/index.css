@@ -115,5 +115,17 @@ body {
 .safe-bottom { padding-bottom: var(--safe-bottom); }
 /* things pinned to the bottom of the screen sit above the tab bar */
 .above-tabbar { bottom: calc(1rem + var(--tabbar-h) + var(--safe-bottom)); }
+/* The bottom tab bar. In the home screen app on iOS 26, Safari sometimes
+   leaves the layout viewport shorter than the screen (after the keyboard
+   closes, or when the app comes back from the background), and anything at
+   bottom: 0 then floats partway up with the page showing underneath. The
+   home screen app has no browser toolbar, so the large viewport (100lvh) is
+   always the real screen height: pin the bar from the top against that
+   instead. In Safari itself keep bottom: 0, which iOS lines up with its own
+   floating toolbar. */
+.tabbar { bottom: 0; }
+@media (display-mode: standalone) {
+  .tabbar { bottom: auto; top: calc(100lvh - var(--tabbar-h) - var(--safe-bottom)); }
+}
 /* no grey flash when tapping links and buttons in the home screen app */
 html { -webkit-tap-highlight-color: transparent; }
