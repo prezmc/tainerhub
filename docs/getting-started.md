@@ -212,6 +212,7 @@ Each green build of TainerHub's `main` branch publishes new images. The hub asks
 
 - **Update** on a server's row updates that server's TainerHub containers.
 - **Update everything** updates the other servers first and the hub's own server last.
+- A server is listed even when TainerHub is the latest version if one of its TainerHub containers has a newer image, such as the hub's database (`postgres:17-alpine`). **Update** then recreates just those, keeping their volumes and settings; TainerHub pauses for a few seconds while its database restarts.
 
 Only TainerHub's own containers are recreated. Your other containers aren't touched. When the hub's server is updated, the hub restarts, and the page reconnects and reloads by itself, usually within a minute or two.
 

@@ -3,7 +3,9 @@ import { AlertTriangle } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, can, errorText, pullErrorText, type Activity, type Container, type DetailResponse, type Host, type Me, type VolumeRes } from './api'
 import { cx, useConfirm, useToast } from './ui'
-import { ownConsequence, ownContainer, ownServerCommands, type OwnContainer } from './own'
+import { ownConsequence, ownContainer, ownServerCommands, ownUpdateHow, type OwnContainer } from './own'
+import { hubAdmin } from './hostscope'
+import { useNavigate } from '@tanstack/react-router'
 import { networkUsers, sharedNetConsequence } from './sharednet'
 import { byStorage } from './storage'
 import type { Incident } from './alerts'
@@ -102,17 +104,21 @@ const verbs: Partial<Record<Action, { verb: string; ing: string }>> = {
  * The dialog for an action the agent refuses on TainerHub's own containers:
  * says why up front and how to do it on purpose, instead of letting it fail.
  */
-function refusedDialog(c: Container, action: Action, own: OwnContainer) {
+function refusedDialog(c: Container, action: Action, own: OwnContainer, canUpdate = false) {
   const v = verbs[action]!
   if (action === 'recreate') {
+    const how = ownUpdateHow(c, own, canUpdate)
     return {
-      title: `Update ${c.name} from Hosts → Updates`,
+      title: `Update ${c.name} from the Hosts page`,
       body: (
         <>
-          {c.name} is {own.what}. Recreating it from here would stop it halfway through, so TainerHub's own containers are updated from the update card on the Hosts page.
+          <p>{how.why}</p>
+          <p className="mt-3">{how.how}</p>
+          <p className="mt-3">Or, on {c.hostName}, in the folder with TainerHub's compose file:</p>
+          <Cmd>{how.server}</Cmd>
         </>
       ),
-      confirm: null,
+      confirm: canUpdate ? 'Open the Hosts page' : null,
     }
   }
   const cmds = ownServerCommands(c, action, own)
@@ -194,6 +200,7 @@ export function useContainerAction() {
   const toast = useToast()
   const confirm = useConfirm()
   const ownProject = useOwnProject()
+  const navigate = useNavigate()
   const m = useMutation({
     mutationFn: ({ c, action }: { c: Container; action: Action }) => api(`/api/hosts/${c.hostId}/containers/${encodeURIComponent(c.id)}/${action}`, { method: 'POST' }),
     onSuccess: (data, { c, action }) => {
@@ -222,7 +229,8 @@ export function useContainerAction() {
     async (c: Container, action: Action): Promise<boolean> => {
       const own = takesDown(action) ? ownContainer(c, ownProject(c.hostId)) : null
       if (own && (own.refused || action === 'recreate')) {
-        await confirm(refusedDialog(c, action, own))
+        const canUpdate = hubAdmin(qc.getQueryData<Me>(['me'])?.user)
+        if ((await confirm(refusedDialog(c, action, own, canUpdate))) && action === 'recreate') navigate({ to: '/hosts' })
         return false
       }
       // Containers in this one's network (a VPN gateway's apps) lose it
@@ -330,7 +338,7 @@ export function useContainerAction() {
       mutate({ c, action })
       return true
     },
-    [confirm, mutate, qc, removeWithVolumes, ownProject, toast],
+    [confirm, mutate, navigate, qc, removeWithVolumes, ownProject, toast],
   )
   const pendingId = m.isPending ? m.variables?.c.id : removeVolumes.isPending ? removeVolumes.variables?.c.id : undefined
   return { run, pendingId }

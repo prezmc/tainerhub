@@ -530,8 +530,11 @@ Each `fleet` event carries the whole fleet, so for change notifications compare 
 
 ```sh
 th "$TH/api/updates" | jq '{hubVersion, hubCurrent, latest: .latest.version, dockerLatest,
-  behind: [.hosts[] | select(.current | not) | .name]}'
+  behind: [.hosts[] | select(.current | not) | .name],
+  ownImages: [.hosts[] | select(.ownImages) | {host: .name, containers: [.ownImages[].name]}]}'
 ```
+
+Each host's `ownImages` lists TainerHub's own containers on it (its compose project) whose image has a newer one, even when `current` is true. `POST /api/hosts/{id}/update` pulls and recreates them.
 
 Use `POST /api/updates/check` to ask GitHub now instead of using the cached answer.
 

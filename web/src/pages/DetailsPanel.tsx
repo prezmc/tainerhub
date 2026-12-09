@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowRightLeft, ChartLine, Clock, Cpu, Database, Eye, EyeOff, HardDrive, HeartPulse, Network, Play, Plug, RotateCw, ScrollText, Settings2, Square, SquareTerminal, Tag, Trash2, Variable, X, type LucideIcon } from 'lucide-react'
+import { ArrowRightLeft, ChartLine, Clock, Cpu, Database, Download, Eye, EyeOff, HardDrive, HeartPulse, Network, Play, Plug, RotateCw, ScrollText, Settings2, Square, SquareTerminal, Tag, Trash2, Variable, X, type LucideIcon } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api, can, errorText, isStoppable, mem, timeAgo, type Container, type ContainerDetail, type Host } from '../api'
 import { addressText, loopback, portMappings } from '../ports'
@@ -100,6 +100,22 @@ export function DetailsPanel({ container, onClose }: { container: Container; onC
                     Start
                   </Button>
                 ))}
+              {/* A newer image (the UPDATE badge): Pull & recreate, or for
+                  TainerHub's own containers, how to update them. */}
+              {operator && container.update && (
+                <Button
+                  icon={Download}
+                  disabled={pendingId === container.id}
+                  onClick={async () => {
+                    // TainerHub's own containers: the dialog may open the Hosts page; close to show it.
+                    const from = window.location.pathname
+                    await run(container, 'recreate')
+                    if (window.location.pathname !== from) onClose()
+                  }}
+                >
+                  Update
+                </Button>
+              )}
               {operator && (
                 <Button icon={RotateCw} variant="primary" disabled={pendingId === container.id} onClick={() => run(container, 'restart')}>
                   Restart
