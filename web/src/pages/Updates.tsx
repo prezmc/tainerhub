@@ -26,7 +26,16 @@ type HostUpdate = {
   note?: string
   /** Pending OS package updates, as of the host's last check (none until checked). */
   os?: OSStatus
+  /**
+   * TainerHub's own containers on this host (its compose project: on the
+   * hub's server, the hub and its database) with a newer image. Updating
+   * the host pulls and recreates them, even when TainerHub is current.
+   */
+  ownImages?: { name: string; image: string }[]
 }
+
+/** The host has something to update: an older TainerHub, or newer images for TainerHub's own containers. */
+const hostBehind = (h: { current: boolean; ownImages?: unknown[] }) => !h.current || (h.ownImages?.length ?? 0) > 0
 type OSPackage = { name: string; from?: string; to: string; origin?: string; security?: boolean }
 type OSStatus = {
   os?: string
@@ -73,6 +82,8 @@ type DockerPlan = {
   warning?: string
 }
 
+const ownNames = (h: HostUpdate) => (h.ownImages ?? []).map((i) => i.name).join(', ')
+
 /** "5:29.10.0-1~debian.12~bookworm" -> "29.10.0" */
 const pkgVersion = (v?: string) => v?.match(/\d+\.\d+\.\d+/)?.[0] ?? v ?? ''
 
@@ -108,13 +119,24 @@ export function UpdatesCard() {
 
   if (!u.data) return null
   const d = u.data
-  const stale = d.hosts.filter((h) => !h.current)
+  const stale = d.hosts.filter(hostBehind)
+  // Newer images for TainerHub's own containers don't need GitHub's answer.
+  const imagesOnly = stale.some((h) => h.ownImages?.length)
   const hubHost = d.hosts.find((h) => h.hubHost)
   const hubCurrent = d.hubCurrent || !hubWide
 
   const updateOne = async (h: HostUpdate) => {
     await api(`/api/hosts/${h.id}/update`, { method: 'POST' })
-    if (h.hubHost) {
+    if (h.hubHost && h.current && d.hubCurrent) {
+      // Same TainerHub version: only newer images (its database, say). The
+      // hub keeps running unless its own image changed; requests fail for a
+      // few seconds while the database restarts.
+      toast('good', `${h.name} is pulling newer images for ${ownNames(h)}; they restart when pulled`)
+      setTimeout(() => {
+        qc.invalidateQueries({ queryKey: ['updates'] })
+        qc.invalidateQueries({ queryKey: ['containers'] })
+      }, 20_000)
+    } else if (h.hubHost) {
       setRestarting(true)
       const ok = await waitForNewHub(d.hubVersion)
       if (ok) window.location.reload()
@@ -135,8 +157,11 @@ export function UpdatesCard() {
       title: target === 'all' ? 'Update everything?' : `Update ${target.name}?`,
       body: (
         <>
-          Pulls the newest TainerHub images and recreates only the containers that changed. Your other containers aren't touched.
-          {touchesHub && ' The hub restarts too: this page will reconnect on its own in a minute or so.'}
+          Pulls the newest TainerHub images and recreates only the containers that changed, from TainerHub's compose file (their volumes, networks and settings stay). Your other
+          containers aren't touched.
+          {list.some((h) => h.ownImages?.length) && ` Newer images: ${list.flatMap((h) => (h.ownImages ?? []).map((i) => i.name)).join(', ')}.`}
+          {list.some((h) => h.ownImages?.some((i) => i.name.includes('postgres'))) && " TainerHub stops answering for a few seconds while its database restarts, then reconnects on its own."}
+          {touchesHub && !(d.hubCurrent && list.every((h) => h.current)) && ' The hub restarts too: this page will reconnect on its own in a minute or so.'}
         </>
       ),
       confirm: 'Update',
@@ -253,20 +278,25 @@ export function UpdatesCard() {
         <Button variant="ghost" icon={RefreshCw} loading={checking} disabled={checking} onClick={checkNow} title="Ask GitHub for the newest version now">
           Check now
         </Button>
-        {!upToDate && d.latest && stale.some((h) => h.canUpdate) && (
+        {!upToDate && (d.latest || imagesOnly) && stale.some((h) => h.canUpdate) && (
           <Button variant="primary" icon={RefreshCw} loading={busy === 'all'} disabled={!!busy} onClick={() => run('all')}>
             Update everything
           </Button>
         )}
       </div>
       <AutoUpdatesSummary />
-      {!upToDate && d.latest && (
+      {!upToDate && (d.latest || imagesOnly) && (
         <ul className="mt-4 divide-y divide-line rounded-[3px] ring-1 ring-line">
           {stale.map((h) => (
             <li key={h.id} className="flex flex-wrap items-center gap-3 px-4 py-2.5 text-sm">
               <span className="font-semibold text-white">{h.name}</span>
               {h.hubHost && <Badge tone="accent">hub + agent</Badge>}
               <span className="mono text-xs text-ink-100/50">{h.version || 'unknown version'}</span>
+              {!!h.ownImages?.length && (
+                <span className="text-xs text-lime-200/80" title={h.ownImages.map((i) => `${i.name}: ${i.image}`).join('\n')}>
+                  newer image{h.ownImages.length > 1 ? 's' : ''} for {ownNames(h)}
+                </span>
+              )}
               <span className="ml-auto text-xs text-ink-100/50">{h.note}</span>
               <Button icon={RefreshCw} loading={busy === h.id} disabled={!!busy || !h.canUpdate} onClick={() => run(h)}>
                 Update

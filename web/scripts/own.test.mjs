@@ -1,7 +1,7 @@
 // Tests for src/own.ts. Run with `npm test`.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { imageName, ownConsequence, ownContainer, ownResource, ownServerCommands } from '../src/own.ts'
+import { imageName, ownConsequence, ownContainer, ownResource, ownServerCommands, ownUpdateHow } from '../src/own.ts'
 
 const c = (name, image, project) => ({ name, image, project, hostName: 'nas' })
 
@@ -68,4 +68,16 @@ test('ownResource spots TainerHub’s volumes and networks', () => {
   assert.equal(ownResource({ name: 'th_db', usedBy: ['tainerhub-postgres'] }), true)
   assert.equal(ownResource({ name: 'app_data', project: 'app', usedBy: ['web'] }, 'th'), false)
   assert.equal(ownResource({ name: 'mytainerhubish', usedBy: [] }), false)
+})
+
+test('own containers say how to update them: the Hosts page, or the server', () => {
+  const db = c('tainerhub-postgres', 'postgres:17-alpine', 'tainerhub')
+  const o = ownContainer(db, 'tainerhub')
+  const admin = ownUpdateHow(db, o, true)
+  assert.match(admin.why, /TainerHub's database/)
+  assert.match(admin.why, /same volume, network and settings/)
+  assert.match(admin.how, /^Use Update on nas in the update card on the Hosts page/)
+  assert.match(admin.how, /reconnects on its own/)
+  assert.equal(admin.server, 'docker compose pull && docker compose up -d')
+  assert.match(ownUpdateHow(db, o, false).how, /^Ask an admin/)
 })

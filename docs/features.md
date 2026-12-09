@@ -59,7 +59,7 @@ The `…` button (**More actions**) adds:
 | **Terminal** | Opens a [shell](#terminal) in a running container. Admins only. |
 | **Pause** / **Resume** | Freezes and unfreezes the container's processes. |
 | **Kill** | Sends `SIGKILL` at once, with no clean shutdown. |
-| **Update this container** | Pull & recreate: pulls the newest version of the image and replaces the container with an identical one. If the new one doesn't start, the old one is put back. Any container, in a stack or not (see [Updating one container of a stack](#updating-one-container-of-a-stack)). |
+| **Update this container** | Pull & recreate: pulls the newest version of the image and replaces the container with an identical one. If the new one doesn't start, the old one is put back. Any container, in a stack or not (see [Updating one container of a stack](#updating-one-container-of-a-stack)). The details panel has the same **Update** button when the image has a newer version. TainerHub's own containers have **Update…** instead, which explains how they're updated ([below](#tainerhubs-own-containers)). |
 | **Update via its stack** | Opens the container's stack on the Stacks page, to update all its containers together. For containers that share a compose project with others, or belong to a stack TainerHub manages. |
 | **Move to another host…** | See [Moving a container to another host](#moving-a-container-to-another-host). Admins only, standalone containers. |
 | **Move with its stack…** | Opens its stack, which you can [move](#moving-a-stack-to-another-host). Admins only. |
@@ -86,7 +86,7 @@ The hub, its database and the agents get extra warnings.
 - **Actions the agent refuses**: Stop, Kill, Pause, Remove and Pull & recreate on anything in the compose project the agent itself runs in (on the hub's server, that includes the hub and its database). The dialog says why and gives the commands to do it on the server yourself, for example `docker stop tainerhub`, and `docker compose -p tainerhub up -d` to bring it back.
 - **Actions that go through**: the dialog says what breaks and you tick a box first. Removing an agent cuts its host off until the agent runs again. Stopping or removing the hub or its database takes TainerHub down for every host.
 - Deleting or pruning TainerHub's own volumes, or removing its networks, asks the same way.
-- They can't be moved to another host, and they're updated from the [update card](#update-card) on the Hosts page.
+- They can't be moved to another host, and they're updated from the [update card](#update-card) on the Hosts page. When one has a newer image, its **More actions** menu and its details panel have **Update**, which says why and opens the Hosts page.
 
 #### Containers in another container's network
 
@@ -673,7 +673,9 @@ Admins see this card at the top of the Hosts page. Admins limited to some hosts 
 
 #### TainerHub updates
 
-The running version, the latest published version and its description, and when the hub last asked GitHub. It asks every 15 minutes; **Check now** asks right away. When servers are behind, each one is listed with **Update**, and **Update everything** updates them all, the hub's server last. See [Keep TainerHub up to date](getting-started.md#6-keep-tainerhub-up-to-date).
+The running version, the latest published version and its description, and when the hub last asked GitHub. It asks every 15 minutes; **Check now** asks right away. When servers are behind, each one is listed with **Update**, and **Update everything** updates them all, the hub's server last.
+
+A server is also listed when one of TainerHub's own containers on it has a newer image (the UPDATE badge), even if TainerHub itself is the latest version: a new `postgres:17-alpine` for the hub's database, say. Its row says which containers, and **Update** pulls the newer images and recreates only those, from TainerHub's compose file, so they keep their volume, network and settings. While the database restarts, TainerHub stops answering for a few seconds and then reconnects on its own. See [Keep TainerHub up to date](getting-started.md#6-keep-tainerhub-up-to-date).
 
 #### Docker Engine
 

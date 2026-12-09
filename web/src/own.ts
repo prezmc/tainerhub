@@ -85,6 +85,32 @@ export function ownServerCommands(c: { name: string }, action: string, o: OwnCon
   }
 }
 
+/**
+ * How one of TainerHub's own containers gets a newer image. Pull & recreate
+ * from the container list refuses them (it would take TainerHub down
+ * halfway through); the host's update on the Hosts page pulls and recreates
+ * them with docker compose instead, from the same compose file, so the
+ * volume, network and settings stay as they are. canUpdate: the user may
+ * use that card (a hub-wide admin).
+ */
+export function ownUpdateHow(c: { name: string; hostName: string }, o: OwnContainer, canUpdate: boolean): { why: string; how: string; server: string } {
+  const down =
+    o.kind === 'database'
+      ? 'TainerHub stops answering for a few seconds while its database restarts, then reconnects on its own.'
+      : o.kind === 'hub'
+        ? 'The hub restarts; this page reconnects on its own.'
+        : o.kind === 'agent'
+          ? `${c.hostName} reconnects in a few seconds.`
+          : 'It restarts with the rest of TainerHub.'
+  return {
+    why: `${c.name} is ${o.what}. Updating it on its own from here would stop it halfway through, so it updates with the rest of TainerHub, from its compose file: the same volume, network and settings, on the newer image.`,
+    how: canUpdate
+      ? `Use Update on ${c.hostName} in the update card on the Hosts page. It pulls the newer images for TainerHub's own containers and recreates only the ones that changed. ${down}`
+      : `Ask an admin to use Update on ${c.hostName} in the update card on the Hosts page. ${down}`,
+    server: `docker compose pull && docker compose up -d`,
+  }
+}
+
 type ResourceLike = { name: string; project?: string; usedBy: string[] }
 
 /**

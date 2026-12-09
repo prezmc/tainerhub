@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -226,6 +227,35 @@ type hostUpdate struct {
 	// StatsFromDocker: an admin chose Docker as this host's stats source.
 	StatsFromDocker bool   `json:"statsFromDocker"`
 	Note            string `json:"note,omitempty"`
+	// OwnImages: containers of the compose project the agent runs in (on the
+	// hub's server: the hub, its database and the agent) whose image has a
+	// newer one in the registry. Updating the host pulls and recreates them,
+	// even when TainerHub itself is the latest version (a new postgres, say).
+	OwnImages []ownImage `json:"ownImages,omitempty"`
+}
+
+// ownImage is one of TainerHub's own containers with a newer image.
+type ownImage struct {
+	Name  string `json:"name"`
+	Image string `json:"image"`
+}
+
+// ownImagesBehind lists the containers in the agent's own compose project
+// (ownProject) that run an older image than the registry's. Those are what
+// the host's update (agent selfUpdate: compose up --pull always) pulls and
+// recreates; per-container Pull & recreate refuses them (see planRecreate).
+func ownImagesBehind(cs []wire.Container, ownProject string) []ownImage {
+	if ownProject == "" {
+		return nil
+	}
+	var out []ownImage
+	for _, c := range cs {
+		if strings.EqualFold(c.Project, ownProject) && c.UpdateAvailable && updateableRef(c.Image) {
+			out = append(out, ownImage{Name: c.Name, Image: c.Image})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }
 
 func (s *Server) updates(w http.ResponseWriter, r *http.Request) {
@@ -266,7 +296,9 @@ func (s *Server) writeUpdates(w http.ResponseWriter, r *http.Request, latest *la
 		u := hostUpdate{ID: h.ID, Name: h.Name, HubHost: h.ID == local}
 		if a := s.Reg.Get(h.ID); a != nil {
 			u.Online = true
-			if hello := a.Status().Hello; hello != nil {
+			st := a.Status()
+			if hello := st.Hello; hello != nil {
+				u.OwnImages = ownImagesBehind(st.Containers, hello.OwnProject)
 				u.Version = hello.AgentVersion
 				u.Docker = hello.DockerVersion
 				u.CgroupStats = hello.CgroupStats

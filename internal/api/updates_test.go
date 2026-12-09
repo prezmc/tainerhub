@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/prezmc/tainerhub/internal/wire"
 )
 
 func TestLatestAndIsCurrent(t *testing.T) {
@@ -38,5 +40,32 @@ func TestLatestAndIsCurrent(t *testing.T) {
 	}
 	if !isCurrent("dev", nil) {
 		t.Error("without a known latest version, don't claim an update is needed")
+	}
+}
+
+// A newer image for one of TainerHub's own containers (its database, say)
+// is offered from Hosts → Updates even when TainerHub is the latest
+// version, since per-container Pull & recreate refuses them. Only the
+// agent's own project counts: that's what the host's update recreates.
+func TestOwnImagesBehind(t *testing.T) {
+	cs := []wire.Container{
+		{Name: "tainerhub", Image: "ghcr.io/prezmc/tainerhub:latest", Project: "tainerhub"},
+		{Name: "tainerhub-postgres", Image: "postgres:17-alpine", Project: "tainerhub", UpdateAvailable: true},
+		{Name: "tainerhub-agent", Image: "ghcr.io/prezmc/tainerhub-agent:latest", Project: "tainerhub", UpdateAvailable: true},
+		{Name: "pinned", Image: "postgres@sha256:abc", Project: "tainerhub", UpdateAvailable: true},
+		{Name: "demo-web-1", Image: "nginx:1", Project: "demo", UpdateAvailable: true},
+		{Name: "tainerhub-lookalike", Image: "redis:7", Project: "other", UpdateAvailable: true},
+	}
+	got := ownImagesBehind(cs, "tainerhub")
+	if len(got) != 2 || got[0].Name != "tainerhub-agent" || got[1].Name != "tainerhub-postgres" || got[1].Image != "postgres:17-alpine" {
+		t.Fatalf("got %+v", got)
+	}
+	if got := ownImagesBehind(cs, ""); got != nil {
+		t.Fatalf("no own project: %+v", got)
+	}
+	// Per-container updates still refuse the database: the host's update
+	// recreates it with docker compose, keeping its volume, network and env.
+	if n := planRecreate(cs[1], cs, nil, "tainerhub", false); !strings.Contains(n.Refusal, "Hosts → Updates") {
+		t.Fatalf("postgres: %+v", n)
 	}
 }

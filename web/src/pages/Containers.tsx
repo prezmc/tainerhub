@@ -363,7 +363,8 @@ const Row = memo(function Row({ c, host, operator, admin, showHost, busy, run, v
   const stoppable = isStoppable(c)
   const act = (a: Action) => run(c, a)
   const viaStack = useUpdatesViaStack(c)
-  const own = c.name.startsWith('tainerhub')
+  // TainerHub's own containers update from the Hosts page; their menu entry says how.
+  const own = !!ownContainer(c, host?.hello?.own_project)
   const ports = (c.ports ?? []).filter((p) => p.includes('->'))
   const uptime = c.status.replace(/\s*\((un)?healthy\)/, '')
 
@@ -441,6 +442,8 @@ const Row = memo(function Row({ c, host, operator, admin, showHost, busy, run, v
                 { label: 'Kill', icon: Zap, onClick: () => act('kill'), danger: true, hidden: !stoppable },
                 // Any container updates on its own; a stack's can also update with the stack.
                 { label: 'Update this container', icon: Download, onClick: () => act('recreate'), hidden: own },
+                // TainerHub's own: explains, and opens the Hosts page's update card.
+                { label: 'Update…', icon: Download, onClick: () => act('recreate'), hidden: !own || !c.update },
                 {
                   label: 'Update via its stack',
                   icon: Boxes,
