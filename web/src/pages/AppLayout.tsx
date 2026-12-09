@@ -154,6 +154,33 @@ export function AppLayout() {
       document.documentElement.style.removeProperty('--tabbar-h')
     }
   }, [screen.compact])
+  // iOS 26 can leave the viewport stuck short after the keyboard closes or the
+  // app returns from the background. Scrolling by nothing makes it measure
+  // the screen again, so the bars snap back into place.
+  useEffect(() => {
+    if (!screen.compact) return
+    let frame = 0
+    const settle = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        const el = document.activeElement
+        if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || (el instanceof HTMLElement && el.isContentEditable)) return
+        window.scrollTo(window.scrollX, window.scrollY)
+      })
+    }
+    const onVisible = () => document.visibilityState === 'visible' && settle()
+    document.addEventListener('focusout', settle)
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('pageshow', settle)
+    window.visualViewport?.addEventListener('resize', settle)
+    return () => {
+      cancelAnimationFrame(frame)
+      document.removeEventListener('focusout', settle)
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('pageshow', settle)
+      window.visualViewport?.removeEventListener('resize', settle)
+    }
+  }, [screen.compact])
 
   if (me.isPending) return <div className="flex min-h-screen items-center justify-center text-sm text-ink-100/60">Loading…</div>
   if (me.isError && me.error instanceof ApiError && me.error.status === 401) {
@@ -286,7 +313,7 @@ export function AppLayout() {
             </main>
           </div>
           {screen.compact && (
-            <nav aria-label="Main" className="safe-x safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-line bg-canvas/90 backdrop-blur-md">
+            <nav aria-label="Main" className="tabbar safe-x safe-bottom fixed inset-x-0 z-30 border-t border-line bg-canvas/90 backdrop-blur-md">
               <div className="flex overflow-x-auto" style={{ height: TABBAR_H }}>
                 {nav.map((n) => (
                   <TabLink key={n.to} to={n.to} label={n.label} icon={n.icon} exact={n.exact} />
