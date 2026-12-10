@@ -124,6 +124,10 @@ type Hello struct {
 	// HostDirTransfer says the agent can copy host folders (TransferHostDir,
 	// OpHostDirStat, OpHostDirClear). False from older agents.
 	HostDirTransfer bool `json:"host_dir_transfer,omitempty"`
+	// NetMountOnUpdate says that updating this agent (OpSelfUpdate) also
+	// adds the read-only /proc/1/net/dev mount when it lacks it, and goes
+	// back without it if the agent doesn't start. False from older agents.
+	NetMountOnUpdate bool `json:"net_mount_on_update,omitempty"`
 }
 
 // StackSupport reports the agent's compose setup. Error is set (and stacks
@@ -1407,6 +1411,9 @@ type SelfUpdateResult struct {
 	Project string `json:"project"` // compose project being updated
 	Dir     string `json:"dir"`     // its folder on the host
 	Helper  string `json:"helper"`  // name of the short-lived container doing it
+	// NetMount: an update that also tries to add the network mount (see
+	// Hello.NetMountOnUpdate).
+	NetMount bool `json:"net_mount,omitempty"`
 }
 
 // MaxRemoveVolumes caps how many named volumes one removal may delete.

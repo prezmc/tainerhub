@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prezmc/tainerhub/internal/registry"
 	"github.com/prezmc/tainerhub/internal/wire"
 )
 
@@ -73,5 +74,46 @@ func TestSelfUpdateMountArgs(t *testing.T) {
 		if (err == nil) != ok {
 			t.Errorf("%q: %v", arg, err)
 		}
+	}
+}
+
+func TestUpdateAddsNetMount(t *testing.T) {
+	can := &wire.Hello{NetMountOnUpdate: true}
+	for name, c := range map[string]struct {
+		hello *wire.Hello
+		load  *registry.HostLoad
+		want  bool
+	}{
+		"lacks it":          {can, &registry.HostLoad{NoNet: true}, true},
+		"has it":            {can, &registry.HostLoad{}, false},
+		"no load yet":       {can, nil, false},
+		"agent before this": {&wire.Hello{}, &registry.HostLoad{NoNet: true}, false},
+		"no hello":          {nil, &registry.HostLoad{NoNet: true}, false},
+	} {
+		if got := addsNetMount(c.hello, c.load); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
+// An update that also tries the network mount says so in the audit log.
+func TestUpdateRecordsNetMount(t *testing.T) {
+	const id = "0d000000-0000-4000-8000-00000000000e"
+	x := newRegHarness(t)
+	a := x.s.Reg.Attach(id, "pi-3", func() {})
+	go func() {
+		for m := range a.Out() {
+			if c := m.Command; c != nil && c.Op != nil {
+				a.Handle(wire.AgentMessage{Result: &wire.CommandResult{CommandID: c.ID, OK: true,
+					Data: []byte(`{"project":"tainerhub-agent","dir":"/opt/tainerhub-agent","helper":"tainerhub-updater-1","net_mount":true}`)}}, nil)
+				return
+			}
+		}
+	}()
+	if w := x.do("POST", "/api/hosts/"+id+"/update", ""); w.Code != http.StatusAccepted {
+		t.Fatalf("update: %d %s", w.Code, w.Body)
+	}
+	if len(x.audit) != 1 || x.audit[0].Action != "host.update" || !strings.Contains(string(x.audit[0].Detail), `"netMount":"trying"`) {
+		t.Fatalf("audit = %+v", x.audit)
 	}
 }

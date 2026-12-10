@@ -525,6 +525,13 @@ func isAnonymousVolume(name string) bool {
 	return true
 }
 
+// seesHostNet says whether the agent can read the host's network counters
+// (it has the /proc/1/net/dev mount, or shares the host's network).
+var seesHostNet = func() bool {
+	_, ok := readHostNet(hostNetDev, "/proc/net/dev")
+	return ok
+}
+
 // selfUpdate updates the Docker Compose project this agent runs in. A
 // container can't recreate itself, so it starts a short-lived helper (its own
 // image, which includes docker compose) that runs `compose up -d --pull
@@ -536,16 +543,18 @@ func isAnonymousVolume(name string) bool {
 // compose.override.yml (which docker compose also reads by default) giving
 // this agent's service that read-only mount as well as any added before,
 // and recreates only what that changes: the agent.
+//
+// A plain update of an agent that can't see the host's network also tries
+// to add that mount (ComposeHelper --try-mount), and goes ahead without it
+// if the mount can't be added or the agent doesn't start with it.
 func (d *SocketDocker) selfUpdate(ctx context.Context, mount string, auths []wire.RegistryAuth) (wire.SelfUpdateResult, error) {
 	var res wire.SelfUpdateResult
 	addMount := mount != ""
 	if mount == "cgroup" && d.cg != nil {
 		return res, errors.New("this agent already reads stats from the kernel")
 	}
-	if mount == "net" {
-		if _, ok := readHostNet(hostNetDev, "/proc/net/dev"); ok {
-			return res, errors.New("this agent already sees the host's network")
-		}
+	if mount == "net" && seesHostNet() {
+		return res, errors.New("this agent already sees the host's network")
 	}
 	self, _ := os.Hostname() // Docker sets it to the container ID unless overridden
 	if !wire.ValidContainerRef(self) {
@@ -584,6 +593,12 @@ func (d *SocketDocker) selfUpdate(ctx context.Context, mount string, auths []wir
 		// The helper (this image) writes the override, then runs compose.
 		entrypoint = []string{"/tainerhub-agent", "compose-helper", "--override", override, "--service", service, "--mount", mount, "--"}
 		dirMode = "" // it writes there
+	} else if service := l["com.docker.compose.service"]; validServiceName(service) && !seesHostNet() {
+		// An update also tries to add the network mount, and goes ahead
+		// without it if it can't (see ComposeHelper --try-mount).
+		entrypoint = []string{"/tainerhub-agent", "compose-helper", "--override", override, "--service", service, "--try-mount", "net", "--project", project, "--"}
+		dirMode = ""
+		res.NetMount = true
 	}
 	binds := []string{hostSocket + ":/var/run/docker.sock", dir + ":" + dir + dirMode}
 	haveOverride := false

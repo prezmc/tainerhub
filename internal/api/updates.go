@@ -225,6 +225,9 @@ type hostUpdate struct {
 	// CgroupStats: the agent reads stats from cgroup files. False offers
 	// "Lighter stats"; nil means an agent too old to say.
 	CgroupStats *bool `json:"cgroupStats,omitempty"`
+	// AddsNetMount: updating this host also adds the read-only network
+	// mount its agent lacks (and goes ahead without it if that fails).
+	AddsNetMount bool `json:"addsNetMount,omitempty"`
 	// StatsFromDocker: an admin chose Docker as this host's stats source.
 	StatsFromDocker bool   `json:"statsFromDocker"`
 	Note            string `json:"note,omitempty"`
@@ -257,6 +260,12 @@ func ownImagesBehind(cs []wire.Container, ownProject string) []ownImage {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+// addsNetMount says whether updating the host also adds the network mount:
+// its agent can (agents before this can't) and says it lacks it.
+func addsNetMount(hello *wire.Hello, load *registry.HostLoad) bool {
+	return hello != nil && hello.NetMountOnUpdate && load != nil && load.NoNet
 }
 
 func (s *Server) updates(w http.ResponseWriter, r *http.Request) {
@@ -303,6 +312,7 @@ func (s *Server) writeUpdates(w http.ResponseWriter, r *http.Request, latest *la
 				u.Version = hello.AgentVersion
 				u.Docker = hello.DockerVersion
 				u.CgroupStats = hello.CgroupStats
+				u.AddsNetMount = addsNetMount(hello, s.Reg.Load(h.ID))
 				u.StatsFromDocker = s.Reg.StatsFromDocker(h.ID)
 				u.DockerBehind = dockerLatest != "" && u.Docker != "" && versionLess(u.Docker, dockerLatest)
 				plan, checked := s.dockerPlans.lookup(h.ID, u.Docker, dockerLatest, time.Now())
@@ -355,6 +365,9 @@ func (s *Server) updateHost(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		_ = json.Unmarshal(data, &res)
 		detail["project"], detail["dir"] = res.Project, res.Dir
+		if res.NetMount {
+			detail["netMount"] = "trying" // added unless it fails; the update goes ahead either way
+		}
 	} else {
 		detail["error"] = err.Error()
 		if strings.Contains(err.Error(), "unknown operation") {

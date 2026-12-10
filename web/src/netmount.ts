@@ -29,3 +29,16 @@ export function offerNetMount(admin: boolean, online: boolean, load?: HostLoad):
 export function netMountAdded(load: HostLoad | undefined, requestedAt: number): boolean {
   return !!load && !load.noNet && new Date(load.at).getTime() > requestedAt
 }
+
+/** What the update card says beside a host whose update also adds the mount. */
+export const NET_MOUNT_ON_UPDATE = 'also adds a read-only network mount'
+
+/** The update dialog's sentence about the network mount, or '' when no host in it gets one. */
+export function netMountOnUpdateNote(hosts: { name: string; addsNetMount?: boolean }[]): string {
+  const names = hosts.filter((h) => h.addsNetMount).map((h) => h.name)
+  if (!names.length) return ''
+  return (
+    ` Also adds a read-only network mount (/proc/1/net/dev) for ${names.join(', ')}, in a compose.override.yml next to the agent's compose file, so the Hosts page can show network figures.` +
+    " If the agent doesn't start with it, or that file is one TainerHub didn't write, the update goes ahead without it."
+  )
+}

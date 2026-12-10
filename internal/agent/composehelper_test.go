@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -100,7 +101,11 @@ func TestComposeHelperArgs(t *testing.T) {
 		{"--override", "/x", "--service", "a"},
 		{"--override", "/x", "--service", "a", "up"},
 		{"--override", "/x", "--service", "a", "--mount", "net", "up"},
-		{"--service", "a", "--override", "/x", "--"},
+		{"--override", "/x", "--service", "a", "--mount", "net", "--try-mount", "net", "--project", "p", "--", "up"},
+		{"--override", "/x", "--service", "a", "--try-mount", "net", "--", "up"}, // no --project
+		{"--override", "/x", "--service", "a", "--project", "p", "--", "up"},     // --project without --try-mount
+		{"--override", "/x", "--override", "/y", "--service", "a", "--", "up"},
+		{"--override", "/x", "--service", "a", "--pull", "always", "--", "up"},
 	} {
 		if err := ComposeHelper(args); err == nil || !strings.HasPrefix(err.Error(), "usage:") {
 			t.Errorf("%q: %v", args, err)
@@ -114,5 +119,122 @@ func TestComposeHelperArgs(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("wrote an override for an unknown mount")
+	}
+}
+
+// fakeHelper records what the helper ran and fails where told to.
+type fakeHelper struct {
+	failConfig, failUp, unsteady bool
+	ran                          [][]string // compose runs, then the exec
+	execed                       []string
+	fileAtUp                     string // the override as compose saw it
+	log                          strings.Builder
+	path                         string
+}
+
+func (f *fakeHelper) env() helperEnv {
+	return helperEnv{
+		compose: func(args []string) error {
+			f.ran = append(f.ran, args)
+			if args[len(args)-2] == "config" {
+				if f.failConfig {
+					return errors.New("exit status 15")
+				}
+				return nil
+			}
+			b, _ := os.ReadFile(f.path)
+			f.fileAtUp = string(b)
+			if f.failUp {
+				return errors.New("exit status 1")
+			}
+			return nil
+		},
+		exec: func(args []string) error { f.execed = args; return nil },
+		steady: func(project, service string) bool {
+			return !f.unsteady && project == "tainerhub-agent" && service == "agent"
+		},
+		log: &f.log,
+	}
+}
+
+func TestUpdateTriesNetMount(t *testing.T) {
+	compose := []string{"--project-name", "tainerhub-agent", "--project-directory", "/opt/a", "--file", "/opt/a/compose.yml", "up", "--detach", "--pull", "always"}
+	cgroupOnly := renderOverride("agent", map[string]bool{"cgroup": true})
+	theirs := "services:\n  agent:\n    restart: always\n"
+	for name, c := range map[string]struct {
+		before   string // "" = no file
+		fake     fakeHelper
+		kept     bool   // the update ran with the mount, and it stays
+		wantFile string // the file afterwards when not kept ("" = none)
+	}{
+		"added":                  {kept: true},
+		"added to our cgroup":    {before: cgroupOnly, kept: true},
+		"their file":             {before: theirs, wantFile: theirs},
+		"config fails":           {fake: fakeHelper{failConfig: true}},
+		"up fails":               {before: cgroupOnly, fake: fakeHelper{failUp: true}, wantFile: cgroupOnly},
+		"agent doesn't stay up":  {fake: fakeHelper{unsteady: true}},
+		"legacy file kept as is": {before: legacyCgroupOverride("agent"), fake: fakeHelper{unsteady: true}, wantFile: legacyCgroupOverride("agent")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "compose.override.yml")
+			if c.before != "" {
+				os.WriteFile(path, []byte(c.before), 0o644)
+			}
+			f := c.fake
+			f.path = path
+			args := append([]string{"--override", path, "--service", "agent", "--try-mount", "net", "--project", "tainerhub-agent", "--"}, compose...)
+			if err := composeHelper(args, f.env()); err != nil {
+				t.Fatalf("the update failed: %v", err)
+			}
+			b, statErr := os.ReadFile(path)
+			if c.kept {
+				if f.execed != nil {
+					t.Fatalf("ran compose again without the mount: %q", f.execed)
+				}
+				if !strings.Contains(string(b), netLine) || (c.before != "" && !strings.Contains(string(b), cgroupLine)) {
+					t.Fatalf("override:\n%s", b)
+				}
+				up := f.ran[len(f.ran)-1]
+				if strings.Join(up, " ") != strings.Join(compose[:6], " ")+" --file "+path+" up --detach --pull always" {
+					t.Fatalf("up = %q", up)
+				}
+				return
+			}
+			// Without the mount: compose runs exactly as a plain update would.
+			if strings.Join(f.execed, " ") != strings.Join(compose, " ") {
+				t.Fatalf("exec = %q, want the plain update", f.execed)
+			}
+			if c.wantFile == "" {
+				if !os.IsNotExist(statErr) {
+					t.Fatalf("left an override behind:\n%s", b)
+				}
+			} else if string(b) != c.wantFile {
+				t.Fatalf("override not restored:\n%s", b)
+			}
+			if !strings.Contains(f.log.String(), "updating without the net mount") {
+				t.Fatalf("log: %q", f.log.String())
+			}
+			if c.before == theirs && len(f.ran) != 0 {
+				t.Fatal("ran compose with the user's file changed")
+			}
+			if c.fake.failUp && !strings.Contains(f.fileAtUp, netLine) {
+				t.Fatal("compose didn't see the mount")
+			}
+		})
+	}
+}
+
+func TestComposeWithFile(t *testing.T) {
+	with, check := composeWithFile([]string{"--project-name", "p", "--file", "/a/compose.yml", "up", "-d"}, "/a/compose.override.yml")
+	if strings.Join(with, " ") != "--project-name p --file /a/compose.yml --file /a/compose.override.yml up -d" {
+		t.Fatalf("with = %q", with)
+	}
+	if strings.Join(check, " ") != "--project-name p --file /a/compose.yml --file /a/compose.override.yml config --quiet" {
+		t.Fatalf("check = %q", check)
+	}
+	// Already one of the project's files: not added twice.
+	with, _ = composeWithFile([]string{"--file", "/a/compose.yml", "--file", "/a/compose.override.yml", "up"}, "/a/compose.override.yml")
+	if strings.Join(with, " ") != "--file /a/compose.yml --file /a/compose.override.yml up" {
+		t.Fatalf("with = %q", with)
 	}
 }

@@ -206,14 +206,15 @@ func (d *SocketDocker) Info(ctx context.Context) (wire.Hello, error) {
 	}
 	cg := d.cg != nil
 	return wire.Hello{
-		CgroupStats:   &cg,
-		OwnProject:    d.OwnProject(ctx),
-		Hostname:      info.Name,
-		DockerVersion: info.ServerVersion,
-		OS:            info.OperatingSystem,
-		Arch:          info.Architecture,
-		NCPU:          info.NCPU,
-		MemTotal:      info.MemTotal,
+		CgroupStats:      &cg,
+		NetMountOnUpdate: true,
+		OwnProject:       d.OwnProject(ctx),
+		Hostname:         info.Name,
+		DockerVersion:    info.ServerVersion,
+		OS:               info.OperatingSystem,
+		Arch:             info.Architecture,
+		NCPU:             info.NCPU,
+		MemTotal:         info.MemTotal,
 	}, nil
 }
 
