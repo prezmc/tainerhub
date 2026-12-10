@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -89,7 +90,7 @@ func CheckChannel(kind, rawURL, token string) (target string, err error) {
 // send queues a message for every channel; callers may hold m.mu.
 func (m *Monitor) send(msg Message) {
 	if m.Link != nil && msg.Link == "" {
-		msg.Link = m.Link()
+		msg.Link = alertLink(m.Link(), msg.IncidentID)
 	}
 	if m.queue == nil {
 		return
@@ -101,14 +102,40 @@ func (m *Monitor) send(msg Message) {
 	}
 }
 
+// alertLink is where a message's link goes: the alert's own page when
+// there is one, so a tap on the notification shows its charts.
+func alertLink(base string, id int64) string {
+	if base == "" || id == 0 {
+		return base
+	}
+	return strings.TrimRight(base, "/") + "/alerts/" + strconv.FormatInt(id, 10)
+}
+
 // deliver sends queued messages until ctx ends.
 func (m *Monitor) deliver(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
+			m.drain(context.WithoutCancel(ctx))
 			return
 		case msg := <-m.queue:
 			m.deliverOne(ctx, msg)
+		}
+	}
+}
+
+// drain sends what's still queued when the hub stops, without retries
+// and within a few seconds, so a problem found just before a restart (an
+// update of the hub) isn't lost: its incident already says it was sent.
+func (m *Monitor) drain(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	for {
+		select {
+		case msg := <-m.queue:
+			m.deliverOne(ctx, msg)
+		default:
+			return
 		}
 	}
 }
@@ -121,13 +148,16 @@ func (m *Monitor) deliverOne(ctx context.Context, msg Message) {
 	}
 	var wg sync.WaitGroup
 	for _, c := range cs {
-		if !c.Enabled || (msg.Event == EventRecovery && !c.Recoveries) || !Reaches(msg.Level, c.MinLevel) {
+		if why := SkipReason(c, msg); why != "" {
+			m.delivered(ctx, c, msg, "skipped", why)
 			continue
 		}
 		ch, err := m.OpenChannel(c)
 		if err != nil {
 			m.Log.Warn("alerts: open channel", "channel", c.Name, "err", err)
-			_ = m.DB.ChannelSent(ctx, c.ID, m.clock(), "couldn't read its saved address: save it again")
+			const text = "couldn't read its saved address: save it again"
+			_ = m.DB.ChannelSent(ctx, c.ID, m.clock(), text)
+			m.delivered(ctx, c, msg, "failed", text)
 			continue
 		}
 		wg.Add(1)
@@ -147,15 +177,47 @@ func (m *Monitor) deliverOne(ctx context.Context, msg Message) {
 					break
 				}
 			}
-			text := ""
+			text, outcome := "", "sent"
 			if err != nil {
-				text = err.Error()
+				text, outcome = err.Error(), "failed"
 				m.Log.Warn("alerts: send", "channel", ch.Name, "err", err)
 			}
 			_ = m.DB.ChannelSent(context.WithoutCancel(ctx), ch.ID, m.clock(), text)
+			m.delivered(ctx, c, msg, outcome, text)
 		}()
 	}
 	wg.Wait()
+}
+
+// SkipReason says why a channel doesn't get a message, or "" if it does.
+func SkipReason(c store.NotifyChannel, msg Message) string {
+	switch {
+	case !c.Enabled:
+		return "the channel is switched off"
+	case msg.Event == EventRecovery && !c.Recoveries:
+		return "the channel only gets problems, not recoveries"
+	case !Reaches(msg.Level, c.MinLevel):
+		min := c.MinLevel
+		if !ValidLevel(min) {
+			min = LevelWarning
+		}
+		return "the channel only gets " + min + " and above, and this is " + msg.Level
+	}
+	return ""
+}
+
+// delivered records what became of a message about an incident on a
+// channel, for the alert's page.
+func (m *Monitor) delivered(ctx context.Context, c store.NotifyChannel, msg Message, outcome, reason string) {
+	if msg.IncidentID == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	d := store.Delivery{IncidentID: msg.IncidentID, ChannelID: c.ID, ChannelName: c.Name, ChannelKind: c.Kind, Event: msg.Event, At: m.clock(), Outcome: outcome, Reason: clip(reason, 400)}
+	if err := m.DB.AddDelivery(ctx, d); err != nil {
+		m.Log.Warn("alerts: record delivery", "channel", c.Name, "err", err)
+	}
 }
 
 // OpenChannel unseals a saved channel's URL and token.

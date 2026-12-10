@@ -19,6 +19,13 @@ export interface SecondLine {
   first: string // the main line's name, e.g. "received"
 }
 
+/** A moment marked on a chart. */
+export interface ChartMark {
+  t: number
+  label: string
+  tone?: 'warn' | 'good'
+}
+
 export function TrendChart({
   s,
   metric,
@@ -28,6 +35,7 @@ export function TrendChart({
   capLabel = 'limit',
   height = 120,
   also,
+  marks,
 }: {
   s: TrendSeries
   metric: Metric
@@ -37,6 +45,8 @@ export function TrendChart({
   capLabel?: string
   height?: number
   also?: SecondLine
+  /** Moments to mark with a dashed upright line (unix seconds), e.g. when an alert began. */
+  marks?: ChartMark[]
 }) {
   const id = useId()
   const [hover, setHover] = useState<number | undefined>()
@@ -63,6 +73,7 @@ export function TrendChart({
   const hv = hp ? valueOf(hp, metric) : undefined
   const hv2 = hp && also ? valueOf(hp, also.metric) : undefined
   const dotY = (v: number) => h - (Math.min(v, top) / top) * h
+  const shownMarks = (marks ?? []).filter((m) => m.t >= t0 && m.t <= t1 + s.step).map((m) => ({ ...m, x: (Math.min(m.t, t1) - t0) / Math.max(t1 - t0, 1) }))
   const latest = [...pts].reverse().find((p) => valueOf(p, metric) !== undefined)
   const latest2 = also && [...pts].reverse().find((p) => valueOf(p, also.metric) !== undefined)
 
@@ -107,6 +118,9 @@ export function TrendChart({
           ))}
           <line x1={0} x2={W} y1={h} y2={h} className="stroke-white/20" strokeWidth={1} vectorEffect="non-scaling-stroke" />
           {capY !== undefined && <line x1={0} x2={W} y1={capY} y2={capY} className="stroke-ink-300/70" strokeWidth={1} strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />}
+          {shownMarks.map((m) => (
+            <line key={`${m.t}${m.label}`} x1={m.x * W} x2={m.x * W} y1={0} y2={h} className={m.tone === 'good' ? 'stroke-emerald-400/70' : 'stroke-amber-400/80'} strokeWidth={1.5} strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
+          ))}
           {d2 && <path d={d2} fill="none" className="stroke-cyan-400" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />}
           <path d={d} fill="none" className="stroke-lime-400" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
           {hp && <line x1={hx} x2={hx} y1={0} y2={h} className="stroke-white/40" strokeWidth={1} vectorEffect="non-scaling-stroke" />}
@@ -163,6 +177,15 @@ export function TrendChart({
             {peakOf(hp, metric) !== undefined && s.step > 60 && <div className="mono text-ink-100/60">peak {fmt(peakOf(hp, metric)!)}</div>}
           </div>
         )}
+        {shownMarks.map((m) => (
+          <span
+            key={`${m.t}${m.label}`}
+            className={cx('pointer-events-none absolute bottom-0 whitespace-nowrap px-1 text-[10px] font-medium', m.tone === 'good' ? 'text-emerald-300' : 'text-amber-300', m.x > 0.6 ? '-translate-x-full' : '')}
+            style={{ left: `${m.x * 100}%` }}
+          >
+            {m.label}
+          </span>
+        ))}
         <span className="pointer-events-none absolute right-0 top-0 -translate-y-0.5 text-[10px] text-ink-100/40">{fmt(top)}</span>
         {capY !== undefined && cap !== undefined && (
           <span className="pointer-events-none absolute left-0 text-[10px] text-ink-100/50" style={{ top: Math.max(capY - 13, 0) }}>

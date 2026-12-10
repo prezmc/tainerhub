@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ArrowRight, Cpu, MemoryStick, PartyPopper, Plus, RotateCw, ScrollText, Server, WifiOff } from 'lucide-react'
-import { can, isUnhealthy, mem, timeAgo, type Activity, type Container, type Host } from '../api'
-import { loadPref, savePref, sortFns, useContainerAction, useSteadySort, useFleet, useOpenDetails, useOpenLogs, type SortKey } from '../fleet'
+import { can, hostAddress, isUnhealthy, mem, timeAgo, type Activity, type Container, type Host } from '../api'
+import { loadPref, savePref, sortFns, useContainerAction, useOpenAlerts, useSteadySort, useFleet, useOpenDetails, useOpenLogs, type SortKey } from '../fleet'
 import { DISK_TIP, bytes, short, storageOf } from '../storage'
 import { coreCpu, coresText, cpuDetail, cpuToneClass, hostShare, shareText } from '../cpu'
 import { Button, Card, EmptyState, ErrorNote, cx } from '../ui'
@@ -27,7 +27,14 @@ export function OverviewPage() {
   const offline = hosts.filter((h) => !h.online)
   const running = containers.filter((c) => c.state === 'running').length
   const stopped = containers.length - running
-  const alerts = issues.length + offline.filter((h) => h.enrolledAt).length
+  // The same count as the bell: open alerts, plus problems on screen that
+  // no alert covers yet (an alert waits for its rule's time to pass).
+  const open = useOpenAlerts()
+  const covered = new Set(open.map((i) => `${i.hostId ?? ''}/${i.target ?? ''}`))
+  const alerts =
+    open.length +
+    issues.filter((c) => !covered.has(`${c.hostId}/${c.name}`)).length +
+    offline.filter((h) => h.enrolledAt && !covered.has(`${h.id}/`)).length
 
   if (error && hosts.length === 0) return <ErrorNote error={`Couldn't load the fleet: ${error}`} />
   if (!loading && hosts.length === 0) {
@@ -56,7 +63,9 @@ export function OverviewPage() {
           <Counter value={`${hosts.filter((h) => h.online).length}/${hosts.length}`} label="Hosts" color="text-emerald-300" />
           <Counter value={running} label="Running" color="text-lime-300" />
           <Counter value={stopped} label="Stopped" color="text-ink-300" />
-          <Counter value={alerts} label="Alerts" color={alerts ? 'text-rose-400' : 'text-ink-500'} />
+          <Link to="/alerts" className="rounded-sm hover:opacity-80" title="Open alerts">
+            <Counter value={alerts} label="Alerts" color={alerts ? 'text-rose-400' : 'text-ink-500'} />
+          </Link>
         </div>
       </section>
 
@@ -147,6 +156,7 @@ function Rack({ host, containers, sort, again }: { host: Host; containers: Conta
   const cpuTotal = containers.reduce((a, c) => a + (c.cpu ?? 0), 0) // % of one core
   const memTotal = containers.reduce((a, c) => a + (c.mem ?? 0), 0)
   const cores = host.hello?.ncpu ?? 1
+  const addr = hostAddress(host)
 
   return (
     <div className={cx('rounded-md bg-white/[0.04] p-4 ring-1 ring-white/10', !host.online && 'opacity-60')}>
@@ -165,7 +175,11 @@ function Rack({ host, containers, sort, again }: { host: Host; containers: Conta
       </div>
       {host.online && host.hello ? (
         <div className="mt-1.5 flex flex-wrap justify-between gap-x-3 text-xs text-ink-100/60">
-          <span className="truncate">{host.hello.os}</span>
+          <span className="min-w-0 truncate">
+            {addr && <span className="mono text-ink-100/80" title={`${host.name}'s address`}>{addr}</span>}
+            {addr && ' · '}
+            {host.hello.os}
+          </span>
           <span className="mono">
             <span title={`Its containers use ${shareText(hostShare(cpuTotal, cores))} of the CPU (${coresText(cpuTotal)} of ${cores}) and ${mem(memTotal)} of memory`}>
               CPU {shareText(hostShare(cpuTotal, cores))} of {cores} cores · {mem(memTotal)}
@@ -173,7 +187,9 @@ function Rack({ host, containers, sort, again }: { host: Host; containers: Conta
           </span>
         </div>
       ) : (
-        <div className="mt-1.5 text-xs text-ink-100/50">last seen {timeAgo(host.lastSeenAt)}</div>
+        <div className="mt-1.5 text-xs text-ink-100/50">
+          {addr && <span className="mono">{addr} · </span>}last seen {timeAgo(host.lastSeenAt)}
+        </div>
       )}
 
       {host.online ? (

@@ -17,6 +17,7 @@ const AuditPage = lazyRouteComponent(() => import('./pages/Audit'), 'AuditPage')
 const UsersPage = lazyRouteComponent(() => import('./pages/Users'), 'UsersPage')
 const SettingsPage = lazyRouteComponent(() => import('./pages/Settings'), 'SettingsPage')
 const AlertsPage = lazyRouteComponent(() => import('./pages/Alerts'), 'AlertsPage')
+const IncidentPage = lazyRouteComponent(() => import('./pages/Incident'), 'IncidentPage')
 const NewStackPage = lazyRouteComponent(() => import('./pages/StackEditor'), 'NewStackPage')
 const StackPage = lazyRouteComponent(() => import('./pages/StackEditor'), 'StackPage')
 const NewContainerPage = lazyRouteComponent(() => import('./pages/NewContainer'), 'NewContainerPage')
@@ -85,13 +86,14 @@ const auditRoute = createRoute({ getParentRoute: () => appRoute, path: '/audit',
 const usersRoute = createRoute({ getParentRoute: () => appRoute, path: '/users', component: UsersPage })
 const settingsRoute = createRoute({ getParentRoute: () => appRoute, path: '/settings', component: SettingsPage })
 const alertsRoute = createRoute({ getParentRoute: () => appRoute, path: '/alerts', component: AlertsPage })
+const incidentRoute = createRoute({ getParentRoute: () => appRoute, path: '/alerts/$incidentId', component: IncidentPage })
 const inviteRoute = createRoute({ getParentRoute: () => rootRoute, path: '/invite', component: InvitePage })
 
 const routeTree = rootRoute.addChildren([
   setupRoute,
   loginRoute,
   inviteRoute,
-  appRoute.addChildren([overviewRoute, containersRoute, newContainerRoute, stacksRoute, newStackRoute, stackRoute, resourcesRoute, hostsRoute, accountRoute, auditRoute, usersRoute, settingsRoute, alertsRoute]),
+  appRoute.addChildren([overviewRoute, containersRoute, newContainerRoute, stacksRoute, newStackRoute, stackRoute, resourcesRoute, hostsRoute, accountRoute, auditRoute, usersRoute, settingsRoute, alertsRoute, incidentRoute]),
 ])
 
 export const router = createRouter({

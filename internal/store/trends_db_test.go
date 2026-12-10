@@ -139,6 +139,21 @@ func TestTrendsAndAlertsDB(t *testing.T) {
 	if c.Token != nil {
 		t.Fatal("token not cleared")
 	}
+	// Deliveries: kept per incident, oldest first; a channel deleted later
+	// stays by name.
+	for _, d := range []Delivery{
+		{IncidentID: inc.ID, ChannelID: c.ID, ChannelName: "Phone", ChannelKind: "ntfy", Event: "problem", At: now, Outcome: "sent"},
+		{IncidentID: inc.ID, ChannelName: "pager", ChannelKind: "json", Event: "problem", At: now.Add(time.Second), Outcome: "skipped", Reason: "below its level"},
+		{IncidentID: -1, ChannelName: "none", Event: "problem", At: now, Outcome: "sent"}, // no such incident: dropped
+	} {
+		if err := s.AddDelivery(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ds, err := s.IncidentDeliveries(ctx, inc.ID)
+	if err != nil || len(ds) != 2 || ds[0].ChannelID != c.ID || ds[1].Outcome != "skipped" || ds[1].Reason != "below its level" {
+		t.Fatalf("%+v %v", ds, err)
+	}
 	_ = s.ChannelSent(ctx, c.ID, now, "HTTP 500")
 	_ = s.ChannelSent(ctx, c.ID, now, "")
 	c, _ = s.GetChannel(ctx, c.ID)

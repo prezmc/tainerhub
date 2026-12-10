@@ -165,6 +165,7 @@ func (s *Server) routes() []route {
 		rt("GET /api/hosts/{id}/containers/{cid}/trends", "viewer", scopeHost, s.containerTrend),
 		rt("GET /api/trends/hosts", "viewer", scopeFiltered, s.hostTrends),
 		rt("GET /api/incidents", "viewer", scopeFiltered, s.listIncidents),
+		rt("GET /api/incidents/{iid}", "viewer", scopeFiltered, s.getIncident),
 		rt("POST /api/incidents/{iid}/dismiss", "admin", scopeFiltered, s.dismissIncident),
 
 		// operators

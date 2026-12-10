@@ -209,3 +209,122 @@ export function incidentMeta(i: Incident, now = Date.now()): string {
   const how = i.resolvedBy ? (i.resolvedBy === 'expired' || i.resolvedBy === 'alert turned off' || i.resolvedBy === 'host removed' ? `closed: ${i.resolvedBy}` : `dismissed by ${i.resolvedBy}`) : 'cleared'
   return `lasted ${lasted(i.openedAt, i.resolvedAt, now)} · ${how}`
 }
+
+// ---- one alert's page ----
+
+/** What became of one message about an incident on one channel. */
+export interface Delivery {
+  channelId?: string
+  channel: string
+  kind: string
+  event: 'problem' | 'recovery' | 'info'
+  at: string
+  outcome: 'sent' | 'failed' | 'skipped'
+  reason?: string
+}
+
+/** A channel as it is now, and whether this alert's messages reach it (admins with every host only). */
+export interface IncidentChannel {
+  name: string
+  kind: string
+  enabled: boolean
+  minLevel: Level
+  reaches: boolean
+  why?: string
+}
+
+export interface IncidentPage {
+  incident: Incident
+  deliveries: Delivery[]
+  rule?: Rule
+  channels?: IncidentChannel[]
+  recorded: boolean
+}
+
+/** Which history to chart for an alert: a container's or a host's, and which measures, most telling first. */
+export type ChartPlan = { of: 'container' | 'host'; metrics: ('cpu' | 'mem' | 'disk' | 'rx')[] }
+
+export function chartsFor(i: Pick<Incident, 'rule' | 'hostId' | 'target'>): ChartPlan | null {
+  if (!i.hostId) return null
+  const container = (metrics: ChartPlan['metrics']): ChartPlan | null => (i.target ? { of: 'container', metrics } : null)
+  switch (i.rule) {
+    case 'storageGrowth':
+      return container(['disk'])
+    case 'memLimit':
+      return container(['mem', 'cpu'])
+    case 'restartLoop':
+    case 'unhealthy':
+    case 'stopped':
+      return container(['cpu', 'mem'])
+    case 'diskLow':
+    case 'diskForecast':
+      return { of: 'host', metrics: ['disk'] }
+    case 'cpuHigh':
+      return { of: 'host', metrics: ['cpu', 'mem'] }
+    case 'memLow':
+      return { of: 'host', metrics: ['mem', 'cpu'] }
+    case 'offline':
+      // Gaps in the lines are when it was away.
+      return { of: 'host', metrics: ['cpu', 'rx'] }
+  }
+  return null
+}
+
+/** The shortest chart period that shows the alert from a while before it began. */
+export function rangeFor(openedAt: string, now = Date.now()): '2d' | '30d' | '1y' {
+  const age = now - new Date(openedAt).getTime()
+  if (age < 36 * 3600e3) return '2d'
+  if (age < 25 * 86400e3) return '30d'
+  return '1y'
+}
+
+/**
+ * How fast a measure grew over the last hours of a series: from the
+ * lowest point in the window to the latest, per hour. Undefined without
+ * two points an hour or more apart.
+ */
+export function growthRate(points: { t: number; disk?: number }[], hours = 24, nowSec = Date.now() / 1000): { from: number; to: number; perHour: number; hours: number } | undefined {
+  const inWin = points.filter((p) => p.disk !== undefined && p.t >= nowSec - hours * 3600)
+  if (inWin.length < 2) return undefined
+  const last = inWin[inWin.length - 1]
+  let low = inWin[0]
+  for (const p of inWin) if (p.t < last.t && p.disk! < low.disk!) low = p
+  const span = (last.t - low.t) / 3600
+  if (span < 1) return undefined
+  return { from: low.disk!, to: last.disk!, perHour: (last.disk! - low.disk!) / span, hours: span }
+}
+
+/** "about 2 days", "about 5 hours", "under an hour": how long until free space runs out at a rate per hour. */
+export function timeToFill(free: number, perHour: number): string | undefined {
+  if (!(perHour > 0) || !(free > 0)) return undefined
+  const h = free / perHour
+  if (h < 1) return 'under an hour'
+  if (h < 48) return `about ${Math.round(h)} hours`
+  if (h < 24 * 60) return `about ${Math.round(h / 24)} days`
+  return 'months'
+}
+
+/** One line per channel for the latest message of each kind: the newest outcome wins. */
+export function latestDeliveries(ds: Delivery[]): Delivery[] {
+  const by = new Map<string, Delivery>()
+  for (const d of ds) by.set(`${d.channel}\u0000${d.event}`, d) // oldest first, so later ones replace
+  return [...by.values()].sort((a, b) => b.at.localeCompare(a.at) || a.channel.localeCompare(b.channel))
+}
+
+/** A short answer to "did this reach me?" from the deliveries on record. */
+export function deliveryVerdict(p: Pick<IncidentPage, 'deliveries' | 'recorded' | 'channels'>): { tone: 'good' | 'warn' | 'bad' | 'idle'; text: string } {
+  const starts = p.deliveries.filter((d) => d.event !== 'recovery')
+  const sent = starts.filter((d) => d.outcome === 'sent')
+  const failed = starts.filter((d) => d.outcome === 'failed')
+  if (sent.length > 0) return { tone: failed.length ? 'warn' : 'good', text: `Sent to ${names(sent)}${failed.length ? `; failed on ${names(failed)}` : ''}.` }
+  if (failed.length > 0) return { tone: 'bad', text: `Sending failed on ${names(failed)}.` }
+  if (starts.length > 0) {
+    const skipped = latestDeliveries(starts)
+    return { tone: 'warn', text: skipped.length === 1 ? `Not sent to ${skipped[0].channel}: ${skipped[0].reason ?? 'skipped'}.` : 'Not sent to any channel: see why below.' }
+  }
+  if (p.channels && p.channels.length === 0) return { tone: 'warn', text: 'Not sent: no channels are set up.' }
+  if (p.channels && !p.channels.some((c) => c.reaches)) return { tone: 'warn', text: 'No channel takes alerts at this level, so it would not have been sent.' }
+  return { tone: 'idle', text: 'No record of sending it: TainerHub keeps one for alerts raised from this version on.' }
+}
+
+const names = (ds: Delivery[]) => [...new Set(ds.map((d) => d.channel))].join(', ')
