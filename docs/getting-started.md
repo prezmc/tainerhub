@@ -232,21 +232,27 @@ You need this if the hub was installed without its built-in agent: it can't upda
 
 The same card also lists **Docker Engine** and **Operating system** package updates for each server, and installs them when you ask. See [Hosts](features.md#hosts).
 
-## 7. Turn on lighter stats (older installs)
+## 7. Add the read-only mounts (older installs)
 
-Agents can read container CPU and memory straight from the kernel's cgroup files, which costs the server much less than asking Docker. New installs already have the read-only `/sys/fs/cgroup` mount this needs.
+New installs give the agent two optional read-only mounts. Installs from before them can add each one with a click, after you update the agent:
 
-Installs from before that mount still ask Docker. After you update them, the **Container stats** section of the Hosts update card shows **Turn on lighter stats** for those servers. Clicking it:
+| Mount | What it's for | Where to click |
+|---|---|---|
+| `/sys/fs/cgroup` | Lighter stats: container CPU and memory from the kernel's cgroup files, which costs the server much less than asking Docker. | **Turn on lighter stats**, in the **Container stats** section of the Hosts update card. |
+| `/proc/1/net/dev` | Network figures: the host's network byte counters. The agent's container has its own network, so without this it can't see the host's traffic. | **Add it**, on the host card's **Network** row, where it says **needs the /proc/1/net/dev mount**. |
 
-- writes a `compose.override.yml` next to the agent's compose file, adding the read-only mount, and
+Either button:
+
+- writes a `compose.override.yml` next to the agent's compose file, adding the mount. When TainerHub already wrote that file for the other mount, it keeps that one too, and
 - recreates only the agent.
 
-Your other containers, and the hub, aren't touched.
+Your other containers, and the hub, aren't touched. The network figures appear with the agent's second reading after it restarts.
 
-If a `compose.override.yml` that TainerHub didn't write is already there, TainerHub leaves it alone. Add this line under the agent's `volumes:` yourself, then run `docker compose up -d`:
+If a `compose.override.yml` that TainerHub didn't write is already there, or you edited TainerHub's, TainerHub leaves it alone. Add the line under the agent's `volumes:` yourself, then run `docker compose up -d`:
 
 ```yaml
       - /sys/fs/cgroup:/host/sys/fs/cgroup:ro
+      - /proc/1/net/dev:/host/proc/net/dev:ro
 ```
 
 Lighter stats need cgroup v2. Without the mount, or on cgroup v1, the agent asks Docker instead. If the numbers ever look wrong, **Use Docker instead** on the same card switches a server back.

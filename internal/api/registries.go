@@ -371,7 +371,7 @@ func imagesToPull(st registry.Status, cmd *wire.Command) []string {
 			return out
 		case wire.OpSelfUpdate:
 			if op.Arg != "" || st.Hello == nil || st.Hello.OwnProject == "" {
-				return nil // adding the cgroup mount pulls nothing
+				return nil // adding a mount pulls nothing
 			}
 			var out []string
 			for _, c := range st.Containers {

@@ -4,6 +4,7 @@ import { Lightbulb } from 'lucide-react'
 import { api, bytes, stackProblem, type Host, type HostLoad, type Placement, type PlacementHost } from './api'
 import { useFleet } from './fleet'
 import { rate } from './trends'
+import { NET_MOUNT, netState } from './netmount'
 import { cx } from './ui'
 
 /** Hosts ranked by room for new work, or for moving a stack (stackId) or a single container. */
@@ -126,8 +127,11 @@ function PlacementNote({ chosen, suggested }: { chosen?: PlacementHost; suggeste
   return null
 }
 
-/** CPU, memory and disk bars for a host card, and its network throughput. */
-export function LoadBars({ load, memTotal }: { load: HostLoad; memTotal: number }) {
+/**
+ * CPU, memory and disk bars for a host card, and its network throughput.
+ * onAddNetMount offers adding the network mount when the agent lacks it.
+ */
+export function LoadBars({ load, memTotal, onAddNetMount, addingNetMount }: { load: HostLoad; memTotal: number; onAddNetMount?: () => void; addingNetMount?: boolean }) {
   const memUsed = memTotal > 0 && load.memAvailable > 0 ? ((memTotal - load.memAvailable) / memTotal) * 100 : undefined
   const diskUsed = load.diskTotal && load.diskFree !== undefined ? ((load.diskTotal - load.diskFree) / load.diskTotal) * 100 : undefined
   const minutes = Math.max(1, Math.round((new Date(load.at).getTime() - new Date(load.since).getTime()) / 60000))
@@ -137,7 +141,7 @@ export function LoadBars({ load, memTotal }: { load: HostLoad; memTotal: number 
       <Bar label="CPU" value={load.cpu} detail={load.cpu === undefined ? 'measuring…' : pct(load.cpu)} />
       <Bar label="Memory" value={memUsed} detail={memUsed === undefined ? '–' : `${pct(memUsed)} · ${bytes(load.memAvailable)} free`} />
       {diskUsed !== undefined && <Bar label="Disk" value={diskUsed} detail={`${pct(diskUsed)} · ${space(load.diskFree ?? 0)} free`} />}
-      <NetRow load={load} />
+      <NetRow load={load} onAdd={onAddNetMount} adding={addingNetMount} />
     </div>
   )
 }
@@ -146,17 +150,29 @@ export function LoadBars({ load, memTotal }: { load: HostLoad; memTotal: number 
  * The host's network now, received and sent, in the bars' grid (no bar: a
  * rate has no ceiling to fill). Hidden for agents that don't send it yet.
  */
-function NetRow({ load }: { load: HostLoad }) {
-  if (load.netRx === undefined && !load.noNet) return null
+function NetRow({ load, onAdd, adding }: { load: HostLoad; onAdd?: () => void; adding?: boolean }) {
+  const state = netState(load)
+  if (state === 'hidden') return null
   return (
     <div className="grid grid-cols-[56px_minmax(0,1fr)] items-center gap-2">
       <span className="text-ink-100/50">Network</span>
-      {load.noNet ? (
-        <span
-          className="truncate text-right text-ink-100/40"
-          title="The agent can't see the host's network from its container. Add - /proc/1/net/dev:/host/proc/net/dev:ro under the agent's volumes and run docker compose up -d."
-        >
-          needs the /proc/1/net/dev mount
+      {state === 'needs-mount' ? (
+        <span className="flex min-w-0 items-center justify-end gap-2">
+          <span
+            className="truncate text-ink-100/40"
+            title={
+              onAdd
+                ? "The agent can't see the host's network from its container. Add it gives the agent one read-only mount and restarts only the agent."
+                : `The agent can't see the host's network from its container. Add - ${NET_MOUNT} under the agent's volumes and run docker compose up -d.`
+            }
+          >
+            {adding ? 'adding the mount…' : 'needs the /proc/1/net/dev mount'}
+          </span>
+          {onAdd && !adding && (
+            <button onClick={onAdd} className="shrink-0 text-lime-300 hover:text-lime-200 hover:underline">
+              Add it
+            </button>
+          )}
         </span>
       ) : (
         <span className="flex justify-between gap-3 tabular-nums" title="Received and sent over the host's own network interfaces (not loopback, containers or bridges), in the latest sample.">

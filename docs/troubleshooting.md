@@ -266,7 +266,7 @@ Docker brings containers back by their `restart:` policy, all at once. For a sta
 
 TainerHub's agents are built to be light, but a few things make a difference:
 
-1. **Turn on lighter stats.** On **Hosts**, look at the **Container stats** section of the update card. Hosts marked **from Docker** ask the Docker Engine for CPU and memory, which costs more. Click **Turn on lighter stats** (or **Use lighter stats**). See [Getting started](getting-started.md#7-turn-on-lighter-stats-older-installs).
+1. **Turn on lighter stats.** On **Hosts**, look at the **Container stats** section of the update card. Hosts marked **from Docker** ask the Docker Engine for CPU and memory, which costs more. Click **Turn on lighter stats** (or **Use lighter stats**). See [Getting started](getting-started.md#7-add-the-read-only-mounts-older-installs).
 2. **Close TainerHub tabs you aren't using.** Agents sample stats every 10 seconds while anyone has TainerHub open, and only once a minute when nobody does. A forgotten tab on another computer keeps every agent on the fast rate.
 3. **Check whether it's really TainerHub.** `docker stats tainerhub-agent tainerhub` shows their own CPU use.
 

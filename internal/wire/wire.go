@@ -942,12 +942,18 @@ const (
 	OpContainerRemoveVolumes = "container.remove_volumes"
 	// OpSelfUpdate updates the Docker Compose project the agent itself runs
 	// in (pull newer images, recreate what changed). On the hub's server that
-	// project is the whole hub. Arg SelfUpdateAddCgroupMount instead adds the
-	// read-only cgroup mount to the agent (in compose.override.yml next to the
-	// project's compose file) and recreates just the agent, without pulling.
+	// project is the whole hub. Arg SelfUpdateAddCgroupMount (or
+	// SelfUpdateAddNetMount) instead adds the read-only cgroup (or host
+	// network counters) mount to the agent, in compose.override.yml next to
+	// the project's compose file, and recreates just the agent, without
+	// pulling. That file keeps the mounts added before.
 	OpSelfUpdate = "agent.update"
-	// SelfUpdateAddCgroupMount is OpSelfUpdate's Arg for adding the mount.
+	// SelfUpdateAddCgroupMount is OpSelfUpdate's Arg for adding the
+	// /sys/fs/cgroup mount (lighter container stats).
 	SelfUpdateAddCgroupMount = "add-cgroup-mount"
+	// SelfUpdateAddNetMount is OpSelfUpdate's Arg for adding the
+	// /proc/1/net/dev mount (host network figures).
+	SelfUpdateAddNetMount = "add-net-mount"
 	// OpImagesCheckUpdates asks the registry, now, whether each container's
 	// image tag has a newer image. Result: ImageUpdates.
 	OpImagesCheckUpdates = "images.check_updates"
@@ -1469,7 +1475,7 @@ func ValidOperation(op Operation) error {
 			return err
 		}
 	case OpSelfUpdate:
-		if op.Arg != "" && op.Arg != SelfUpdateAddCgroupMount {
+		if op.Arg != "" && op.Arg != SelfUpdateAddCgroupMount && op.Arg != SelfUpdateAddNetMount {
 			return errors.New("invalid update mode")
 		}
 	case OpHostOSUpgrade:
