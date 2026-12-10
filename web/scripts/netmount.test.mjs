@@ -31,13 +31,13 @@ test('done once a sample after the click no longer says it is missing', () => {
 })
 
 test('the line matches the compose files', () => {
-  assert.equal(NET_MOUNT, '/proc/1/net/dev:/host/proc/net/dev:ro')
+  assert.equal(NET_MOUNT, '/proc:/host/proc:ro')
 })
 
 test('the update dialog says which hosts also get the mount', () => {
   assert.equal(netMountOnUpdateNote([{ name: 'nas-01' }, { name: 'server-2', addsNetMount: false }]), '')
   const note = netMountOnUpdateNote([{ name: 'nas-01', addsNetMount: true }, { name: 'server-2' }, { name: 'pi-3', addsNetMount: true }])
-  assert.match(note, /read-only network mount \(\/proc\/1\/net\/dev\) for nas-01, pi-3,/)
+  assert.match(note, /read-only mount of the host's \/proc for nas-01, pi-3,/)
   assert.match(note, /goes ahead without it/)
   assert.equal(NET_MOUNT_ON_UPDATE, 'also adds a read-only network mount')
 })

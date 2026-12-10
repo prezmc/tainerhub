@@ -675,13 +675,15 @@ The network figures add up the server's own network interfaces, such as `eth0`, 
 
 The figure is the average since the agent's previous reading: about 10 seconds while someone has TainerHub open, 5 minutes otherwise. An interface that was just recreated is skipped for one reading, so it doesn't show a false spike.
 
-The agent runs in its own container, which has its own network, so it reads the host's counters through a read-only mount, `/proc/1/net/dev`. Install files don't include it, because many Linux servers' Docker refuses it and an agent given it there never starts. Without it the card says **needs the /proc/1/net/dev mount**. Admins see **Add it** beside that: it checks that the server's Docker can mount the file (many Linux servers' Docker can't; then nothing changes and it says so), adds the mount in a `compose.override.yml` next to the agent's compose file and restarts only the agent, putting the file back if the agent doesn't start with it, the same way **Turn on lighter stats** adds the cgroup mount (both can share that file). The figures appear a reading or two after the agent is back. Updating the agent from the update card adds it too: those rows say **also adds a read-only network mount**, and if the agent doesn't start with the mount the update goes ahead without it. See [Getting started](getting-started.md#7-add-the-read-only-mounts-older-installs).
+The agent runs in its own container, which has its own network, so it reads the host's counters, in `/proc/1/net/dev`, through a read-only mount of the host's `/proc`. New installs have it. On an older install the card says **needs the /proc mount**. Admins see **Add it** beside that: it checks that the server's Docker allows the mount (if not, nothing changes and it says so), adds the mount in a `compose.override.yml` next to the agent's compose file and restarts only the agent, putting the file back if the agent doesn't start with it, the same way **Turn on lighter stats** adds the cgroup mount (both can share that file). The figures appear a reading or two after the agent is back. Updating the agent from the update card adds it too: those rows say **also adds a read-only network mount**, and if the agent doesn't start with the mount the update goes ahead without it. See [Getting started](getting-started.md#7-add-the-read-only-mounts-older-installs).
 
 If that file is already there and TainerHub didn't write it, TainerHub leaves it alone: add this line under the agent's `volumes:` in its compose file yourself and run `docker compose up -d`:
 
 ```yaml
-      - /proc/1/net/dev:/host/proc/net/dev:ro
+      - /proc:/host/proc:ro
 ```
+
+TainerHub used to mount only that one file (`/proc/1/net/dev:/host/proc/net/dev:ro`). Current Docker refuses that on most Linux servers, and an agent given it never starts; see [Troubleshooting](troubleshooting.md#a-host-shows-agent-offline). The agent still reads it where it works.
 
 Agents from before this version show no network row at all until they're updated. An agent that uses `network_mode: host`, or runs outside a container, needs no mount.
 

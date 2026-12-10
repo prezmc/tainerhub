@@ -166,7 +166,7 @@ function NetRow({ load, onAdd, adding }: { load: HostLoad; onAdd?: () => void; a
                 : `The agent can't see the host's network from its container. Add - ${NET_MOUNT} under the agent's volumes and run docker compose up -d.`
             }
           >
-            {adding ? 'adding the mount…' : 'needs the /proc/1/net/dev mount'}
+            {adding ? 'adding the mount…' : 'needs the /proc mount'}
           </span>
           {onAdd && !adding && (
             <button onClick={onAdd} className="shrink-0 text-lime-300 hover:text-lime-200 hover:underline">

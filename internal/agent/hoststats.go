@@ -28,7 +28,7 @@ type hostSampler struct {
 type cpuTimes struct{ busy, total uint64 }
 
 func newHostSampler(diskPath string) *hostSampler {
-	return &hostSampler{proc: "/proc", diskPath: diskPath, netDev: hostNetDev}
+	return &hostSampler{proc: "/proc", diskPath: diskPath, netDev: hostNetDev()}
 }
 
 // Sample returns the host's current figures, or nil when /proc can't be read

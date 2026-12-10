@@ -12,17 +12,33 @@ import (
 //
 // /proc/net/dev describes the network namespace of whoever reads it, and the
 // agent's container has its own: reading its own file would only show the
-// agent's traffic. So the compose files mount the host's copy read-only:
+// agent's traffic. So the agent can be given the host's /proc read-only,
+// and reads /proc/1/net/dev there (PID 1 on the host is in the host's
+// namespace):
 //
-//	/proc/1/net/dev:/host/proc/net/dev:ro
+//	/proc:/host/proc:ro
 //
-// (PID 1 on the host is in the host's namespace.) Without that mount the
+// Binding just the one file (/proc/1/net/dev:/host/proc/net/dev:ro) is
+// still read where it was set up, but current runc refuses that bind on
+// most Linux servers, and the agent then never starts. Without either the
 // agent's own /proc/net/dev is used only when it is plainly the host's:
 // when it lists Docker's own interfaces (an agent run outside a container,
 // or with network_mode: host). Otherwise there are no network figures.
 
-// hostNetDev is where the compose files mount the host's /proc/1/net/dev.
-const hostNetDev = "/host/proc/net/dev"
+// hostNetDevs are where the agent finds the host's /proc/1/net/dev: in the
+// host's /proc mounted at /host/proc, or the file bound on its own (older
+// TainerHub added that).
+var hostNetDevs = []string{"/host/proc/1/net/dev", "/host/proc/net/dev"}
+
+// hostNetDev is the first of hostNetDevs that's there.
+func hostNetDev() string {
+	for _, p := range hostNetDevs {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return hostNetDevs[0]
+}
 
 // netCounters is one interface's total bytes received and sent.
 type netCounters struct{ rx, tx uint64 }
