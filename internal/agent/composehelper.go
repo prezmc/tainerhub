@@ -158,8 +158,8 @@ func ComposeHelper(args []string) error {
 
 // helperEnv is what the helper does outside itself (fakes in tests).
 type helperEnv struct {
-	compose func(args []string) error           // runs docker compose and waits
-	exec    func(args []string) error           // becomes docker compose
+	compose func(args []string) error          // runs docker compose and waits
+	exec    func(args []string) error          // becomes docker compose
 	steady  func(project, service string) bool // the agent's container is up and stays up
 	log     io.Writer
 }

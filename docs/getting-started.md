@@ -222,8 +222,9 @@ Only TainerHub's own containers are recreated. Your other containers aren't touc
 
 How it works: the agent on each server starts a short-lived helper container. The helper runs `docker compose up -d --pull always` for the compose project the agent belongs to, then removes itself. On the hub's server that project is `~/tainerhub`, so the hub and its database are updated too.
 
-An update also adds the read-only network mount (`/proc/1/net/dev`) to an agent that lacks it, so the Hosts page can show that server's network figures. The card says **also adds a read-only network mount** on those rows. The helper writes the mount into TainerHub's `compose.override.yml` (see [section 7](#7-add-the-read-only-mounts-older-installs)), checks the merged compose files, and runs the update with it. If any of that doesn't work, the update still goes ahead, without the mount, and the host card keeps saying **needs the /proc/1/net/dev mount**. That happens when:
+An update also adds the read-only network mount (`/proc/1/net/dev`) to an agent that lacks it, so the Hosts page can show that server's network figures. The card says **also adds a read-only network mount** on those rows. First the agent checks that this server's Docker can mount the file, by starting a throwaway container with it. Then the helper writes the mount into TainerHub's `compose.override.yml` (see [section 7](#7-add-the-read-only-mounts-older-installs)), checks the merged compose files, and runs the update with it. If any of that doesn't work, the update still goes ahead, without the mount, and the host card keeps saying **needs the /proc/1/net/dev mount**. That happens when:
 
+- this server's Docker can't mount `/proc/1/net/dev` (some setups, such as Docker inside an LXC container, refuse it),
 - a `compose.override.yml` TainerHub didn't write is already there (it's left untouched),
 - compose rejects the files or fails with the mount, or
 - the agent doesn't stay running for 10 seconds with it.
@@ -251,8 +252,9 @@ New installs give the agent two optional read-only mounts. Installs from before 
 
 Either button (or, for the network mount, an [update](#6-keep-tainerhub-up-to-date)):
 
+- first checks that this server's Docker can mount the path, by starting a throwaway container with it. If it can't, nothing is changed and the button says why,
 - writes a `compose.override.yml` next to the agent's compose file, adding the mount. When TainerHub already wrote that file for the other mount, it keeps that one too, and
-- recreates only the agent.
+- recreates only the agent. If the agent doesn't stay running with the mount, TainerHub's file is put back as it was and the agent is recreated without it.
 
 Your other containers, and the hub, aren't touched. The network figures appear with the agent's second reading after it restarts.
 

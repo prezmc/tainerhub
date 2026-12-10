@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -525,6 +524,35 @@ func isAnonymousVolume(name string) bool {
 	return true
 }
 
+// mountCheck starts a throwaway container from image with the read-only
+// bind spec, and returns Docker's error if it can't start. Docker checks
+// mounts when it starts a container, so this is the same check the
+// recreated agent would face, without the agent going down.
+func (d *SocketDocker) mountCheck(ctx context.Context, image, spec string) error {
+	name := fmt.Sprintf("tainerhub-mountcheck-%d", time.Now().UnixNano())
+	resp, err := d.doBody(ctx, http.MethodPost, "/containers/create", url.Values{"name": {name}}, map[string]any{
+		"Image":      image,
+		"Entrypoint": []string{"/tainerhub-agent", "compose-helper"}, // exits at once (usage)
+		"Labels":     map[string]string{"tainerhub.mountcheck": "1"},
+		"HostConfig": map[string]any{
+			"Binds":       []string{spec},
+			"NetworkMode": "none",
+			"SecurityOpt": []string{"no-new-privileges:true"},
+		},
+	})
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	defer func() { _ = d.remove(context.WithoutCancel(ctx), "/containers/"+name+"?force=1") }()
+	resp, err = d.do(ctx, http.MethodPost, "/containers/"+name+"/start", nil)
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	return nil
+}
+
 // seesHostNet says whether the agent can read the host's network counters
 // (it has the /proc/1/net/dev mount, or shares the host's network).
 var seesHostNet = func() bool {
@@ -556,7 +584,7 @@ func (d *SocketDocker) selfUpdate(ctx context.Context, mount string, auths []wir
 	if mount == "net" && seesHostNet() {
 		return res, errors.New("this agent already sees the host's network")
 	}
-	self, _ := os.Hostname() // Docker sets it to the container ID unless overridden
+	self, _ := selfHostname() // Docker sets it to the container ID unless overridden
 	if !wire.ValidContainerRef(self) {
 		return res, errors.New("can't identify this agent's container")
 	}
@@ -585,15 +613,33 @@ func (d *SocketDocker) selfUpdate(ctx context.Context, mount string, auths []wir
 	dirMode := ":ro"
 	entrypoint := []string{"/usr/local/bin/docker-compose"}
 	override := filepath.Join(dir, "compose.override.yml")
+	service := l["com.docker.compose.service"]
+	tryNet := !addMount && validServiceName(service) && !seesHostNet()
+	if addMount || tryNet {
+		key := mount
+		if tryNet {
+			key = "net"
+		}
+		m, _ := mountByKey(key)
+		// Some Dockers can't mount it (an agent recreated with it would
+		// never start, and the host would drop off TainerHub): try it on a
+		// throwaway container first.
+		if err := d.mountCheck(ctx, insp.Config.Image, m.spec); err != nil {
+			if addMount {
+				return res, fmt.Errorf("this server's Docker can't give the agent %s, so nothing was changed: %w", strings.SplitN(m.spec, ":", 2)[0], err)
+			}
+			tryNet = false // update without it; the host card keeps saying it's missing
+		}
+	}
 	if addMount {
-		service := l["com.docker.compose.service"]
 		if !validServiceName(service) {
 			return res, errors.New("can't tell this agent's compose service name")
 		}
-		// The helper (this image) writes the override, then runs compose.
-		entrypoint = []string{"/tainerhub-agent", "compose-helper", "--override", override, "--service", service, "--mount", mount, "--"}
+		// The helper (this image) writes the override and runs compose,
+		// putting the override back if the agent doesn't start with it.
+		entrypoint = []string{"/tainerhub-agent", "compose-helper", "--override", override, "--service", service, "--try-mount", mount, "--project", project, "--"}
 		dirMode = "" // it writes there
-	} else if service := l["com.docker.compose.service"]; validServiceName(service) && !seesHostNet() {
+	} else if tryNet {
 		// An update also tries to add the network mount, and goes ahead
 		// without it if it can't (see ComposeHelper --try-mount).
 		entrypoint = []string{"/tainerhub-agent", "compose-helper", "--override", override, "--service", service, "--try-mount", "net", "--project", project, "--"}
@@ -601,19 +647,15 @@ func (d *SocketDocker) selfUpdate(ctx context.Context, mount string, auths []wir
 		res.NetMount = true
 	}
 	binds := []string{hostSocket + ":/var/run/docker.sock", dir + ":" + dir + dirMode}
-	haveOverride := false
 	for _, f := range strings.Split(files, ",") {
 		cmd = append(cmd, "--file", f)
-		haveOverride = haveOverride || f == override
 		if fd := filepath.Dir(f); fd != dir && !strings.HasPrefix(fd, dir+"/") {
 			binds = append(binds, fd+":"+fd+":ro")
 		}
 	}
+	// The helper adds the override to the files when it writes one.
 	if addMount {
-		if !haveOverride {
-			cmd = append(cmd, "--file", override)
-		}
-		cmd = append(cmd, "up", "--detach", "--no-deps", l["com.docker.compose.service"])
+		cmd = append(cmd, "up", "--detach", "--no-deps", service)
 	} else {
 		cmd = append(cmd, "up", "--detach", "--pull", "always")
 	}
