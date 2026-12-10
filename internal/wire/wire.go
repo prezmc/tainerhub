@@ -125,7 +125,7 @@ type Hello struct {
 	// OpHostDirStat, OpHostDirClear). False from older agents.
 	HostDirTransfer bool `json:"host_dir_transfer,omitempty"`
 	// NetMountOnUpdate says that updating this agent (OpSelfUpdate) also
-	// adds the read-only /proc/1/net/dev mount when it lacks it, and goes
+	// adds the read-only /proc:/host/proc mount when it lacks it, and goes
 	// back without it if the agent doesn't start. False from older agents.
 	NetMountOnUpdate bool `json:"net_mount_on_update,omitempty"`
 }
@@ -282,7 +282,7 @@ type HostStats struct {
 	NetRx *int64 `json:"net_rx,omitempty"`
 	NetTx *int64 `json:"net_tx,omitempty"`
 	// NoNet: the agent can't see the host's network interfaces (its
-	// container lacks the read-only /proc/1/net/dev mount).
+	// container lacks the read-only /proc:/host/proc mount).
 	NoNet bool `json:"no_net,omitempty"`
 }
 
@@ -956,7 +956,7 @@ const (
 	// /sys/fs/cgroup mount (lighter container stats).
 	SelfUpdateAddCgroupMount = "add-cgroup-mount"
 	// SelfUpdateAddNetMount is OpSelfUpdate's Arg for adding the
-	// /proc/1/net/dev mount (host network figures).
+	// /proc:/host/proc mount (host network figures).
 	SelfUpdateAddNetMount = "add-net-mount"
 	// OpImagesCheckUpdates asks the registry, now, whether each container's
 	// image tag has a newer image. Result: ImageUpdates.

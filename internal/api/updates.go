@@ -399,7 +399,7 @@ func (s *Server) lighterStats(w http.ResponseWriter, r *http.Request) {
 	s.addAgentMount(w, r, a, wire.SelfUpdateAddCgroupMount, "host.lighter_stats")
 }
 
-// networkMount asks a host's agent to add the read-only /proc/1/net/dev
+// networkMount asks a host's agent to add the read-only /proc:/host/proc
 // mount the same way, so it sees the host's network counters (its container
 // has a network of its own) and the Hosts page shows network figures.
 // Only for an agent that says it lacks it: older agents can't add it.

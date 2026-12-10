@@ -23,6 +23,9 @@ services:
       # Read-only: lets the agent read container CPU and memory from the kernel,
       # which costs the server far less than asking Docker. Optional.
       - /sys/fs/cgroup:/host/sys/fs/cgroup:ro
+      # Read-only: the host's /proc, for its network byte counters on the Hosts
+      # page (the agent's own container has its own network). Optional.
+      - /proc:/host/proc:ro
     environment:
       TAINERHUB_HUB: 192.168.1.10:7443   # the hub server, port 7443 (never through a proxy)
       # One-time token from the Hosts page, valid for 1 hour. Remove after the first start.
