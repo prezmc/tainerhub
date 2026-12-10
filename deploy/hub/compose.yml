@@ -68,6 +68,9 @@ services:
       # Read-only: lets the agent read container CPU and memory from the kernel,
       # which costs the server far less than asking Docker. Optional.
       - /sys/fs/cgroup:/host/sys/fs/cgroup:ro
+      # Read-only: the host's network byte counters, for the Hosts page's
+      # network figures (the agent's own container has its own network). Optional.
+      - /proc/1/net/dev:/host/proc/net/dev:ro
     environment:
       TAINERHUB_HUB: tainerhub:7443
       TAINERHUB_JOIN_TOKEN_FILE: /share/join_token

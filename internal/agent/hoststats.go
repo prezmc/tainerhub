@@ -18,20 +18,22 @@ import (
 type hostSampler struct {
 	proc     string // usually /proc
 	diskPath string // a folder on the disk to report (the stacks folder), or ""
+	netDev   string // the host's /proc/net/dev mounted in (see netstats.go)
 
-	mu   sync.Mutex
-	prev cpuTimes
+	mu      sync.Mutex
+	prev    cpuTimes
+	prevNet netSample
 }
 
 type cpuTimes struct{ busy, total uint64 }
 
 func newHostSampler(diskPath string) *hostSampler {
-	return &hostSampler{proc: "/proc", diskPath: diskPath}
+	return &hostSampler{proc: "/proc", diskPath: diskPath, netDev: hostNetDev}
 }
 
 // Sample returns the host's current figures, or nil when /proc can't be read
-// (e.g. not Linux). CPU is the share of all cores busy since the previous
-// sample, so the first sample after start has none.
+// (e.g. not Linux). CPU and network are measured since the previous
+// sample, so the first sample after start has neither.
 func (h *hostSampler) Sample() *wire.HostStats {
 	if h == nil {
 		return nil
@@ -55,6 +57,18 @@ func (h *hostSampler) Sample() *wire.HostStats {
 			v := math.Round(min(pct, 100)*10) / 10
 			st.CPU = &v
 		}
+	}
+	if ifs, ok := readHostNet(h.netDev, h.proc+"/net/dev"); ok {
+		cur := netSample{at: time.Now(), ifs: ifs, valid: true}
+		h.mu.Lock()
+		prev := h.prevNet
+		h.prevNet = cur
+		h.mu.Unlock()
+		if rx, tx, ok := netRates(prev, cur); ok {
+			st.NetRx, st.NetTx = &rx, &tx
+		}
+	} else {
+		st.NoNet = true
 	}
 	st.Load1 = readLoad1(h.proc + "/loadavg")
 	if h.diskPath != "" {

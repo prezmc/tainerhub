@@ -196,7 +196,8 @@ func TestSnapshotsMakeFiveMinutePoints(t *testing.T) {
 	sz := &wire.ContainerSize{RW: 100, Volumes: 900, At: 1}
 	for i, c := range []float64{10, 30} {
 		x.now = x.now.Add(time.Minute)
-		h := &wire.HostStats{At: x.now.Unix(), CPU: &cpu, MemAvailable: 6 << 30, DiskFree: 30 << 30, DiskTotal: 100 << 30}
+		rx, tx := int64(1000+i*2000), int64(100)
+		h := &wire.HostStats{At: x.now.Unix(), CPU: &cpu, MemAvailable: 6 << 30, DiskFree: 30 << 30, DiskTotal: 100 << 30, NetRx: &rx, NetTx: &tx}
 		s := &wire.Snapshot{At: x.now.Unix(), Host: h, Containers: []wire.Container{
 			{Name: "web", State: "running", CPU: c, Mem: int64(i+1) << 20, MemLimit: 8 << 30, Size: sz},
 			{Name: "old", State: "exited"},             // no storage measured yet: no point
@@ -217,7 +218,13 @@ func TestSnapshotsMakeFiveMinutePoints(t *testing.T) {
 	if *h.CPU != 40 || *h.Mem != 2<<30 || *h.MemTotal != 8<<30 || *h.Disk != 70<<30 || *h.DiskTotal != 100<<30 || h.Samples != 2 {
 		t.Errorf("host point %+v", h)
 	}
+	if h.NetRx == nil || *h.NetRx != 2000 || *h.NetRxMax != 3000 || *h.NetTx != 100 || *h.NetTxMax != 100 {
+		t.Errorf("host network %+v", h)
+	}
 	w := byName["web"]
+	if w.NetRx != nil {
+		t.Errorf("a container has the host's network: %+v", w)
+	}
 	if *w.CPU != 20 || *w.CPUMax != 30 || *w.Mem != 3<<19 || *w.MemMax != 2<<20 || *w.Disk != 1000 || w.MemTotal != nil {
 		t.Errorf("web point %+v (a limit equal to the host's memory isn't a limit)", w)
 	}
@@ -231,14 +238,19 @@ func TestDownsample(t *testing.T) {
 	i := func(v int64) *int64 { return &v }
 	var ps []Point
 	for k := int64(0); k < 10; k++ {
-		ps = append(ps, Point{T: 1000 + k*300, CPU: f(float64(k)), CPUMax: f(float64(k * 2)), Mem: i(k * 10), Disk: i(k), n: 1})
+		ps = append(ps, Point{T: 1000 + k*300, CPU: f(float64(k)), CPUMax: f(float64(k * 2)), Mem: i(k * 10), Disk: i(k), NetRx: i(k * 100), NetRxMax: i(k * 150), NetTx: i(7), NetTxMax: i(9), n: 1})
 	}
+	ps[3].NetRx, ps[3].NetTx = nil, nil // an older agent's period: left out of the average
 	out, step := Downsample(ps, 300, 5)
 	if len(out) > 5 || len(out) < 3 || step%300 != 0 {
 		t.Fatalf("%d points, step %d", len(out), step)
 	}
 	if *out[0].CPUMax < *out[0].CPU || *out[len(out)-1].Disk != 9 {
 		t.Errorf("merged %+v", out)
+	}
+	last := out[len(out)-1]
+	if last.NetRx == nil || *last.NetRxMax != 9*150 || *last.NetTx != 7 || *last.NetTxMax != 9 || *last.NetRx > 900 || *last.NetRx < 100 {
+		t.Errorf("merged network %+v", last)
 	}
 	if same, _ := Downsample(ps, 300, 50); len(same) != 10 {
 		t.Error("fewer points than the limit must stay as they are")

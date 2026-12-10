@@ -22,14 +22,22 @@ type HostLoad struct {
 	CPU    *float64 `json:"cpu,omitempty"`
 	CPUNow *float64 `json:"cpuNow,omitempty"`
 	// MemAvailable is the average memory available for new work, in bytes.
-	MemAvailable    int64     `json:"memAvailable"`
-	MemAvailableNow int64     `json:"memAvailableNow"`
-	Load1           float64   `json:"load1"`
-	DiskFree        int64     `json:"diskFree,omitempty"` // stacks folder's filesystem
-	DiskTotal       int64     `json:"diskTotal,omitempty"`
-	Samples         int       `json:"samples"`
-	Since           time.Time `json:"since"` // oldest sample in the averages
-	At              time.Time `json:"at"`    // latest sample
+	MemAvailable    int64   `json:"memAvailable"`
+	MemAvailableNow int64   `json:"memAvailableNow"`
+	Load1           float64 `json:"load1"`
+	DiskFree        int64   `json:"diskFree,omitempty"` // stacks folder's filesystem
+	DiskTotal       int64   `json:"diskTotal,omitempty"`
+	// NetRx and NetTx are the host's network throughput in the latest
+	// sample, bytes per second received and sent; nil until the agent has
+	// sent two samples, and from agents before this.
+	NetRx *int64 `json:"netRx,omitempty"`
+	NetTx *int64 `json:"netTx,omitempty"`
+	// NoNet: the agent can't see the host's network (it lacks the
+	// /proc/1/net/dev mount).
+	NoNet   bool      `json:"noNet,omitempty"`
+	Samples int       `json:"samples"`
+	Since   time.Time `json:"since"` // oldest sample in the averages
+	At      time.Time `json:"at"`    // latest sample
 }
 
 type loadHistory struct {
@@ -127,6 +135,7 @@ func (r *Registry) loadAt(hostID string, now time.Time) *HostLoad {
 	out.MemAvailableNow = last.MemAvailable
 	out.Load1 = last.Load1
 	out.DiskFree, out.DiskTotal = last.DiskFree, last.DiskTotal
+	out.NetRx, out.NetTx, out.NoNet = last.NetRx, last.NetTx, last.NoNet
 	out.Since, out.At = time.Unix(first.At, 0), time.Unix(last.At, 0)
 	return &out
 }

@@ -131,6 +131,11 @@ export interface HostLoad {
   /** Free and total bytes on the stacks folder's disk. */
   diskFree?: number
   diskTotal?: number
+  /** Network throughput in the latest sample, bytes per second received and sent. */
+  netRx?: number
+  netTx?: number
+  /** The agent can't see the host's network (no /proc/1/net/dev mount). */
+  noNet?: boolean
   samples: number
   since: string
   at: string

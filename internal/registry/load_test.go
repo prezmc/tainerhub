@@ -8,6 +8,7 @@ import (
 )
 
 func f(v float64) *float64 { return &v }
+func i64(v int64) *int64   { return &v }
 
 func TestLoadAverages(t *testing.T) {
 	r := New()
@@ -18,7 +19,7 @@ func TestLoadAverages(t *testing.T) {
 	r.recordLoad("h", &wire.HostStats{At: now.Unix() - 20, MemAvailable: 1000}, now) // first sample: no CPU yet
 	r.recordLoad("h", &wire.HostStats{At: now.Unix() - 10, CPU: f(20), MemAvailable: 3000, DiskFree: 5, DiskTotal: 9}, now)
 	r.recordLoad("h", &wire.HostStats{At: now.Unix() - 10, CPU: f(99), MemAvailable: 1}, now) // repeat of the same sample: ignored
-	r.recordLoad("h", &wire.HostStats{At: now.Unix(), CPU: f(40), MemAvailable: 2000, Load1: 1.5, DiskFree: 4, DiskTotal: 9}, now)
+	r.recordLoad("h", &wire.HostStats{At: now.Unix(), CPU: f(40), MemAvailable: 2000, Load1: 1.5, DiskFree: 4, DiskTotal: 9, NetRx: i64(1200), NetTx: i64(340)}, now)
 	r.recordLoad("h", nil, now)
 
 	l := r.loadAt("h", now)
@@ -31,7 +32,7 @@ func TestLoadAverages(t *testing.T) {
 	if l.MemAvailable != 2000 || l.MemAvailableNow != 2000 {
 		t.Errorf("mem avg %d now %d", l.MemAvailable, l.MemAvailableNow)
 	}
-	if l.DiskFree != 4 || l.Load1 != 1.5 {
+	if l.DiskFree != 4 || l.Load1 != 1.5 || l.NetRx == nil || *l.NetRx != 1200 || *l.NetTx != 340 || l.NoNet {
 		t.Errorf("latest figures %+v", l)
 	}
 
