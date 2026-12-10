@@ -833,16 +833,16 @@ func TestMoveResults(t *testing.T) {
 	}
 }
 
-// chanStore is a memStore with channels, recording deliveries.
-type chanStore struct {
+// deliveryStore is a memStore with channels, recording deliveries.
+type deliveryStore struct {
 	*memStore
 	chans []store.NotifyChannel
 	mu2   sync.Mutex
 	got   []store.Delivery
 }
 
-func (s *chanStore) ListChannels(context.Context) ([]store.NotifyChannel, error) { return s.chans, nil }
-func (s *chanStore) AddDelivery(_ context.Context, d store.Delivery) error {
+func (s *deliveryStore) ListChannels(context.Context) ([]store.NotifyChannel, error) { return s.chans, nil }
+func (s *deliveryStore) AddDelivery(_ context.Context, d store.Delivery) error {
 	s.mu2.Lock()
 	defer s.mu2.Unlock()
 	s.got = append(s.got, d)
@@ -855,7 +855,7 @@ func (s *chanStore) AddDelivery(_ context.Context, d store.Delivery) error {
 func TestDeliveriesRecorded(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	defer srv.Close()
-	db := &chanStore{memStore: newMemStore(), chans: []store.NotifyChannel{
+	db := &deliveryStore{memStore: newMemStore(), chans: []store.NotifyChannel{
 		{ID: "a", Name: "phone", Kind: "ntfy", Enabled: true, MinLevel: LevelWarning},
 		{ID: "b", Name: "pager", Kind: "ntfy", Enabled: true, MinLevel: LevelError},
 		{ID: "c", Name: "off", Kind: "json", Enabled: false},
