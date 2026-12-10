@@ -52,6 +52,13 @@ Then work through these:
 4. **"certificate revoked or unknown"** in the log: the host was removed in TainerHub. Add it again, and delete the agent's old certificate first (see [The join token expired](#the-join-token-expired-or-was-already-used)).
 5. **"the client certificate expired too long ago for the hub to renew it"**: the server was off for more than 180 days after its certificate expired. Re-enroll it with a new join token.
 6. **The agent says "disconnected from hub" and retries.** It reconnects by itself, waiting up to a minute between tries. Dead connections are noticed within 90 seconds.
+7. **The agent is "Created" but never started**, and `docker inspect tainerhub-agent --format '{{.State.Error}}'` says `error mounting "/proc/1/net/dev"`: this server's Docker can't give the agent the network mount (Docker inside an LXC container, for example), and an older TainerHub added it anyway. Remove that line from TainerHub's `compose.override.yml` (or the file, if nothing else is left in it) and start the agent again:
+
+   ```bash
+   d=$(docker inspect tainerhub-agent --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}'); s=$(docker inspect tainerhub-agent --format '{{index .Config.Labels "com.docker.compose.service"}}'); cd "$d" && sed -i '\#/proc/1/net/dev#d' compose.override.yml && { grep -q '^      - ' compose.override.yml || rm compose.override.yml; } && docker compose up -d "$s"
+   ```
+
+   TainerHub now checks that the mount works before adding it, so this doesn't happen again.
 
 If the hub's own server shows offline, check the `tainerhub-agent` container in `~/tainerhub`.
 
