@@ -271,6 +271,15 @@ type HostStats struct {
 	Load1        float64  `json:"load1,omitempty"`         // 1-minute load average
 	DiskFree     int64    `json:"disk_free,omitempty"`     // bytes free on the stacks folder's filesystem
 	DiskTotal    int64    `json:"disk_total,omitempty"`
+	// NetRx and NetTx are the host's network throughput since the previous
+	// sample, bytes per second received and sent, over its physical
+	// interfaces (not loopback, containers' or bridges'). Nil on the first
+	// sample, and from agents before this.
+	NetRx *int64 `json:"net_rx,omitempty"`
+	NetTx *int64 `json:"net_tx,omitempty"`
+	// NoNet: the agent can't see the host's network interfaces (its
+	// container lacks the read-only /proc/1/net/dev mount).
+	NoNet bool `json:"no_net,omitempty"`
 }
 
 type DockerEvent struct {

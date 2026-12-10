@@ -37,7 +37,11 @@ type TrendPoint struct {
 	MemTotal  *int64
 	Disk      *int64
 	DiskTotal *int64
-	Samples   int
+	// NetRx and NetTx: a host's network throughput, bytes per second
+	// received and sent (see migration 0020).
+	NetRx, NetRxMax *int64
+	NetTx, NetTxMax *int64
+	Samples         int
 }
 
 // AddTrendPoints saves points in one statement. A point that's already
@@ -58,28 +62,37 @@ func (s *Store) AddTrendPoints(ctx context.Context, ps []TrendPoint) error {
 	memTotal := make([]*int64, n)
 	disk := make([]*int64, n)
 	diskTotal := make([]*int64, n)
+	netRx := make([]*int64, n)
+	netRxMax := make([]*int64, n)
+	netTx := make([]*int64, n)
+	netTxMax := make([]*int64, n)
 	samples := make([]int32, n)
 	for i, p := range ps {
+		netRx[i], netRxMax[i], netTx[i], netTxMax[i] = p.NetRx, p.NetRxMax, p.NetTx, p.NetTxMax
 		level[i], host[i], cont[i], at[i] = int16(p.Level), p.HostID, p.Container, p.At
 		cpu[i], cpuMax[i], mem[i], memMax[i], memTotal[i] = p.CPU, p.CPUMax, p.Mem, p.MemMax, p.MemTotal
 		disk[i], diskTotal[i], samples[i] = p.Disk, p.DiskTotal, int32(max(p.Samples, 1))
 	}
 	// Points for a host deleted meanwhile are dropped by the join.
-	_, err := s.db.Exec(ctx, `INSERT INTO trend_points (level, host_id, container, at, cpu, cpu_max, mem, mem_max, mem_total, disk, disk_total, samples)
+	_, err := s.db.Exec(ctx, `INSERT INTO trend_points (level, host_id, container, at, cpu, cpu_max, mem, mem_max, mem_total, disk, disk_total, samples,
+			net_rx, net_rx_max, net_tx, net_tx_max)
 		SELECT v.* FROM unnest($1::smallint[], $2::uuid[], $3::text[], $4::timestamptz[], $5::real[], $6::real[],
-			$7::bigint[], $8::bigint[], $9::bigint[], $10::bigint[], $11::bigint[], $12::int[])
-			AS v(level, host_id, container, at, cpu, cpu_max, mem, mem_max, mem_total, disk, disk_total, samples)
+			$7::bigint[], $8::bigint[], $9::bigint[], $10::bigint[], $11::bigint[], $12::int[],
+			$13::bigint[], $14::bigint[], $15::bigint[], $16::bigint[])
+			AS v(level, host_id, container, at, cpu, cpu_max, mem, mem_max, mem_total, disk, disk_total, samples,
+				net_rx, net_rx_max, net_tx, net_tx_max)
 		JOIN hosts h ON h.id = v.host_id
 		ON CONFLICT DO NOTHING`,
-		level, host, cont, at, cpu, cpuMax, mem, memMax, memTotal, disk, diskTotal, samples)
+		level, host, cont, at, cpu, cpuMax, mem, memMax, memTotal, disk, diskTotal, samples, netRx, netRxMax, netTx, netTxMax)
 	return err
 }
 
 // rollupSQL sums up one level's points into the next level's periods
-// (date_trunc unit $3), for periods starting in [$1, $2). Averages are
-// weighted by samples; disk is the period's latest figure. Running it
+// (date_trunc unit $3), for periods starting in [$1, $2). Averages (cpu,
+// mem, network) are weighted by samples; disk is the period's latest figure. Running it
 // again recomputes the same periods, so it's safe to repeat.
-const rollupSQL = `INSERT INTO trend_points (level, host_id, container, at, cpu, cpu_max, mem, mem_max, mem_total, disk, disk_total, samples)
+const rollupSQL = `INSERT INTO trend_points (level, host_id, container, at, cpu, cpu_max, mem, mem_max, mem_total, disk, disk_total, samples,
+		net_rx, net_rx_max, net_tx, net_tx_max)
 	SELECT $4::smallint, host_id, container, date_trunc($3, at, 'UTC') AS p,
 		sum(cpu * samples) / NULLIF(sum(samples) FILTER (WHERE cpu IS NOT NULL), 0),
 		max(cpu_max),
@@ -88,13 +101,18 @@ const rollupSQL = `INSERT INTO trend_points (level, host_id, container, at, cpu,
 		max(mem_total),
 		(array_agg(disk ORDER BY at DESC) FILTER (WHERE disk IS NOT NULL))[1],
 		(array_agg(disk_total ORDER BY at DESC) FILTER (WHERE disk_total IS NOT NULL))[1],
-		sum(samples)
+		sum(samples),
+		(sum(net_rx::numeric * samples) / NULLIF(sum(samples) FILTER (WHERE net_rx IS NOT NULL), 0))::bigint,
+		max(net_rx_max),
+		(sum(net_tx::numeric * samples) / NULLIF(sum(samples) FILTER (WHERE net_tx IS NOT NULL), 0))::bigint,
+		max(net_tx_max)
 	FROM trend_points
 	WHERE level = $5 AND at >= $1 AND at < $2
 	GROUP BY host_id, container, p
 	ON CONFLICT (level, host_id, container, at) DO UPDATE SET
 		cpu = EXCLUDED.cpu, cpu_max = EXCLUDED.cpu_max, mem = EXCLUDED.mem, mem_max = EXCLUDED.mem_max,
-		mem_total = EXCLUDED.mem_total, disk = EXCLUDED.disk, disk_total = EXCLUDED.disk_total, samples = EXCLUDED.samples`
+		mem_total = EXCLUDED.mem_total, disk = EXCLUDED.disk, disk_total = EXCLUDED.disk_total, samples = EXCLUDED.samples,
+		net_rx = EXCLUDED.net_rx, net_rx_max = EXCLUDED.net_rx_max, net_tx = EXCLUDED.net_tx, net_tx_max = EXCLUDED.net_tx_max`
 
 // RollupTrends turns finished hours into hourly points and finished days
 // into daily points (UTC), redoing the last few in case a restart missed
@@ -117,7 +135,8 @@ func (s *Store) RollupTrends(ctx context.Context, now time.Time) error {
 // TrendPoints returns a series' points at one level since a time, oldest
 // first. container "" is the host itself.
 func (s *Store) TrendPoints(ctx context.Context, hostID, container string, level int, since time.Time) ([]TrendPoint, error) {
-	rows, err := s.db.Query(ctx, `SELECT level, host_id::text, container, at, cpu, cpu_max, mem, mem_max, mem_total, disk, disk_total, samples
+	rows, err := s.db.Query(ctx, `SELECT level, host_id::text, container, at, cpu, cpu_max, mem, mem_max, mem_total, disk, disk_total, samples,
+		net_rx, net_rx_max, net_tx, net_tx_max
 		FROM trend_points WHERE level = $1 AND host_id = $2::uuid AND container = $3 AND at >= $4 ORDER BY at`, level, hostID, container, since)
 	if err != nil {
 		return nil, err
@@ -128,7 +147,8 @@ func (s *Store) TrendPoints(ctx context.Context, hostID, container string, level
 // HostTrendPoints returns every host's own points (not its containers')
 // at one level since a time, oldest first.
 func (s *Store) HostTrendPoints(ctx context.Context, level int, since time.Time) ([]TrendPoint, error) {
-	rows, err := s.db.Query(ctx, `SELECT level, host_id::text, container, at, cpu, cpu_max, mem, mem_max, mem_total, disk, disk_total, samples
+	rows, err := s.db.Query(ctx, `SELECT level, host_id::text, container, at, cpu, cpu_max, mem, mem_max, mem_total, disk, disk_total, samples,
+		net_rx, net_rx_max, net_tx, net_tx_max
 		FROM trend_points WHERE level = $1 AND container = '' AND at >= $2 ORDER BY host_id, at`, level, since)
 	if err != nil {
 		return nil, err
@@ -169,7 +189,8 @@ func scanTrendPoints(rows pgx.Rows) ([]TrendPoint, error) {
 		var level int16
 		var cpu, cpuMax *float32
 		var samples int32
-		if err := rows.Scan(&level, &p.HostID, &p.Container, &p.At, &cpu, &cpuMax, &p.Mem, &p.MemMax, &p.MemTotal, &p.Disk, &p.DiskTotal, &samples); err != nil {
+		if err := rows.Scan(&level, &p.HostID, &p.Container, &p.At, &cpu, &cpuMax, &p.Mem, &p.MemMax, &p.MemTotal, &p.Disk, &p.DiskTotal, &samples,
+			&p.NetRx, &p.NetRxMax, &p.NetTx, &p.NetTxMax); err != nil {
 			return nil, err
 		}
 		p.Level, p.Samples = int(level), int(samples)

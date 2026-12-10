@@ -1,5 +1,5 @@
-// Trends: charts of a host's or container's CPU, memory and storage over
-// time (see internal/monitor). Pure helpers here; the chart is chart.tsx.
+// Trends: charts of a host's or container's CPU, memory and storage (and a
+// host's network) over time (see internal/monitor). Pure helpers here; the chart is chart.tsx.
 
 /** One period of a chart. Missing fields weren't known then. */
 export interface TrendPoint {
@@ -11,6 +11,11 @@ export interface TrendPoint {
   memTotal?: number
   disk?: number
   diskTotal?: number
+  /** A host's network throughput, bytes per second received and sent, with the period's peaks. */
+  netRx?: number
+  netRxMax?: number
+  netTx?: number
+  netTxMax?: number
 }
 
 export interface TrendSeries {
@@ -29,14 +34,38 @@ export const RANGES: { id: TrendRange; label: string; detail: string }[] = [
 ]
 
 /** A value in a chart: what to plot, and its peak in the same period. */
-export type Metric = 'cpu' | 'mem' | 'disk'
+export type Metric = 'cpu' | 'mem' | 'disk' | 'rx' | 'tx'
 
 export function valueOf(p: TrendPoint, m: Metric): number | undefined {
-  return m === 'cpu' ? p.cpu : m === 'mem' ? p.mem : p.disk
+  switch (m) {
+    case 'cpu':
+      return p.cpu
+    case 'mem':
+      return p.mem
+    case 'disk':
+      return p.disk
+    case 'rx':
+      return p.netRx
+    case 'tx':
+      return p.netTx
+  }
 }
 
 export function peakOf(p: TrendPoint, m: Metric): number | undefined {
-  return m === 'cpu' ? p.cpuMax : m === 'mem' ? p.memMax : undefined
+  return m === 'cpu' ? p.cpuMax : m === 'mem' ? p.memMax : m === 'rx' ? p.netRxMax : m === 'tx' ? p.netTxMax : undefined
+}
+
+/** A rate in bytes per second: "1.2 MB/s", "340 KB/s" (decimal units, like disk sizes). */
+export function rate(n?: number): string {
+  if (n === undefined || !Number.isFinite(n)) return '–'
+  const units = ['B/s', 'KB/s', 'MB/s', 'GB/s']
+  let i = 0
+  let v = Math.max(n, 0)
+  while (v >= 999.5 && i < units.length - 1) {
+    v /= 1000
+    i++
+  }
+  return `${i > 0 && v < 9.95 ? v.toFixed(1) : Math.round(v)} ${units[i]}`
 }
 
 /** The ceiling drawn as a dashed line: a memory limit or a disk's size. */
@@ -68,13 +97,21 @@ export function niceMax(v: number): number {
 
 /**
  * The y axis's top. CPU on a host is out of 100; a container's CPU (a
- * small share of its host, see asHostShare) and sizes scale to the data. A cap (limit or disk size) is
+ * small share of its host, see asHostShare), sizes and network rates scale
+ * to the data. A cap (limit or disk size) is
  * included only when the data reaches half of it, so a small container
  * under a big limit still shows its shape.
  */
-export function yTop(points: TrendPoint[], m: Metric, opts: { percent?: boolean } = {}): number {
+export function yTop(points: TrendPoint[], m: Metric, opts: { percent?: boolean; also?: Metric } = {}): number {
   let hi = 0
-  for (const p of points) hi = Math.max(hi, valueOf(p, m) ?? 0, peakOf(p, m) ?? 0)
+  // Network peaks (one burst can be 100 times the period's average) would
+  // flatten the line, so its axis fits the averages; tooltips give the peaks.
+  const top = (p: TrendPoint, x: Metric) => Math.max(valueOf(p, x) ?? 0, x === 'rx' || x === 'tx' ? 0 : (peakOf(p, x) ?? 0))
+  for (const p of points) {
+    hi = Math.max(hi, top(p, m))
+    // A second line on the same chart (network sent beside received) shares the axis.
+    if (opts.also) hi = Math.max(hi, top(p, opts.also))
+  }
   if (opts.percent) return Math.max(100, niceMax(hi))
   const cap = capOf(points, m)
   return niceMax(Math.max(hi * 1.05, cap && hi >= cap / 2 ? cap : 0))

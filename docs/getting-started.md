@@ -170,6 +170,9 @@ services:
       # Read-only: lets the agent read container CPU and memory from the kernel,
       # which costs the server far less than asking Docker. Optional.
       - /sys/fs/cgroup:/host/sys/fs/cgroup:ro
+      # Read-only: the host's network byte counters, for the Hosts page's
+      # network figures (the agent's own container has its own network). Optional.
+      - /proc/1/net/dev:/host/proc/net/dev:ro
     environment:
       TAINERHUB_HUB: 192.168.1.10:7443
       # One-time token, valid for 1 hour. It can be removed after the first start.
@@ -186,6 +189,7 @@ What each volume is for:
 | `tainerhub-agent:/data` | The agent's certificate. Keep this volume, or the agent has to enroll again. |
 | `/opt/tainerhub/stacks` | Where [stacks](features.md#stacks) are written. It must be the same path on both sides. |
 | `/sys/fs/cgroup` (read-only) | Lets the agent read CPU and memory from the kernel instead of asking Docker. Optional, but lighter on the server. |
+| `/proc/1/net/dev` (read-only) | The host's network byte counters, for the network figures on the Hosts page. The agent's container has its own network, so without this it can't see the host's traffic. Optional. |
 
 ## 5. Open the right ports
 

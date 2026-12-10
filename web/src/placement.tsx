@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Lightbulb } from 'lucide-react'
 import { api, bytes, stackProblem, type Host, type HostLoad, type Placement, type PlacementHost } from './api'
 import { useFleet } from './fleet'
+import { rate } from './trends'
 import { cx } from './ui'
 
 /** Hosts ranked by room for new work, or for moving a stack (stackId) or a single container. */
@@ -125,7 +126,7 @@ function PlacementNote({ chosen, suggested }: { chosen?: PlacementHost; suggeste
   return null
 }
 
-/** CPU, memory and disk bars for a host card. */
+/** CPU, memory and disk bars for a host card, and its network throughput. */
 export function LoadBars({ load, memTotal }: { load: HostLoad; memTotal: number }) {
   const memUsed = memTotal > 0 && load.memAvailable > 0 ? ((memTotal - load.memAvailable) / memTotal) * 100 : undefined
   const diskUsed = load.diskTotal && load.diskFree !== undefined ? ((load.diskTotal - load.diskFree) / load.diskTotal) * 100 : undefined
@@ -136,6 +137,37 @@ export function LoadBars({ load, memTotal }: { load: HostLoad; memTotal: number 
       <Bar label="CPU" value={load.cpu} detail={load.cpu === undefined ? 'measuring…' : pct(load.cpu)} />
       <Bar label="Memory" value={memUsed} detail={memUsed === undefined ? '–' : `${pct(memUsed)} · ${bytes(load.memAvailable)} free`} />
       {diskUsed !== undefined && <Bar label="Disk" value={diskUsed} detail={`${pct(diskUsed)} · ${space(load.diskFree ?? 0)} free`} />}
+      <NetRow load={load} />
+    </div>
+  )
+}
+
+/**
+ * The host's network now, received and sent, in the bars' grid (no bar: a
+ * rate has no ceiling to fill). Hidden for agents that don't send it yet.
+ */
+function NetRow({ load }: { load: HostLoad }) {
+  if (load.netRx === undefined && !load.noNet) return null
+  return (
+    <div className="grid grid-cols-[56px_minmax(0,1fr)] items-center gap-2">
+      <span className="text-ink-100/50">Network</span>
+      {load.noNet ? (
+        <span
+          className="truncate text-right text-ink-100/40"
+          title="The agent can't see the host's network from its container. Add - /proc/1/net/dev:/host/proc/net/dev:ro under the agent's volumes and run docker compose up -d."
+        >
+          needs the /proc/1/net/dev mount
+        </span>
+      ) : (
+        <span className="flex justify-between gap-3 tabular-nums" title="Received and sent over the host's own network interfaces (not loopback, containers or bridges), in the latest sample.">
+          <span className="text-lime-300">
+            ↓ <span className="text-ink-100/70">{rate(load.netRx)}</span> <span className="text-ink-100/40">in</span>
+          </span>
+          <span className="text-cyan-300">
+            ↑ <span className="text-ink-100/70">{rate(load.netTx)}</span> <span className="text-ink-100/40">out</span>
+          </span>
+        </span>
+      )}
     </div>
   )
 }

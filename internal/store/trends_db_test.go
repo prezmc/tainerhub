@@ -38,7 +38,8 @@ func TestTrendsAndAlertsDB(t *testing.T) {
 	for k := 0; k < 24; k++ {
 		at := now.Add(-2*time.Hour + time.Duration(k)*5*time.Minute)
 		ps = append(ps,
-			TrendPoint{Level: TrendFive, HostID: h.ID, At: at, CPU: f(float64(k)), CPUMax: f(float64(k + 1)), Mem: i(int64(k) << 20), MemMax: i(int64(k+1) << 20), MemTotal: i(8 << 30), Disk: i(int64(k)), DiskTotal: i(100), Samples: 2},
+			TrendPoint{Level: TrendFive, HostID: h.ID, At: at, CPU: f(float64(k)), CPUMax: f(float64(k + 1)), Mem: i(int64(k) << 20), MemMax: i(int64(k+1) << 20), MemTotal: i(8 << 30), Disk: i(int64(k)), DiskTotal: i(100), Samples: 2,
+				NetRx: i(int64(k) * 1000), NetRxMax: i(int64(k)*1000 + 1), NetTx: i(10), NetTxMax: i(20)},
 			TrendPoint{Level: TrendFive, HostID: h.ID, Container: "web", At: at, CPU: nil, Disk: i(1000 + int64(k)), Samples: 1})
 	}
 	// A point for a host that doesn't exist is dropped, not an error.
@@ -63,6 +64,10 @@ func TestTrendsAndAlertsDB(t *testing.T) {
 	// Hour one: cpu 0..11 averaged, peak 12, disk the last figure (11).
 	if *first.CPU != 5.5 || *first.CPUMax != 12 || *first.Disk != 11 || *first.DiskTotal != 100 || first.Samples != 24 || *first.MemTotal != 8<<30 {
 		t.Errorf("first hour %+v cpu %v max %v disk %v", first, *first.CPU, *first.CPUMax, *first.Disk)
+	}
+	// Network: 0..11000 averaged, peak 11001.
+	if first.NetRx == nil || *first.NetRx != 5500 || *first.NetRxMax != 11001 || *first.NetTx != 10 || *first.NetTxMax != 20 {
+		t.Errorf("first hour network rx %v max %v tx %v", first.NetRx, first.NetRxMax, first.NetTx)
 	}
 	web, _ := s.TrendPoints(ctx, h.ID, "web", TrendHour, now.Add(-3*time.Hour))
 	if len(web) != 2 || web[0].CPU != nil || *web[1].Disk != 1023 {

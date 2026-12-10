@@ -648,7 +648,8 @@ One card per server, with the [update card](#update-card) above them for admins.
 - **N ports in use** (see below),
 - CPU cores, memory and Docker version,
 - bars for CPU and memory use (averaged over the last 15 minutes) and the disk where stacks are kept,
-- **Last 2 days**: small charts of CPU, memory and disk use. **History** opens the full [charts](#history-charts),
+- **Network**: what the server is receiving (↓) and sending (↑) right now, for example **↓ 1.2 MB/s in · ↑ 340 KB/s out** (see [Host network figures](#host-network-figures)),
+- **Last 2 days**: small charts of CPU, memory, disk use and network (received in green, sent in blue). **History** opens the full [charts](#history-charts),
 - **Stacks unavailable** with the reason, if the agent can't run stacks.
 
 <img src="images/hosts-cards.png" width="900" alt="Host cards for nas, pi and server-1, each with running and stopped counts, ports in use, cores, memory, Docker version and bars for CPU, memory and disk use">
@@ -662,6 +663,25 @@ Admins with every host have **Add host** (see [Getting started](getting-started.
 - **Remove host**: disconnects the agent and stops its certificate working. Containers keep running, but the host's stacks are deleted from TainerHub. To add it back, create the host again and re-run the agent.
 
 Adding a host and making a join token need a [recent sign-in](#the-fresh-sign-in-rule).
+
+### Host network figures
+
+The network figures add up the server's own network interfaces, such as `eth0`, `enp3s0` or `wlan0`. Traffic that doesn't cross the wire is left out, and so is anything that would count the same bytes twice:
+
+- loopback (`lo`),
+- containers' and VMs' ends (`veth…`, `tap…`, `vnet…`) and Docker's, libvirt's and Kubernetes' bridges (`docker0`, `br-…`, `virbr…`, `cni…`). A container's traffic to the outside is counted once, on the physical interface,
+- bridges and bonds (`br0`, `vmbr0`, `bond0`). Their member interfaces are counted instead,
+- VPNs and tunnels (`wg0`, `tailscale0`, `tun0`, `zt…`, `vxlan…`). Their traffic is counted, wrapped, on the interface that carries it.
+
+The figure is the average since the agent's previous reading: about 10 seconds while someone has TainerHub open, 5 minutes otherwise. An interface that was just recreated is skipped for one reading, so it doesn't show a false spike.
+
+The agent runs in its own container, which has its own network, so it reads the host's counters through a read-only mount, `/proc/1/net/dev`. New installs have it. On an older install the card says **needs the /proc/1/net/dev mount**: add this line under the agent's `volumes:` in its compose file and run `docker compose up -d`:
+
+```yaml
+      - /proc/1/net/dev:/host/proc/net/dev:ro
+```
+
+Agents from before this version show no network row at all until they're updated. An agent that uses `network_mode: host`, or runs outside a container, needs no mount.
 
 ### Ports on a host
 
@@ -737,12 +757,12 @@ Agents sample stats every 10 seconds while someone has TainerHub open, and once 
 
 TainerHub keeps a history of each host's and container's use and draws it as charts: on each host card (**History**) and in a container's [details panel](#details-panel).
 
-- **Hosts**: CPU (share of all cores), memory in use, and space used on the disk with the stacks folder. A dashed line marks the disk's size.
+- **Hosts**: CPU (share of all cores), memory in use, space used on the disk with the stacks folder (a dashed line marks the disk's size), and **Network**: received (green) and sent (blue) per second, on one scale. The scale fits the averages, so one short burst doesn't flatten the lines. The tooltip gives both figures and, for longer periods, their peaks. See [Host network figures](#host-network-figures).
 - **Containers**: CPU (share of the host's cores, as [elsewhere](#how-container-cpu-is-shown); the tooltip adds the cores busy), memory, and storage (what it wrote, its volumes and folders). A dashed line marks a memory limit when the container is close to it.
 
 Pick **2 days** (a point every 5 minutes), **30 days** (hourly) or **1 year** (daily). Hover or tap a chart for the value at that time and, for longer periods, the peak. The line above the charts says how fresh the data is, for example **up to date** or **updated 40 min ago**. A gap in a line means the host was offline or the container didn't exist.
 
-The history is built from the figures agents already send, so it adds no work on your servers. While nobody has TainerHub open, agents send a reading every 5 minutes, so a 5-minute point is one reading rather than an average. Containers are followed by name, so a container keeps its history when it's updated or recreated. Storage changes only when it's measured (every half hour).
+The history is built from the figures agents already send, so it adds no work on your servers. While nobody has TainerHub open, agents send a reading every 5 minutes, so a 5-minute point is one reading rather than an average. Containers are followed by name, so a container keeps its history when it's updated or recreated. Storage changes only when it's measured (every half hour). Network points start with the agent version that sends them.
 
 The hub keeps 5-minute points for 2 days, hourly points for 30 days and daily points for a year, in its database. For 10 hosts and 100 containers that's about 180,000 rows (roughly 30 MB), written in one batch every 5 minutes.
 

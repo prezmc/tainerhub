@@ -1,7 +1,7 @@
 // Tests for src/trends.ts (history charts). Run with `npm test`.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { capOf, freshness, hasData, linePath, nearest, niceMax, yTop } from '../src/trends.ts'
+import { capOf, freshness, hasData, linePath, nearest, niceMax, peakOf, rate, valueOf, yTop } from '../src/trends.ts'
 
 const pts = [
   { t: 0, cpu: 10, cpuMax: 20, mem: 100, memTotal: 1000, disk: 5, diskTotal: 50 },
@@ -47,4 +47,28 @@ test('freshness says how old the newest point is', () => {
   assert.equal(freshness({ range: '30d', step: 3600, points: [{ t: now - 3 * 3600 - 3600 }] }, now), 'updated 3 h ago')
   assert.equal(hasData({ range: '2d', step: 300, points: pts }, 'disk'), true)
   assert.equal(hasData({ range: '2d', step: 300, points: [{ t: 1 }] }, 'cpu'), false)
+})
+
+test('network rates read like sizes, per second', () => {
+  assert.equal(rate(undefined), '–')
+  assert.equal(rate(0), '0 B/s')
+  assert.equal(rate(512), '512 B/s')
+  assert.equal(rate(340_000), '340 KB/s')
+  assert.equal(rate(1_234_567), '1.2 MB/s')
+  assert.equal(rate(999_700), '1.0 MB/s') // not "1000 KB/s"
+  assert.equal(rate(12_500_000_000), '13 GB/s')
+})
+
+test('network: received and sent share one axis that fits the averages, not the bursts', () => {
+  const net = [
+    { t: 0, netRx: 1_000_000, netRxMax: 90_000_000, netTx: 200_000, netTxMax: 5_000_000 },
+    { t: 300, netRx: 3_000_000, netTx: 4_100_000 },
+  ]
+  assert.equal(valueOf(net[0], 'rx'), 1_000_000)
+  assert.equal(valueOf(net[1], 'tx'), 4_100_000)
+  assert.equal(peakOf(net[0], 'rx'), 90_000_000)
+  assert.equal(yTop(net, 'rx'), 5_000_000) // 3 MB/s * 1.05, the 90 MB/s burst left out
+  assert.equal(yTop(net, 'rx', { also: 'tx' }), 5_000_000) // sent's 4.1 MB/s fits too
+  assert.equal(yTop([{ t: 0, netRx: 100, netTx: 900 }], 'rx', { also: 'tx' }), 1000)
+  assert.equal(hasData({ range: '2d', step: 300, points: pts }, 'rx'), false) // older agents: no network
 })

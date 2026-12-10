@@ -229,7 +229,7 @@ function HostCard({ h, trend, admin, onToken, onRemove, onRename }: { h: Host; t
   const stopped = h.containers - h.running
   const pct = h.containers ? Math.round((h.running / h.containers) * 100) : 0
   return (
-    <Card className={cx('relative p-5 transition hover:ring-lime-400/30', !h.online && 'opacity-80')}>
+    <Card className={cx('@container relative p-5 transition hover:ring-lime-400/30', !h.online && 'opacity-80')}>
       <div className={cx('pointer-events-none absolute left-0 top-0 h-[2px] w-16', h.online ? 'bg-lime-400' : 'bg-ink-600')} />
       <div className="flex items-start gap-3">
         <div className={cx('rounded-[3px] p-2.5 ring-1 ring-inset', h.online ? 'bg-emerald-500/10 text-emerald-300 ring-emerald-500/20' : 'bg-white/[0.04] text-ink-100/50 ring-white/10')}>
@@ -313,7 +313,10 @@ function HostCard({ h, trend, admin, onToken, onRemove, onRename }: { h: Host; t
   )
 }
 
-/** The last 2 days of CPU, memory and disk, and a button for the full charts. */
+/**
+ * The last 2 days of CPU, memory, disk and network, and a button for the
+ * full charts. Four across on a wide card, two by two on a narrow one.
+ */
 function HostSparks({ h, trend, onOpen }: { h: Host; trend?: TrendSeries; onOpen: () => void }) {
   return (
     <div className="mt-4 border-t border-white/[0.06] pt-3">
@@ -323,17 +326,31 @@ function HostSparks({ h, trend, onOpen }: { h: Host; trend?: TrendSeries; onOpen
           <ChartLine className="size-3.5" /> History
         </button>
       </div>
-      <div className="mt-1.5 grid grid-cols-3 gap-3 text-[10px] text-ink-100/50">
+      <div className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-2 text-[10px] text-ink-100/50 @sm:grid-cols-4">
         {(
           [
-            ['cpu', 'CPU', true],
-            ['mem', 'Memory', false],
-            ['disk', 'Disk used', false],
+            ['cpu', 'CPU', true, undefined],
+            ['mem', 'Memory', false, undefined],
+            ['disk', 'Disk used', false, undefined],
+            ['rx', 'Network', false, 'tx'],
           ] as const
-        ).map(([m, label, percent]) => (
+        ).map(([m, label, percent, also]) => (
           <div key={m} className="min-w-0">
-            <div>{label}</div>
-            <Sparkline s={trend} metric={m} percent={percent} label={`${h.name} ${label.toLowerCase()} over the last 2 days`} />
+            <div className="flex items-baseline justify-between gap-1">
+              {label}
+              {also && (
+                <span className="truncate" aria-hidden>
+                  <span className="text-lime-300">↓</span> <span className="text-cyan-300">↑</span>
+                </span>
+              )}
+            </div>
+            <Sparkline
+              s={trend}
+              metric={m}
+              also={also}
+              percent={percent}
+              label={also ? `${h.name} network received and sent over the last 2 days` : `${h.name} ${label.toLowerCase()} over the last 2 days`}
+            />
           </div>
         ))}
       </div>

@@ -27,7 +27,11 @@ type accum struct {
 	disk           int64
 	hasDisk        bool
 	diskTotal      int64
-	n              int
+	// host network, bytes per second
+	rxSum, txSum float64
+	rxMax, txMax int64
+	netN         int
+	n            int
 }
 
 func (a *accum) point(s series) store.TrendPoint {
@@ -51,6 +55,10 @@ func (a *accum) point(s series) store.TrendPoint {
 	if a.diskTotal > 0 {
 		v := a.diskTotal
 		p.DiskTotal = &v
+	}
+	if a.netN > 0 {
+		rx, tx, rxMax, txMax := int64(a.rxSum/float64(a.netN)+0.5), int64(a.txSum/float64(a.netN)+0.5), a.rxMax, a.txMax
+		p.NetRx, p.NetTx, p.NetRxMax, p.NetTxMax = &rx, &tx, &rxMax, &txMax
 	}
 	return p
 }
@@ -99,6 +107,13 @@ func (m *Monitor) Snapshot(hostID string, s *wire.Snapshot) {
 		}
 		if h.DiskTotal > 0 {
 			a.disk, a.hasDisk, a.diskTotal = max(h.DiskTotal-h.DiskFree, 0), true, h.DiskTotal
+		}
+		if h.NetRx != nil && h.NetTx != nil {
+			a.rxSum += float64(*h.NetRx)
+			a.txSum += float64(*h.NetTx)
+			a.rxMax = max(a.rxMax, *h.NetRx)
+			a.txMax = max(a.txMax, *h.NetTx)
+			a.netN++
 		}
 	}
 	for i := range s.Containers {
@@ -183,7 +198,13 @@ type Point struct {
 	MemTotal  *int64   `json:"memTotal,omitempty"`
 	Disk      *int64   `json:"disk,omitempty"`
 	DiskTotal *int64   `json:"diskTotal,omitempty"`
-	n         int
+	// NetRx and NetTx: a host's network throughput, bytes per second
+	// received and sent, averaged over the period; the Max fields are peaks.
+	NetRx    *int64 `json:"netRx,omitempty"`
+	NetRxMax *int64 `json:"netRxMax,omitempty"`
+	NetTx    *int64 `json:"netTx,omitempty"`
+	NetTxMax *int64 `json:"netTxMax,omitempty"`
+	n        int
 }
 
 // Series is a chart's data.
@@ -276,12 +297,12 @@ func (m *Monitor) HostTrends(ctx context.Context, rng string, points int) (map[s
 
 func toPoint(p store.TrendPoint) Point {
 	return Point{T: p.At.Unix(), CPU: p.CPU, CPUMax: p.CPUMax, Mem: p.Mem, MemMax: p.MemMax, MemTotal: p.MemTotal,
-		Disk: p.Disk, DiskTotal: p.DiskTotal, n: max(p.Samples, 1)}
+		Disk: p.Disk, DiskTotal: p.DiskTotal, NetRx: p.NetRx, NetRxMax: p.NetRxMax, NetTx: p.NetTx, NetTxMax: p.NetTxMax, n: max(p.Samples, 1)}
 }
 
 // Downsample merges neighbouring points so there are at most limit: each
-// merged point covers a whole number of steps, averages cpu and mem
-// (weighted by samples), keeps the peaks and the latest disk figure.
+// merged point covers a whole number of steps, averages cpu, mem and
+// network (weighted by samples), keeps the peaks and the latest disk figure.
 func Downsample(ps []Point, step int64, limit int) ([]Point, int64) {
 	if limit <= 0 || len(ps) <= limit || len(ps) == 0 || step <= 0 {
 		return ps, step
@@ -298,11 +319,15 @@ func Downsample(ps []Point, step int64, limit int) ([]Point, int64) {
 	width := per * step
 	var out []Point
 	var cur *Point
-	var cpuW, memW float64
-	var cpuS, memS float64
+	var cpuW, memW, netW float64
+	var cpuS, memS, rxS, txS float64
 	finish := func() {
 		if cur == nil {
 			return
+		}
+		if netW > 0 {
+			rx, tx := int64(rxS/netW+0.5), int64(txS/netW+0.5)
+			cur.NetRx, cur.NetTx = &rx, &tx
 		}
 		if cpuW > 0 {
 			v := round2(cpuS / cpuW)
@@ -319,7 +344,7 @@ func Downsample(ps []Point, step int64, limit int) ([]Point, int64) {
 		if cur == nil || cur.T != slot {
 			finish()
 			cur = &Point{T: slot}
-			cpuW, memW, cpuS, memS = 0, 0, 0, 0
+			cpuW, memW, netW, cpuS, memS, rxS, txS = 0, 0, 0, 0, 0, 0, 0
 		}
 		w := float64(max(p.n, 1))
 		if p.CPU != nil {
@@ -330,6 +355,13 @@ func Downsample(ps []Point, step int64, limit int) ([]Point, int64) {
 			memS += float64(*p.Mem) * w
 			memW += w
 		}
+		if p.NetRx != nil && p.NetTx != nil {
+			rxS += float64(*p.NetRx) * w
+			txS += float64(*p.NetTx) * w
+			netW += w
+		}
+		cur.NetRxMax = maxI(cur.NetRxMax, p.NetRxMax)
+		cur.NetTxMax = maxI(cur.NetTxMax, p.NetTxMax)
 		cur.CPUMax = maxF(cur.CPUMax, p.CPUMax)
 		cur.MemMax = maxI(cur.MemMax, p.MemMax)
 		if p.MemTotal != nil {
