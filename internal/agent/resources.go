@@ -66,7 +66,8 @@ func (d *SocketDocker) Operate(ctx context.Context, op wire.Operation) (any, err
 		}
 		return d.removeWithVolumes(ctx, op.Target, names)
 	case wire.OpSelfUpdate:
-		return d.selfUpdate(ctx, op.Arg == wire.SelfUpdateAddCgroupMount, op.Auth)
+		mount := map[string]string{wire.SelfUpdateAddCgroupMount: "cgroup", wire.SelfUpdateAddNetMount: "net"}[op.Arg]
+		return d.selfUpdate(ctx, mount, op.Auth)
 	case wire.OpDockerPlan:
 		return d.dockerPlan(ctx)
 	case wire.OpDockerUpgrade:
@@ -524,6 +525,13 @@ func isAnonymousVolume(name string) bool {
 	return true
 }
 
+// seesHostNet says whether the agent can read the host's network counters
+// (it has the /proc/1/net/dev mount, or shares the host's network).
+var seesHostNet = func() bool {
+	_, ok := readHostNet(hostNetDev, "/proc/net/dev")
+	return ok
+}
+
 // selfUpdate updates the Docker Compose project this agent runs in. A
 // container can't recreate itself, so it starts a short-lived helper (its own
 // image, which includes docker compose) that runs `compose up -d --pull
@@ -531,13 +539,22 @@ func isAnonymousVolume(name string) bool {
 // the project is the hub's, so the hub, its database and this agent are all
 // brought up to date.
 //
-// With addMount, it instead writes compose.override.yml (which docker
-// compose also reads by default) adding the read-only cgroup mount to this
-// agent's service, and recreates only what that changes: the agent.
-func (d *SocketDocker) selfUpdate(ctx context.Context, addMount bool, auths []wire.RegistryAuth) (wire.SelfUpdateResult, error) {
+// With a mount ("cgroup" or "net", see agentMounts), it instead writes
+// compose.override.yml (which docker compose also reads by default) giving
+// this agent's service that read-only mount as well as any added before,
+// and recreates only what that changes: the agent.
+//
+// A plain update of an agent that can't see the host's network also tries
+// to add that mount (ComposeHelper --try-mount), and goes ahead without it
+// if the mount can't be added or the agent doesn't start with it.
+func (d *SocketDocker) selfUpdate(ctx context.Context, mount string, auths []wire.RegistryAuth) (wire.SelfUpdateResult, error) {
 	var res wire.SelfUpdateResult
-	if addMount && d.cg != nil {
+	addMount := mount != ""
+	if mount == "cgroup" && d.cg != nil {
 		return res, errors.New("this agent already reads stats from the kernel")
+	}
+	if mount == "net" && seesHostNet() {
+		return res, errors.New("this agent already sees the host's network")
 	}
 	self, _ := os.Hostname() // Docker sets it to the container ID unless overridden
 	if !wire.ValidContainerRef(self) {
@@ -574,8 +591,14 @@ func (d *SocketDocker) selfUpdate(ctx context.Context, addMount bool, auths []wi
 			return res, errors.New("can't tell this agent's compose service name")
 		}
 		// The helper (this image) writes the override, then runs compose.
-		entrypoint = []string{"/tainerhub-agent", "compose-helper", "--override", override, "--service", service, "--"}
+		entrypoint = []string{"/tainerhub-agent", "compose-helper", "--override", override, "--service", service, "--mount", mount, "--"}
 		dirMode = "" // it writes there
+	} else if service := l["com.docker.compose.service"]; validServiceName(service) && !seesHostNet() {
+		// An update also tries to add the network mount, and goes ahead
+		// without it if it can't (see ComposeHelper --try-mount).
+		entrypoint = []string{"/tainerhub-agent", "compose-helper", "--override", override, "--service", service, "--try-mount", "net", "--project", project, "--"}
+		dirMode = ""
+		res.NetMount = true
 	}
 	binds := []string{hostSocket + ":/var/run/docker.sock", dir + ":" + dir + dirMode}
 	haveOverride := false

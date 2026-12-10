@@ -280,6 +280,7 @@ func (s *Server) routes() []route {
 		rt("PUT /api/hosts/{id}/containers/{name}/auto-update", "admin", scopeHost, s.containerAutoUpdate),
 		rt("POST /api/hosts/{id}/update", "admin", scopeHost, s.updateHost),
 		rt("POST /api/hosts/{id}/lighter-stats", "admin", scopeHost, s.lighterStats),
+		rt("POST /api/hosts/{id}/network-mount", "admin", scopeHost, s.networkMount),
 		rt("PUT /api/hosts/{id}/stats-source", "admin", scopeHost, s.statsSource),
 		// Docker Engine upgrades restart every container: admins, with explicit confirmation
 		rt("POST /api/hosts/{id}/docker/plan", "admin", scopeHost, s.dockerPlan),

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/prezmc/tainerhub/internal/registry"
 	"github.com/prezmc/tainerhub/internal/store"
 	"github.com/prezmc/tainerhub/internal/version"
 	"github.com/prezmc/tainerhub/internal/wire"
@@ -224,6 +225,9 @@ type hostUpdate struct {
 	// CgroupStats: the agent reads stats from cgroup files. False offers
 	// "Lighter stats"; nil means an agent too old to say.
 	CgroupStats *bool `json:"cgroupStats,omitempty"`
+	// AddsNetMount: updating this host also adds the read-only network
+	// mount its agent lacks (and goes ahead without it if that fails).
+	AddsNetMount bool `json:"addsNetMount,omitempty"`
 	// StatsFromDocker: an admin chose Docker as this host's stats source.
 	StatsFromDocker bool   `json:"statsFromDocker"`
 	Note            string `json:"note,omitempty"`
@@ -256,6 +260,12 @@ func ownImagesBehind(cs []wire.Container, ownProject string) []ownImage {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+// addsNetMount says whether updating the host also adds the network mount:
+// its agent can (agents before this can't) and says it lacks it.
+func addsNetMount(hello *wire.Hello, load *registry.HostLoad) bool {
+	return hello != nil && hello.NetMountOnUpdate && load != nil && load.NoNet
 }
 
 func (s *Server) updates(w http.ResponseWriter, r *http.Request) {
@@ -302,6 +312,7 @@ func (s *Server) writeUpdates(w http.ResponseWriter, r *http.Request, latest *la
 				u.Version = hello.AgentVersion
 				u.Docker = hello.DockerVersion
 				u.CgroupStats = hello.CgroupStats
+				u.AddsNetMount = addsNetMount(hello, s.Reg.Load(h.ID))
 				u.StatsFromDocker = s.Reg.StatsFromDocker(h.ID)
 				u.DockerBehind = dockerLatest != "" && u.Docker != "" && versionLess(u.Docker, dockerLatest)
 				plan, checked := s.dockerPlans.lookup(h.ID, u.Docker, dockerLatest, time.Now())
@@ -354,6 +365,9 @@ func (s *Server) updateHost(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		_ = json.Unmarshal(data, &res)
 		detail["project"], detail["dir"] = res.Project, res.Dir
+		if res.NetMount {
+			detail["netMount"] = "trying" // added unless it fails; the update goes ahead either way
+		}
 	} else {
 		detail["error"] = err.Error()
 		if strings.Contains(err.Error(), "unknown operation") {
@@ -382,7 +396,29 @@ func (s *Server) lighterStats(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusConflict, "update this host's agent first")
 		return
 	}
-	data, err := a.Operate(r.Context(), wire.Operation{Kind: wire.OpSelfUpdate, Arg: wire.SelfUpdateAddCgroupMount})
+	s.addAgentMount(w, r, a, wire.SelfUpdateAddCgroupMount, "host.lighter_stats")
+}
+
+// networkMount asks a host's agent to add the read-only /proc/1/net/dev
+// mount the same way, so it sees the host's network counters (its container
+// has a network of its own) and the Hosts page shows network figures.
+// Only for an agent that says it lacks it: older agents can't add it.
+func (s *Server) networkMount(w http.ResponseWriter, r *http.Request) {
+	a := s.Reg.Get(r.PathValue("id"))
+	if a == nil {
+		jsonErr(w, http.StatusServiceUnavailable, "host is offline")
+		return
+	}
+	if l := s.Reg.Load(a.HostID); l == nil || !l.NoNet {
+		jsonErr(w, http.StatusConflict, "this host's agent isn't missing the network mount (if it shows no network figures, update the agent first)")
+		return
+	}
+	s.addAgentMount(w, r, a, wire.SelfUpdateAddNetMount, "host.network_mount")
+}
+
+// addAgentMount sends OpSelfUpdate with a mount Arg and records it.
+func (s *Server) addAgentMount(w http.ResponseWriter, r *http.Request, a *registry.Agent, arg, action string) {
+	data, err := a.Operate(r.Context(), wire.Operation{Kind: wire.OpSelfUpdate, Arg: arg})
 	u := userFrom(r)
 	detail := map[string]any{"host": a.Name}
 	var res wire.SelfUpdateResult
@@ -391,8 +427,12 @@ func (s *Server) lighterStats(w http.ResponseWriter, r *http.Request) {
 		detail["file"] = res.Dir + "/compose.override.yml"
 	} else {
 		detail["error"] = err.Error()
+		if strings.Contains(err.Error(), "invalid update mode") {
+			err = errors.New("this agent is too old to add the mount; update it first")
+			detail["error"] = err.Error()
+		}
 	}
-	s.record(r, &u, "host.lighter_stats", a.Name, detail)
+	s.record(r, &u, action, a.Name, detail)
 	if err != nil {
 		jsonErr(w, http.StatusBadGateway, err.Error())
 		return

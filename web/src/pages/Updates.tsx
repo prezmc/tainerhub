@@ -6,6 +6,7 @@ import { Badge, Button, Card, CopyButton, ErrorNote, Modal, cx, useConfirm, useT
 import { AutoUpdatesSummary } from '../autoupdatesui'
 import { hubAdmin } from '../hostscope'
 import { useMe } from './AppLayout'
+import { NET_MOUNT_ON_UPDATE, netMountOnUpdateNote } from '../netmount'
 
 type HostUpdate = {
   id: string
@@ -22,6 +23,8 @@ type HostUpdate = {
   hubHost: boolean
   canUpdate: boolean
   cgroupStats?: boolean
+  /** Updating also adds the read-only network mount the agent lacks (and goes ahead without it if that fails). */
+  addsNetMount?: boolean
   statsFromDocker: boolean
   note?: string
   /** Pending OS package updates, as of the host's last check (none until checked). */
@@ -161,6 +164,7 @@ export function UpdatesCard() {
           containers aren't touched.
           {list.some((h) => h.ownImages?.length) && ` Newer images: ${list.flatMap((h) => (h.ownImages ?? []).map((i) => i.name)).join(', ')}.`}
           {list.some((h) => h.ownImages?.some((i) => i.name.includes('postgres'))) && " TainerHub stops answering for a few seconds while its database restarts, then reconnects on its own."}
+          {netMountOnUpdateNote(list)}
           {touchesHub && !(d.hubCurrent && list.every((h) => h.current)) && ' The hub restarts too: this page will reconnect on its own in a minute or so.'}
         </>
       ),
@@ -295,6 +299,11 @@ export function UpdatesCard() {
               {!!h.ownImages?.length && (
                 <span className="text-xs text-lime-200/80" title={h.ownImages.map((i) => `${i.name}: ${i.image}`).join('\n')}>
                   newer image{h.ownImages.length > 1 ? 's' : ''} for {ownNames(h)}
+                </span>
+              )}
+              {h.addsNetMount && (
+                <span className="text-xs text-cyan-200/80" title="So the Hosts page can show this server's network figures. If the agent doesn't start with it, the update goes ahead without it.">
+                  {NET_MOUNT_ON_UPDATE}
                 </span>
               )}
               <span className="ml-auto text-xs text-ink-100/50">{h.note}</span>

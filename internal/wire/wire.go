@@ -124,6 +124,10 @@ type Hello struct {
 	// HostDirTransfer says the agent can copy host folders (TransferHostDir,
 	// OpHostDirStat, OpHostDirClear). False from older agents.
 	HostDirTransfer bool `json:"host_dir_transfer,omitempty"`
+	// NetMountOnUpdate says that updating this agent (OpSelfUpdate) also
+	// adds the read-only /proc/1/net/dev mount when it lacks it, and goes
+	// back without it if the agent doesn't start. False from older agents.
+	NetMountOnUpdate bool `json:"net_mount_on_update,omitempty"`
 }
 
 // StackSupport reports the agent's compose setup. Error is set (and stacks
@@ -942,12 +946,18 @@ const (
 	OpContainerRemoveVolumes = "container.remove_volumes"
 	// OpSelfUpdate updates the Docker Compose project the agent itself runs
 	// in (pull newer images, recreate what changed). On the hub's server that
-	// project is the whole hub. Arg SelfUpdateAddCgroupMount instead adds the
-	// read-only cgroup mount to the agent (in compose.override.yml next to the
-	// project's compose file) and recreates just the agent, without pulling.
+	// project is the whole hub. Arg SelfUpdateAddCgroupMount (or
+	// SelfUpdateAddNetMount) instead adds the read-only cgroup (or host
+	// network counters) mount to the agent, in compose.override.yml next to
+	// the project's compose file, and recreates just the agent, without
+	// pulling. That file keeps the mounts added before.
 	OpSelfUpdate = "agent.update"
-	// SelfUpdateAddCgroupMount is OpSelfUpdate's Arg for adding the mount.
+	// SelfUpdateAddCgroupMount is OpSelfUpdate's Arg for adding the
+	// /sys/fs/cgroup mount (lighter container stats).
 	SelfUpdateAddCgroupMount = "add-cgroup-mount"
+	// SelfUpdateAddNetMount is OpSelfUpdate's Arg for adding the
+	// /proc/1/net/dev mount (host network figures).
+	SelfUpdateAddNetMount = "add-net-mount"
 	// OpImagesCheckUpdates asks the registry, now, whether each container's
 	// image tag has a newer image. Result: ImageUpdates.
 	OpImagesCheckUpdates = "images.check_updates"
@@ -1401,6 +1411,9 @@ type SelfUpdateResult struct {
 	Project string `json:"project"` // compose project being updated
 	Dir     string `json:"dir"`     // its folder on the host
 	Helper  string `json:"helper"`  // name of the short-lived container doing it
+	// NetMount: an update that also tries to add the network mount (see
+	// Hello.NetMountOnUpdate).
+	NetMount bool `json:"net_mount,omitempty"`
 }
 
 // MaxRemoveVolumes caps how many named volumes one removal may delete.
@@ -1469,7 +1482,7 @@ func ValidOperation(op Operation) error {
 			return err
 		}
 	case OpSelfUpdate:
-		if op.Arg != "" && op.Arg != SelfUpdateAddCgroupMount {
+		if op.Arg != "" && op.Arg != SelfUpdateAddCgroupMount && op.Arg != SelfUpdateAddNetMount {
 			return errors.New("invalid update mode")
 		}
 	case OpHostOSUpgrade:

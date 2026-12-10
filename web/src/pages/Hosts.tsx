@@ -12,6 +12,7 @@ import { HostPortsButton } from './HostPorts'
 // Admins only: load the updates card when it's shown.
 const UpdatesCard = lazy(() => import('./Updates').then((m) => ({ default: m.UpdatesCard })))
 import { LoadBars } from '../placement'
+import { NET_MOUNT, netMountAdded, offerNetMount } from '../netmount'
 import { Sparkline, TrendCharts } from '../chart'
 import { freshness, type TrendSeries } from '../trends'
 import { directAlternative, joinCommand } from '../join'
@@ -226,6 +227,7 @@ export function HostsPage() {
 
 function HostCard({ h, trend, admin, onToken, onRemove, onRename }: { h: Host; trend?: TrendSeries; admin: boolean; onToken: () => void; onRemove: () => void; onRename: () => void }) {
   const [history, setHistory] = useState(false)
+  const addNetMount = useNetMount(h)
   const stopped = h.containers - h.running
   const pct = h.containers ? Math.round((h.running / h.containers) * 100) : 0
   return (
@@ -290,7 +292,14 @@ function HostCard({ h, trend, admin, onToken, onRemove, onRename }: { h: Host; t
             <Fact icon={MemoryStick} tint="text-cyan-400" label="Memory" value={bytes(h.hello.mem_total)} />
             <Fact icon={ShieldCheck} tint="text-emerald-400" label="Docker" value={h.hello.docker_version} />
           </dl>
-          {h.load && <LoadBars load={h.load} memTotal={h.hello.mem_total} />}
+          {h.load && (
+            <LoadBars
+              load={h.load}
+              memTotal={h.hello.mem_total}
+              onAddNetMount={offerNetMount(admin, h.online, h.load) ? addNetMount.run : undefined}
+              addingNetMount={addNetMount.busy}
+            />
+          )}
           <HostSparks h={h} trend={trend} onOpen={() => setHistory(true)} />
           {stackProblem(h) && (
             <p className="mt-4 flex items-start gap-2 rounded-[3px] bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-100 ring-1 ring-inset ring-amber-500/20">
@@ -311,6 +320,53 @@ function HostCard({ h, trend, admin, onToken, onRemove, onRename }: { h: Host; t
       </Modal>
     </Card>
   )
+}
+
+/**
+ * Adds the read-only /proc/1/net/dev mount to a host's agent (in a
+ * compose.override.yml TainerHub writes, next to the agent's compose file),
+ * then waits for the agent to come back seeing the host's network.
+ */
+function useNetMount(h: Host) {
+  const qc = useQueryClient()
+  const toast = useToast()
+  const confirm = useConfirm()
+  const [busy, setBusy] = useState(false)
+  const run = async () => {
+    const ok = await confirm({
+      title: `Show ${h.name}'s network?`,
+      body: (
+        <>
+          The agent runs in a container with its own network, so it can't see the host's traffic. This adds one read-only mount (
+          <code className="mono text-lime-300">/proc/1/net/dev</code>) in a <code className="mono text-lime-300">compose.override.yml</code> next to the agent's
+          compose file, keeping any mount TainerHub added there before, then restarts only the agent. Your other containers aren't touched.
+        </>
+      ),
+      confirm: 'Add the mount',
+    })
+    if (!ok) return
+    setBusy(true)
+    const requestedAt = Date.now()
+    try {
+      await api(`/api/hosts/${h.id}/network-mount`, { method: 'POST' })
+      const deadline = Date.now() + 90_000
+      while (Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 3000))
+        const now = await api<Host[]>('/api/hosts').catch(() => null)
+        if (now && netMountAdded(now.find((x) => x.id === h.id)?.load, requestedAt)) {
+          qc.setQueryData(['hosts'], now)
+          toast('good', `${h.name} now sees its network; figures appear with the next sample`)
+          return
+        }
+      }
+      toast('bad', `${h.name}'s agent didn't come back with the mount. If compose.override.yml was already there, add "- ${NET_MOUNT}" under the agent's volumes yourself.`)
+    } catch (e) {
+      toast('bad', errorText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return { run, busy }
 }
 
 /**

@@ -675,7 +675,9 @@ The network figures add up the server's own network interfaces, such as `eth0`, 
 
 The figure is the average since the agent's previous reading: about 10 seconds while someone has TainerHub open, 5 minutes otherwise. An interface that was just recreated is skipped for one reading, so it doesn't show a false spike.
 
-The agent runs in its own container, which has its own network, so it reads the host's counters through a read-only mount, `/proc/1/net/dev`. New installs have it. On an older install the card says **needs the /proc/1/net/dev mount**: add this line under the agent's `volumes:` in its compose file and run `docker compose up -d`:
+The agent runs in its own container, which has its own network, so it reads the host's counters through a read-only mount, `/proc/1/net/dev`. New installs have it. On an older install the card says **needs the /proc/1/net/dev mount**. Admins see **Add it** beside that: it adds the mount in a `compose.override.yml` next to the agent's compose file and restarts only the agent, the same way **Turn on lighter stats** adds the cgroup mount (both can share that file). The figures appear a reading or two after the agent is back. Updating the agent from the update card adds it too: those rows say **also adds a read-only network mount**, and if the agent doesn't start with the mount the update goes ahead without it. See [Getting started](getting-started.md#7-add-the-read-only-mounts-older-installs).
+
+If that file is already there and TainerHub didn't write it, TainerHub leaves it alone: add this line under the agent's `volumes:` in its compose file yourself and run `docker compose up -d`:
 
 ```yaml
       - /proc/1/net/dev:/host/proc/net/dev:ro
@@ -749,7 +751,7 @@ Where each host's CPU and memory figures come from:
 | **from Docker (your choice)** | An admin switched this host to Docker's stats. | **Use lighter stats** |
 | **from Docker** | The agent doesn't have the cgroup mount. | **Turn on lighter stats** |
 
-Switching takes effect at once and survives restarts. Use **Use Docker instead** if the lighter figures ever look wrong. **Turn on lighter stats** adds the missing mount; see [Getting started](getting-started.md#7-turn-on-lighter-stats-older-installs).
+Switching takes effect at once and survives restarts. Use **Use Docker instead** if the lighter figures ever look wrong. **Turn on lighter stats** adds the missing mount; see [Getting started](getting-started.md#7-add-the-read-only-mounts-older-installs).
 
 Agents sample stats every 10 seconds while someone has TainerHub open, and once a minute otherwise.
 
