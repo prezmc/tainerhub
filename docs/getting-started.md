@@ -170,9 +170,6 @@ services:
       # Read-only: lets the agent read container CPU and memory from the kernel,
       # which costs the server far less than asking Docker. Optional.
       - /sys/fs/cgroup:/host/sys/fs/cgroup:ro
-      # Read-only: the host's network byte counters, for the Hosts page's
-      # network figures (the agent's own container has its own network). Optional.
-      - /proc/1/net/dev:/host/proc/net/dev:ro
     environment:
       TAINERHUB_HUB: 192.168.1.10:7443
       # One-time token, valid for 1 hour. It can be removed after the first start.
@@ -189,7 +186,6 @@ What each volume is for:
 | `tainerhub-agent:/data` | The agent's certificate. Keep this volume, or the agent has to enroll again. |
 | `/opt/tainerhub/stacks` | Where [stacks](features.md#stacks) are written. It must be the same path on both sides. |
 | `/sys/fs/cgroup` (read-only) | Lets the agent read CPU and memory from the kernel instead of asking Docker. Optional, but lighter on the server. |
-| `/proc/1/net/dev` (read-only) | The host's network byte counters, for the network figures on the Hosts page. The agent's container has its own network, so without this it can't see the host's traffic. Optional. |
 
 ## 5. Open the right ports
 
@@ -224,7 +220,7 @@ How it works: the agent on each server starts a short-lived helper container. Th
 
 An update also adds the read-only network mount (`/proc/1/net/dev`) to an agent that lacks it, so the Hosts page can show that server's network figures. The card says **also adds a read-only network mount** on those rows. First the agent checks that this server's Docker can mount the file, by starting a throwaway container with it. Then the helper writes the mount into TainerHub's `compose.override.yml` (see [section 7](#7-add-the-read-only-mounts-older-installs)), checks the merged compose files, and runs the update with it. If any of that doesn't work, the update still goes ahead, without the mount, and the host card keeps saying **needs the /proc/1/net/dev mount**. That happens when:
 
-- this server's Docker can't mount `/proc/1/net/dev` (some setups, such as Docker inside an LXC container, refuse it),
+- this server's Docker can't mount `/proc/1/net/dev` (many Linux servers' Docker refuses it),
 - a `compose.override.yml` TainerHub didn't write is already there (it's left untouched),
 - compose rejects the files or fails with the mount, or
 - the agent doesn't stay running for 10 seconds with it.
@@ -243,7 +239,7 @@ The same card also lists **Docker Engine** and **Operating system** package upda
 
 ## 7. Add the read-only mounts (older installs)
 
-New installs give the agent two optional read-only mounts. Installs from before them can add each one with a click, after you update the agent:
+The agent can use two optional read-only mounts. New installs have the cgroup one. The network one isn't in the install files, because many Linux servers' Docker refuses it. Add either with a click, after you update the agent; TainerHub checks first that the server's Docker can mount it:
 
 | Mount | What it's for | Where to click |
 |---|---|---|
