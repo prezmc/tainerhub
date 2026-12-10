@@ -554,9 +554,9 @@ func (d *SocketDocker) mountCheck(ctx context.Context, image, spec string) error
 }
 
 // seesHostNet says whether the agent can read the host's network counters
-// (it has the /proc/1/net/dev mount, or shares the host's network).
+// (it has the host's /proc mounted, or shares the host's network).
 var seesHostNet = func() bool {
-	_, ok := readHostNet(hostNetDev, "/proc/net/dev")
+	_, ok := readHostNet(hostNetDev(), "/proc/net/dev")
 	return ok
 }
 

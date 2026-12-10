@@ -33,7 +33,7 @@ type HostLoad struct {
 	NetRx *int64 `json:"netRx,omitempty"`
 	NetTx *int64 `json:"netTx,omitempty"`
 	// NoNet: the agent can't see the host's network (it lacks the
-	// /proc/1/net/dev mount).
+	// /proc:/host/proc mount).
 	NoNet   bool      `json:"noNet,omitempty"`
 	Samples int       `json:"samples"`
 	Since   time.Time `json:"since"` // oldest sample in the averages

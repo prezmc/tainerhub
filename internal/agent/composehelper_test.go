@@ -10,7 +10,7 @@ import (
 
 const (
 	cgroupLine = "      - /sys/fs/cgroup:/host/sys/fs/cgroup:ro\n"
-	netLine    = "      - /proc/1/net/dev:/host/proc/net/dev:ro\n"
+	netLine    = "      - /proc:/host/proc:ro\n"
 )
 
 func readFile(t *testing.T, path string) string {
@@ -86,7 +86,7 @@ func TestWriteOverrideLeavesOthersFiles(t *testing.T) {
 		path := filepath.Join(dir, strings.ReplaceAll(name, " ", "-")+".yml")
 		os.WriteFile(path, []byte(content), 0o644)
 		err := writeOverride(path, "agent", "net")
-		if err == nil || !strings.Contains(err.Error(), "/proc/1/net/dev:/host/proc/net/dev:ro") {
+		if err == nil || !strings.Contains(err.Error(), "/proc:/host/proc:ro") {
 			t.Errorf("%s: err = %v, want a refusal naming the line to add", name, err)
 		}
 		if got := readFile(t, path); got != content {
@@ -236,5 +236,22 @@ func TestComposeWithFile(t *testing.T) {
 	with, _ = composeWithFile([]string{"--file", "/a/compose.yml", "--file", "/a/compose.override.yml", "up"}, "/a/compose.override.yml")
 	if strings.Join(with, " ") != "--file /a/compose.yml --file /a/compose.override.yml up" {
 		t.Fatalf("with = %q", with)
+	}
+}
+
+// A file TainerHub wrote with the older one-file network mount is still
+// ours: adding the cgroup mount rewrites it with the current network line.
+func TestWriteOverrideReplacesOldNetLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "compose.override.yml")
+	old := renderOverrideWith(oldAgentMounts, "agent", map[string]bool{"net": true})
+	if !strings.Contains(old, "      - /proc/1/net/dev:/host/proc/net/dev:ro\n") {
+		t.Fatalf("old file:\n%s", old)
+	}
+	os.WriteFile(path, []byte(old), 0o644)
+	if err := writeOverride(path, "agent", "cgroup"); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, path); got != renderOverride("agent", map[string]bool{"cgroup": true, "net": true}) {
+		t.Fatalf("override:\n%s", got)
 	}
 }

@@ -323,7 +323,7 @@ function HostCard({ h, trend, admin, onToken, onRemove, onRename }: { h: Host; t
 }
 
 /**
- * Adds the read-only /proc/1/net/dev mount to a host's agent (in a
+ * Adds the host's /proc, read-only, to a host's agent (in a
  * compose.override.yml TainerHub writes, next to the agent's compose file),
  * then waits for the agent to come back seeing the host's network.
  */
@@ -338,8 +338,8 @@ function useNetMount(h: Host) {
       body: (
         <>
           The agent runs in a container with its own network, so it can't see the host's traffic. This adds one read-only mount (
-          <code className="mono text-lime-300">/proc/1/net/dev</code>) in a <code className="mono text-lime-300">compose.override.yml</code> next to the agent's
-          compose file, keeping any mount TainerHub added there before, then restarts only the agent. Your other containers aren't touched.
+          <code className="mono text-lime-300">/proc</code>, where the kernel keeps the host's network counters) in a <code className="mono text-lime-300">compose.override.yml</code> next to the agent's
+          compose file, keeping any mount TainerHub added there before, then restarts only the agent. It first checks that this server's Docker allows the mount, and puts things back if the agent doesn't start with it. Your other containers aren't touched.
         </>
       ),
       confirm: 'Add the mount',

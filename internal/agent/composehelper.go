@@ -38,6 +38,16 @@ type agentMount struct {
 var agentMounts = []agentMount{
 	{"cgroup", "/sys/fs/cgroup:/host/sys/fs/cgroup:ro",
 		"container CPU and memory from the kernel, which costs the server far less than asking Docker"},
+	{"net", "/proc:/host/proc:ro",
+		"the host's network byte counters (in /proc/1/net/dev), for the Hosts page's network figures"},
+}
+
+// oldAgentMounts is agentMounts as TainerHub 0.1 (PR #21) wrote them, with
+// the network counters bound on their own (current runc refuses that on
+// most servers). A file of ours with it is still ours; rewriting it uses
+// the current line.
+var oldAgentMounts = []agentMount{
+	agentMounts[0],
 	{"net", "/proc/1/net/dev:/host/proc/net/dev:ro",
 		"the host's network byte counters, for the Hosts page's network figures"},
 }
@@ -55,8 +65,12 @@ func mountByKey(key string) (agentMount, bool) {
 // service the mounts in keys. Compose merges a service's volumes from all
 // files, so the rest of the user's compose file stays as it is.
 func renderOverride(service string, keys map[string]bool) string {
+	return renderOverrideWith(agentMounts, service, keys)
+}
+
+func renderOverrideWith(mounts []agentMount, service string, keys map[string]bool) string {
 	var why, vols strings.Builder
-	for _, m := range agentMounts {
+	for _, m := range mounts {
 		if keys[m.key] {
 			fmt.Fprintf(&why, "#   %s: %s.\n", strings.SplitN(m.spec, ":", 2)[0], m.why)
 			fmt.Fprintf(&vols, "      - %s\n", m.spec)
@@ -101,14 +115,15 @@ func ownOverrideMounts(content, service string) (keys map[string]bool, ok bool) 
 		if !isItem {
 			continue
 		}
-		for _, m := range agentMounts {
+		for _, m := range append(agentMounts, oldAgentMounts...) {
 			if m.spec == spec {
 				keys[m.key] = true
 			}
 		}
 	}
-	// Exactly what we'd write for those mounts, or it was changed.
-	return keys, content == renderOverride(service, keys)
+	// Exactly what we'd write for those mounts (now or before), or it was changed.
+	ok = content == renderOverride(service, keys) || content == renderOverrideWith(oldAgentMounts, service, keys)
+	return keys, ok
 }
 
 // writeOverride adds the mount named key to TainerHub's compose.override.yml

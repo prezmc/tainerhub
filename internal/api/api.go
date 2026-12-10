@@ -1104,9 +1104,9 @@ func agentCompose(hub, token string) string {
       # Read-only: lets the agent read container CPU and memory from the kernel,
       # which costs the server far less than asking Docker. Optional.
       - /sys/fs/cgroup:/host/sys/fs/cgroup:ro
-      # Read-only: the host's network byte counters, for the Hosts page's
-      # network figures (the agent's own container has its own network). Optional.
-      - /proc/1/net/dev:/host/proc/net/dev:ro
+      # Read-only: the host's /proc, for its network byte counters on the Hosts
+      # page (the agent's own container has its own network). Optional.
+      - /proc:/host/proc:ro
     environment:
       TAINERHUB_HUB: %s
       # One-time token, valid for 1 hour. It can be removed after the first start.

@@ -1,11 +1,11 @@
 // The host network row on a host card, and adding the read-only
-// /proc/1/net/dev mount to an agent that lacks it (POST
+// /proc mount to an agent that lacks it (POST
 // /api/hosts/{id}/network-mount), like "Turn on lighter stats" does for the
 // cgroup mount.
 import type { HostLoad } from './api'
 
 /** The compose volume line the agent needs to see the host's network. */
-export const NET_MOUNT = '/proc/1/net/dev:/host/proc/net/dev:ro'
+export const NET_MOUNT = '/proc:/host/proc:ro'
 
 /**
  * What the Network row shows: nothing (an agent too old to send network
@@ -38,7 +38,7 @@ export function netMountOnUpdateNote(hosts: { name: string; addsNetMount?: boole
   const names = hosts.filter((h) => h.addsNetMount).map((h) => h.name)
   if (!names.length) return ''
   return (
-    ` Also adds a read-only network mount (/proc/1/net/dev) for ${names.join(', ')}, in a compose.override.yml next to the agent's compose file, so the Hosts page can show network figures.` +
+    ` Also adds a read-only mount of the host's /proc for ${names.join(', ')}, in a compose.override.yml next to the agent's compose file, so the Hosts page can show network figures.` +
     " If the agent doesn't start with it, or that file is one TainerHub didn't write, the update goes ahead without it."
   )
 }

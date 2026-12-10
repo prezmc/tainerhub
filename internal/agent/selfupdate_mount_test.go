@@ -59,7 +59,7 @@ func newSelfUpdateRig(t *testing.T) (*selfUpdateRig, *SocketDocker) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		for _, b := range created[id] {
-			if r.refuseMount && strings.HasPrefix(b, "/proc/") {
+			if r.refuseMount && strings.HasPrefix(b, "/proc") {
 				w.WriteHeader(http.StatusInternalServerError)
 				json.NewEncoder(w).Encode(map[string]string{"message": `error mounting "/proc/1/net/dev" to rootfs at "/host/proc/net/dev": no such file or directory`})
 				return
@@ -90,13 +90,13 @@ func TestNetMountRefused(t *testing.T) {
 	r, d := newSelfUpdateRig(t)
 	r.refuseMount = true
 	_, err := d.selfUpdate(context.Background(), "net", nil)
-	if err == nil || !strings.Contains(err.Error(), "can't give the agent /proc/1/net/dev, so nothing was changed") || !strings.Contains(err.Error(), "no such file or directory") {
+	if err == nil || !strings.Contains(err.Error(), "can't give the agent /proc, so nothing was changed") || !strings.Contains(err.Error(), "no such file or directory") {
 		t.Fatalf("err = %v", err)
 	}
 	if r.helper != nil {
 		t.Fatalf("started the updater anyway: %q", r.helper)
 	}
-	if len(r.checks) != 1 || r.checks[0] != "/proc/1/net/dev:/host/proc/net/dev:ro" {
+	if len(r.checks) != 1 || r.checks[0] != "/proc:/host/proc:ro" {
 		t.Fatalf("mount checks = %q", r.checks)
 	}
 	if len(r.removed) != 1 || !strings.HasPrefix(r.removed[0], "tainerhub-mountcheck-") {
