@@ -63,6 +63,7 @@ type Store interface {
 	ListHosts(ctx context.Context) ([]store.Host, error)
 	ListChannels(ctx context.Context) ([]store.NotifyChannel, error)
 	ChannelSent(ctx context.Context, id string, at time.Time, errText string) error
+	AddDelivery(ctx context.Context, d store.Delivery) error
 	Setting(ctx context.Context, key string) (string, error)
 }
 

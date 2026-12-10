@@ -165,3 +165,11 @@ var ruleLabel = map[string]string{
 	"settingsActivity": "Settings changes",
 	"cpuHigh":          "Host CPU busy", "memLow": "Host low on memory", "memLimit": "Near memory limit",
 }
+
+// RuleOf returns a rule by its name ("storageGrowth"), if there is one.
+func (r Rules) RuleOf(name string) (Rule, bool) {
+	if p := (&r).byName()[name]; p != nil {
+		return *p, true
+	}
+	return Rule{}, false
+}

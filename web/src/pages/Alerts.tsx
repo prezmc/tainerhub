@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CircleCheck, Info, Settings, TriangleAlert, X } from 'lucide-react'
+import { ChevronRight, CircleCheck, Info, Settings, TriangleAlert, X } from 'lucide-react'
 import { api, can, errorText, timeAgo } from '../api'
 import { LEVELS, atLeast, incidentMeta, levelInfo, ruleLabel, sortIncidents, type Incident, type Level } from '../alerts'
 import { loadPref, savePref, useOpenAlerts } from '../fleet'
@@ -116,11 +116,14 @@ function Row({ i, flat, children }: { i: Incident; flat?: boolean; children?: Re
   const openNow = !i.resolvedAt
   const Icon = i.severity === 'info' ? Info : openNow ? TriangleAlert : CircleCheck
   return (
-    <div className={cx('flex items-start gap-3 p-4', !flat && 'rounded-md bg-amber-400/[0.06] ring-1 ring-amber-400/25')}>
+    <div className={cx('relative flex items-start gap-3 p-4 transition hover:bg-white/[0.03]', !flat && 'rounded-md bg-amber-400/[0.06] ring-1 ring-amber-400/25 hover:bg-amber-400/[0.09]')}>
       <Icon className={cx('mt-0.5 size-4 shrink-0', i.severity === 'info' ? 'text-sky-300' : openNow ? 'text-amber-300' : 'text-emerald-300')} aria-hidden />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className={cx('font-semibold', openNow ? 'text-white' : 'text-ink-50')}>{i.title}</span>
+          {/* The whole card opens the alert's page; buttons beside it sit above the link. */}
+          <Link to="/alerts/$incidentId" params={{ incidentId: String(i.id) }} className={cx('font-semibold after:absolute after:inset-0 after:content-[""] hover:underline', openNow ? 'text-white' : 'text-ink-50')}>
+            {i.title}
+          </Link>
           <Badge tone={levelInfo(i.level).tone}>{levelInfo(i.level).label}</Badge>
           <Badge tone={openNow ? 'warn' : 'idle'}>{openNow ? ruleLabel(i.rule) : i.severity === 'info' ? ruleLabel(i.rule) : 'cleared'}</Badge>
         </div>
@@ -133,7 +136,8 @@ function Row({ i, flat, children }: { i: Incident; flat?: boolean; children?: Re
           {incidentMeta(i) && ` · ${incidentMeta(i)}`}
         </p>
       </div>
-      {children && <div className="shrink-0">{children}</div>}
+      {children && <div className="relative z-10 shrink-0">{children}</div>}
+      <ChevronRight className="mt-0.5 size-4 shrink-0 self-center text-ink-100/40" aria-hidden />
     </div>
   )
 }

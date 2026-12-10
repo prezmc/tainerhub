@@ -31,6 +31,7 @@ type alertStore interface {
 	UpdateChannel(ctx context.Context, c store.NotifyChannel, clearToken bool) (store.NotifyChannel, error)
 	DeleteChannel(ctx context.Context, id string) (string, error)
 	ChannelSent(ctx context.Context, id string, at time.Time, errText string) error
+	IncidentDeliveries(ctx context.Context, id int64) ([]store.Delivery, error)
 	SetSetting(ctx context.Context, key, value string) error
 }
 
@@ -140,6 +141,75 @@ func (s *Server) listIncidents(w http.ResponseWriter, r *http.Request) {
 		is = []store.Incident{}
 	}
 	writeJSON(w, http.StatusOK, visible(u, is, func(i store.Incident) string { return i.HostID }))
+}
+
+// incidentChannel is a channel as it stands now, and whether this
+// incident's messages would reach it.
+type incidentChannel struct {
+	Name     string `json:"name"`
+	Kind     string `json:"kind"`
+	Enabled  bool   `json:"enabled"`
+	MinLevel string `json:"minLevel"`
+	Reaches  bool   `json:"reaches"`
+	Why      string `json:"why,omitempty"` // why it doesn't
+}
+
+// incidentPage is one alert with what's behind it: what became of its
+// messages, the rule's current setting and, for admins with every host,
+// which channels it would reach now.
+type incidentPage struct {
+	Incident   store.Incident    `json:"incident"`
+	Deliveries []store.Delivery  `json:"deliveries"`
+	Rule       *monitor.Rule     `json:"rule,omitempty"`
+	Channels   []incidentChannel `json:"channels,omitempty"`
+	// Recorded: any deliveries are on record. They are kept from this
+	// version on, so an older incident has none.
+	Recorded bool `json:"recorded"`
+}
+
+func (s *Server) getIncident(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("iid"), 10, 64)
+	if err != nil || id <= 0 {
+		jsonErr(w, http.StatusNotFound, "not found")
+		return
+	}
+	u := userFrom(r)
+	inc, err := s.als().GetIncident(r.Context(), id)
+	if err != nil {
+		s.notFoundOr(w, err)
+		return
+	}
+	if !u.CanSeeHost(inc.HostID) { // a scoped user sees no hub-wide ones, like the list
+		jsonErr(w, http.StatusNotFound, "not found")
+		return
+	}
+	ds, err := s.als().IncidentDeliveries(r.Context(), id)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	out := incidentPage{Incident: inc, Deliveries: ds, Recorded: len(ds) > 0}
+	if s.Mon != nil {
+		if rule, ok := s.Mon.RulesNow(r.Context()).RuleOf(inc.Rule); ok {
+			out.Rule = &rule
+		}
+	}
+	if !u.Scoped && roleRank[u.Role] >= roleRank["admin"] {
+		cs, err := s.als().ListChannels(r.Context())
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		event := monitor.EventProblem
+		if inc.Severity == "info" {
+			event = monitor.EventInfo
+		}
+		for _, c := range cs {
+			why := monitor.SkipReason(c, monitor.Message{Event: event, Level: inc.Level})
+			out.Channels = append(out.Channels, incidentChannel{Name: c.Name, Kind: c.Kind, Enabled: c.Enabled, MinLevel: c.MinLevel, Reaches: why == "", Why: why})
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // dismissIncident closes an update failure by hand: it has no way of

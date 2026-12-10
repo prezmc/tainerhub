@@ -19,12 +19,13 @@ import (
 
 // fakeAlerts is both the handlers' alertStore and the monitor's Store.
 type fakeAlerts struct {
-	mu        sync.Mutex
-	incidents []store.Incident
-	channels  map[string]store.NotifyChannel
-	settings  map[string]string
-	points    []store.TrendPoint
-	sent      map[string]string
+	mu         sync.Mutex
+	incidents  []store.Incident
+	channels   map[string]store.NotifyChannel
+	settings   map[string]string
+	points     []store.TrendPoint
+	sent       map[string]string
+	deliveries []store.Delivery
 }
 
 func newFakeAlerts() *fakeAlerts {
@@ -120,6 +121,23 @@ func (f *fakeAlerts) ChannelSent(_ context.Context, id string, _ time.Time, e st
 	f.sent[id] = e
 	return nil
 }
+func (f *fakeAlerts) AddDelivery(_ context.Context, d store.Delivery) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deliveries = append(f.deliveries, d)
+	return nil
+}
+func (f *fakeAlerts) IncidentDeliveries(_ context.Context, id int64) ([]store.Delivery, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []store.Delivery{}
+	for _, d := range f.deliveries {
+		if d.IncidentID == id {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
 func (f *fakeAlerts) SetSetting(_ context.Context, k, v string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -174,6 +192,18 @@ func init() {
 		f.incidents = []store.Incident{{ID: 1, HostID: autoHostA}, {ID: 2, HostID: autoHostB}, {ID: 3}}
 		got := getJSON[[]store.Incident](t, x, "/api/incidents")
 		onlyHosts(t, "incidents", hostIDs(got, func(i store.Incident) string { return i.HostID }), autoHostA)
+	}
+	filteredChecks["GET /api/incidents/{iid}"] = func(t *testing.T, x *autoRig) {
+		f := withAlerts(t, x)
+		f.incidents = []store.Incident{{ID: 1, HostID: autoHostA}, {ID: 2, HostID: autoHostB}, {ID: 3}}
+		if w := x.do("GET", "/api/incidents/1", ""); w.Code != http.StatusOK {
+			t.Errorf("own host's incident: %d %s", w.Code, w.Body)
+		}
+		for _, id := range []string{"2", "3"} {
+			if w := x.do("GET", "/api/incidents/"+id, ""); w.Code != http.StatusNotFound {
+				t.Errorf("incident %s (another host's, or hub-wide): %d %s", id, w.Code, w.Body)
+			}
+		}
 	}
 	filteredChecks["POST /api/incidents/{iid}/dismiss"] = func(t *testing.T, x *autoRig) {
 		withAlerts(t, x)

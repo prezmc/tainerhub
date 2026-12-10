@@ -187,3 +187,46 @@ func (s *Store) ChannelSent(ctx context.Context, id string, at time.Time, errTex
 		last_sent_at = CASE WHEN $3 = '' THEN $2 ELSE last_sent_at END WHERE id = $1::uuid`, id, at, errText)
 	return err
 }
+
+// ---------------- deliveries (see migration 0021) ----------------
+
+// Delivery is what became of one message about an incident on one channel.
+type Delivery struct {
+	IncidentID  int64     `json:"-"`
+	ChannelID   string    `json:"channelId,omitempty"`
+	ChannelName string    `json:"channel"`
+	ChannelKind string    `json:"kind"`
+	Event       string    `json:"event"` // problem, recovery or info
+	At          time.Time `json:"at"`
+	Outcome     string    `json:"outcome"` // sent, failed or skipped
+	Reason      string    `json:"reason,omitempty"`
+}
+
+// AddDelivery records a delivery. A channel deleted meanwhile is kept by
+// name only.
+func (s *Store) AddDelivery(ctx context.Context, d Delivery) error {
+	_, err := s.db.Exec(ctx, `INSERT INTO incident_deliveries (incident_id, channel_id, channel_name, channel_kind, event, at, outcome, reason)
+		SELECT $1, (SELECT id FROM notification_channels WHERE id = NULLIF($2, '')::uuid), $3, $4, $5, $6, $7, $8
+		WHERE EXISTS (SELECT 1 FROM incidents WHERE id = $1)`,
+		d.IncidentID, d.ChannelID, d.ChannelName, d.ChannelKind, d.Event, d.At, d.Outcome, d.Reason)
+	return err
+}
+
+// IncidentDeliveries lists an incident's deliveries, oldest first.
+func (s *Store) IncidentDeliveries(ctx context.Context, id int64) ([]Delivery, error) {
+	rows, err := s.db.Query(ctx, `SELECT incident_id, COALESCE(channel_id::text, ''), channel_name, channel_kind, event, at, outcome, reason
+		FROM incident_deliveries WHERE incident_id = $1 ORDER BY at, id LIMIT 500`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Delivery{}
+	for rows.Next() {
+		var d Delivery
+		if err := rows.Scan(&d.IncidentID, &d.ChannelID, &d.ChannelName, &d.ChannelKind, &d.Event, &d.At, &d.Outcome, &d.Reason); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}

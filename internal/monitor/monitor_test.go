@@ -110,6 +110,7 @@ func (s *memStore) ListChannels(context.Context) ([]store.NotifyChannel, error) 
 func (s *memStore) ChannelSent(context.Context, string, time.Time, string) error {
 	return nil
 }
+func (s *memStore) AddDelivery(context.Context, store.Delivery) error { return nil }
 func (s *memStore) Setting(_ context.Context, k string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -829,5 +830,78 @@ func TestMoveResults(t *testing.T) {
 	x.m.MoveResult(ctx, hostA, "nas", "db", "container", "boom")
 	if len(x.incidents()) != 2 {
 		t.Fatal("alerted with the rule off")
+	}
+}
+
+// deliveryStore is a memStore with channels, recording deliveries.
+type deliveryStore struct {
+	*memStore
+	chans []store.NotifyChannel
+	mu2   sync.Mutex
+	got   []store.Delivery
+}
+
+func (s *deliveryStore) ListChannels(context.Context) ([]store.NotifyChannel, error) { return s.chans, nil }
+func (s *deliveryStore) AddDelivery(_ context.Context, d store.Delivery) error {
+	s.mu2.Lock()
+	defer s.mu2.Unlock()
+	s.got = append(s.got, d)
+	return nil
+}
+
+// Each channel's fate for an incident's message is recorded, including
+// why a channel was skipped, so the alert's page can say whether it went
+// to someone's phone.
+func TestDeliveriesRecorded(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+	db := &deliveryStore{memStore: newMemStore(), chans: []store.NotifyChannel{
+		{ID: "a", Name: "phone", Kind: "ntfy", Enabled: true, MinLevel: LevelWarning},
+		{ID: "b", Name: "pager", Kind: "ntfy", Enabled: true, MinLevel: LevelError},
+		{ID: "c", Name: "off", Kind: "json", Enabled: false},
+	}}
+	m := &Monitor{DB: db, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Unseal: func(b []byte, _ string) ([]byte, error) { return b, nil }}
+	for i := range db.chans {
+		db.chans[i].URL = []byte(srv.URL + "/topic")
+	}
+	m.deliverOne(context.Background(), Message{Event: EventProblem, Level: LevelWarning, Title: "kivo grew", IncidentID: 7})
+	got := map[string]store.Delivery{}
+	for _, d := range db.got {
+		got[d.ChannelName] = d
+		if d.IncidentID != 7 || d.Event != EventProblem {
+			t.Errorf("%s: %+v", d.ChannelName, d)
+		}
+	}
+	if got["phone"].Outcome != "sent" {
+		t.Errorf("phone: %+v", got["phone"])
+	}
+	if d := got["pager"]; d.Outcome != "skipped" || !strings.Contains(d.Reason, "error and above") {
+		t.Errorf("pager: %+v", d)
+	}
+	if d := got["off"]; d.Outcome != "skipped" || !strings.Contains(d.Reason, "switched off") {
+		t.Errorf("off: %+v", d)
+	}
+	// A message about no incident (a test) records nothing.
+	db.got = nil
+	m.deliverOne(context.Background(), Message{Event: EventTest, Title: "test"})
+	if len(db.got) != 0 {
+		t.Errorf("a test was recorded: %+v", db.got)
+	}
+}
+
+func TestAlertLink(t *testing.T) {
+	for _, c := range []struct {
+		base string
+		id   int64
+		want string
+	}{
+		{"", 7, ""},
+		{"https://hub.example", 0, "https://hub.example"},
+		{"https://hub.example", 7, "https://hub.example/alerts/7"},
+		{"https://hub.example/", 12, "https://hub.example/alerts/12"},
+	} {
+		if got := alertLink(c.base, c.id); got != c.want {
+			t.Errorf("alertLink(%q, %d) = %q, want %q", c.base, c.id, got, c.want)
+		}
 	}
 }
