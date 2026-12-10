@@ -10,7 +10,8 @@ import { StackLink, useUpdatesViaStack } from '../stacks'
 import { MoveContainerDialog, movable } from './MoveContainer'
 import { ownContainer } from '../own'
 import { networkOwner } from '../sharednet'
-import { bytes, storageDetail, storageOf } from '../storage'
+import { DISK_TIP, bytes, storageDetail, storageOf } from '../storage'
+import { coreCpu, cpuDetail, cpuToneClass, hostShare, shareText } from '../cpu'
 import { CheckUpdatesButton, UpdateTag } from '../checkupdatesui'
 import { useStacks } from '../stacks'
 import { canCreate, canManageContainer, isMine, ownOnly, ownedProjects } from '../ownership'
@@ -236,9 +237,9 @@ export function ContainersPage() {
           <span className="uppercase tracking-wider">Image</span>
           <span className="uppercase tracking-wider">Ports</span>
           <SortHead k="status" label="Status" sort={sort} onPick={pickSort} />
-          <SortHead k="cpu" label="CPU" right sort={sort} onPick={pickSort} />
+          <SortHead k="cpu" label="CPU" right sort={sort} onPick={pickSort} title="Share of the host's CPU (all its cores), like the host's own figure. Hover a figure for the cores it keeps busy." />
           <SortHead k="memory" label="Memory" right sort={sort} onPick={pickSort} />
-          <SortHead k="storage" label="Disk" right sort={sort} onPick={pickSort} />
+          <SortHead k="storage" label="Disk" right sort={sort} onPick={pickSort} title={DISK_TIP} />
           <span className="flex justify-end">
             {sections.length > 1 && (
               <button
@@ -310,9 +311,9 @@ function stateLabel(c: Container) {
   return 'stopped'
 }
 
-function SortHead({ k, label, right, sort, onPick }: { k: SortKey; label: string; right?: boolean; sort: SortKey; onPick: (k: SortKey) => void }) {
+function SortHead({ k, label, right, sort, onPick, title }: { k: SortKey; label: string; right?: boolean; sort: SortKey; onPick: (k: SortKey) => void; title?: string }) {
   return (
-    <button onClick={() => onPick(k)} className={cx('flex items-center gap-1 uppercase tracking-wider hover:text-white', right && 'justify-end', sort === k && 'text-lime-300')}>
+    <button onClick={() => onPick(k)} title={title} className={cx('flex items-center gap-1 uppercase tracking-wider hover:text-white', right && 'justify-end', sort === k && 'text-lime-300')}>
       {label}
       {sort === k && <ArrowDown className="size-3" />}
     </button>
@@ -345,6 +346,9 @@ const sameContainer = (a: Container, b: Container) =>
   a.hostName === b.hostName &&
   a.update === b.update &&
   a.cpu === b.cpu &&
+  a.ncpu === b.ncpu &&
+  a.size?.at === b.size?.at &&
+  storageOf(a) === storageOf(b) &&
   a.mem === b.mem &&
   (a.ports ?? []).join() === (b.ports ?? []).join()
 const sameHost = (a?: Host, b?: Host) => a === b || (!!a && !!b && a.id === b.id && a.online === b.online && hostAddress(a) === hostAddress(b))
@@ -359,6 +363,7 @@ const Row = memo(function Row({ c, host, operator, admin, showHost, busy, run, v
   const [moving, setMoving] = useState(false)
   const bad = isUnhealthy(c)
   const running = c.state === 'running'
+  const share = running ? hostShare(coreCpu(c), c.ncpu) : undefined
   const paused = c.state === 'paused'
   const stoppable = isStoppable(c)
   const act = (a: Action) => run(c, a)
@@ -416,7 +421,9 @@ const Row = memo(function Row({ c, host, operator, admin, showHost, busy, run, v
         <div className={cx('font-mono text-[11px] uppercase', bad ? 'text-rose-300' : running ? 'text-emerald-300' : paused ? 'text-amber-300' : 'text-ink-100/50')}>{stateLabel(c)}</div>
         <div className="truncate text-xs text-ink-100/50">{uptime}</div>
       </div>
-      <div className={cx('mono hidden text-right text-xs tabular-nums @[67rem]:block', (c.cpu ?? 0) >= 50 ? 'text-rose-300' : 'text-ink-100/80')}>{running && c.cpu !== undefined ? `${c.cpu.toFixed(1)}%` : '–'}</div>
+      <div className={cx('mono hidden text-right text-xs tabular-nums @[67rem]:block', cpuToneClass(share, 'text-ink-100/80'))} title={running ? cpuDetail(c, c.ncpu) : undefined}>
+        {running ? shareText(share) : '–'}
+      </div>
       <div className="mono hidden text-right text-xs tabular-nums text-ink-100/80 @[67rem]:block">{running ? mem(c.mem) : '–'}</div>
       <div className="mono hidden text-right text-xs tabular-nums text-ink-100/80 @[67rem]:block" title={c.size ? storageDetail(c.size) : 'Not measured yet'}>
         {bytes(storageOf(c))}

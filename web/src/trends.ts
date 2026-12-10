@@ -48,6 +48,16 @@ export function capOf(points: TrendPoint[], m: Metric): number | undefined {
   return undefined
 }
 
+/**
+ * A container's series with CPU as a share of its host's ncpu cores
+ * (0-100) instead of % of one core, the scale the host's own chart uses.
+ */
+export function asHostShare(s: TrendSeries, ncpu: number): TrendSeries {
+  const n = Math.max(ncpu || 1, 1)
+  const div = (v: number | undefined) => (v === undefined ? undefined : v / n)
+  return { ...s, points: s.points.map((p) => ({ ...p, cpu: div(p.cpu), cpuMax: div(p.cpuMax) })) }
+}
+
 /** A round top for the y axis at or above v: 1, 2, 2.5 or 5 times a power of ten. */
 export function niceMax(v: number): number {
   if (!(v > 0)) return 1
@@ -57,8 +67,8 @@ export function niceMax(v: number): number {
 }
 
 /**
- * The y axis's top. CPU on a host is out of 100; a container's CPU (% of
- * one core) and sizes scale to the data. A cap (limit or disk size) is
+ * The y axis's top. CPU on a host is out of 100; a container's CPU (a
+ * small share of its host, see asHostShare) and sizes scale to the data. A cap (limit or disk size) is
  * included only when the data reaches half of it, so a small container
  * under a big limit still shows its shape.
  */

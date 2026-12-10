@@ -68,6 +68,10 @@ type SocketDocker struct {
 	useDocker atomic.Bool  // the hub asked for stats from Docker even so
 
 	selfc selfCache // the agent's own container, found on first use
+
+	stacksDir string // TainerHub's stacks folder, not counted as any container's disk (see SetStacksDir)
+	stacksMu  sync.Mutex
+	stacksSrc map[string]bool // the names Docker gives the stacks folder's host side (see noteStacksMounts)
 }
 
 // SetStatsFromDocker switches between cgroup files and the Docker API for
@@ -232,11 +236,20 @@ func (d *SocketDocker) List(ctx context.Context) ([]wire.Container, error) {
 		HostConfig struct {
 			NetworkMode string
 		}
-		Mounts []struct{ Type, Source string }
+		Mounts []struct{ Type, Source, Destination string }
 	}
 	if err := d.getJSON(ctx, "/containers/json", url.Values{"all": {"1"}}, &raw); err != nil {
 		return nil, err
 	}
+	var binds [][2]string
+	for _, r := range raw {
+		for _, m := range r.Mounts {
+			if m.Type == "bind" {
+				binds = append(binds, [2]string{m.Source, m.Destination})
+			}
+		}
+	}
+	d.noteStacksMounts(binds)
 	live := make(map[string]bool, len(raw))
 	defer func() { d.forgetConfigImages(live) }()
 	out := make([]wire.Container, 0, len(raw))

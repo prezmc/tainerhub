@@ -9,6 +9,7 @@ import { ownContainer } from '../own'
 import { usePlacement } from '../placement'
 import { useOpenJob } from '../stacks'
 import { COPY_BYTES_PER_SEC, HostChoice, MoveNote, Report, duration } from './MoveStack'
+import { coresText } from '../cpu'
 
 /** A standalone container (not part of a compose project) that TainerHub can move. */
 export const movable = (c: Container) => !c.project && !ownContainer(c)
@@ -87,7 +88,7 @@ export function MoveContainerDialog({ c, onClose }: { c: Container; onClose: () 
           </div>
           {placement.data?.footprint && c.state === 'running' && (
             <p className="mt-2 text-xs text-ink-100/50">
-              {c.name} uses about {Math.round(placement.data.footprint.cpu)}% of a core and {bytes(placement.data.footprint.mem)} of memory now; “after” adds that to each host.
+              {c.name} keeps about {coresText(placement.data.footprint.cpu)} busy and uses {bytes(placement.data.footprint.mem)} of memory now; “after” adds that to each host.
             </p>
           )}
         </div>

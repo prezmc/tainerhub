@@ -16,7 +16,8 @@ import { useScreen } from '../screenui'
 import { ContainerMoveNotes, MoveContainerDialog, movable } from './MoveContainer'
 import { ContainerAutoUpdate } from '../autoupdatesui'
 import { TrendCharts } from '../chart'
-import { bytes, folderNotes, folderText, storageIsPartial, storageOf, storageRows } from '../storage'
+import { DISK_TIP, bytes, folderNotes, folderText, storageIsPartial, storageOf, storageRows } from '../storage'
+import { coreCpu, coresText, cpuDetail, cpuText, hostShare } from '../cpu'
 
 /** Slide-over with everything Docker knows about one container. */
 export function DetailsPanel({ container, onClose }: { container: Container; onClose: () => void }) {
@@ -25,6 +26,7 @@ export function DetailsPanel({ container, onClose }: { container: Container; onC
   const { run, pendingId } = useContainerAction()
   const fleet = useFleet()
   const host = fleet.hosts.find((h) => h.id === container.hostId)
+  const ncpu = host?.hello?.ncpu
   const shared = { owner: container.networkOf ? (networkOwner(container, fleet.containers)?.name ?? container.networkOf.slice(0, 12)) : undefined, users: networkUsers(container, fleet.containers) }
   const q = useContainerDetail(container, 15000)
 
@@ -151,7 +153,14 @@ export function DetailsPanel({ container, onClose }: { container: Container; onC
             {moving && <MoveContainerDialog c={container} onClose={() => setMoving(false)} />}
             {running && (
               <div className="mt-4 grid grid-cols-2 gap-3">
-                <Gauge icon={Cpu} label="CPU" value={container.cpu === undefined ? '–' : `${container.cpu.toFixed(1)}%`} pct={Math.min(container.cpu ?? 0, 100)} />
+                <Gauge
+                  icon={Cpu}
+                  label="CPU"
+                  value={cpuText(container, ncpu)}
+                  pct={Math.min(hostShare(coreCpu(container), ncpu) ?? 0, 100)}
+                  note={coreCpu(container) === undefined || !ncpu ? undefined : `${coresText(coreCpu(container))} of ${ncpu}`}
+                  title={`${cpuDetail(container, ncpu)}. The share is of the whole host, like its own CPU figure; 1 core busy = 100% in docker stats.`}
+                />
                 <Gauge
                   icon={HardDrive}
                   label="Memory"
@@ -160,7 +169,7 @@ export function DetailsPanel({ container, onClose }: { container: Container; onC
                 />
               </div>
             )}
-            <div className="mt-3 rounded-md bg-white/[0.05] p-3 ring-1 ring-white/10" title="A volume or folder shared with other containers counts for each of them.">
+            <div className="mt-3 rounded-md bg-white/[0.05] p-3 ring-1 ring-white/10" title={DISK_TIP}>
               <div className="flex items-center justify-between text-xs text-ink-100/60">
                 <span className="flex items-center gap-1.5">
                   <Database className="size-3.5" /> Storage
@@ -186,7 +195,7 @@ export function DetailsPanel({ container, onClose }: { container: Container; onC
             {q.isPending && <p className="text-sm text-ink-100/60">Loading details…</p>}
             <ErrorNote error={q.isError ? errorText(q.error) : null} />
             <Section icon={ChartLine} title="History" collapsible defaultOpen>
-              <TrendCharts hostId={container.hostId} container={container.name} />
+              <TrendCharts hostId={container.hostId} container={container.name} ncpu={ncpu} />
             </Section>
             {d && (
               <>
@@ -299,9 +308,9 @@ export function DetailsPanel({ container, onClose }: { container: Container; onC
   )
 }
 
-function Gauge({ icon: Icon, label, value, pct }: { icon: LucideIcon; label: string; value: string; pct: number }) {
+function Gauge({ icon: Icon, label, value, pct, note, title }: { icon: LucideIcon; label: string; value: string; pct: number; note?: string; title?: string }) {
   return (
-    <div className="flex flex-col rounded-md bg-white/[0.05] p-3 ring-1 ring-white/10">
+    <div className="flex flex-col rounded-md bg-white/[0.05] p-3 ring-1 ring-white/10" title={title}>
       {/* The value never breaks inside ("49 MB / 14.7 GB"): when the card is
           too narrow for both, it moves under the label. */}
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs text-ink-100/60">
@@ -310,6 +319,7 @@ function Gauge({ icon: Icon, label, value, pct }: { icon: LucideIcon; label: str
         </span>
         <span className="mono ml-auto whitespace-nowrap text-white">{value}</span>
       </div>
+      {note && <div className="mono mt-0.5 text-right text-[11px] text-ink-100/50">{note}</div>}
       {/* At the bottom, so side-by-side gauges line up when one value wrapped. */}
       <div className="mt-auto pt-2">
         <div className="h-1.5 overflow-hidden rounded-[2px] bg-white/10">

@@ -67,6 +67,8 @@ func main() {
 		log.Info("reading container stats from Docker; mount /sys/fs/cgroup:" + cgDir + ":ro to lower the cost")
 	}
 	dataDir := envOr("TAINERHUB_DATA_DIR", "/data")
+	stacksDir := envOr("TAINERHUB_STACKS_DIR", "/opt/tainerhub/stacks")
+	docker.SetStacksDir(stacksDir)
 	cfg := agent.Config{
 		HubAddr:       os.Getenv("TAINERHUB_HUB"),
 		JoinToken:     os.Getenv("TAINERHUB_JOIN_TOKEN"),
@@ -76,7 +78,7 @@ func main() {
 		Docker:        docker,
 		Stacks: &agent.StackRunner{
 			// Must be mounted at the same path on the host (see deploy/agent/compose.yml).
-			Dir:        envOr("TAINERHUB_STACKS_DIR", "/opt/tainerhub/stacks"),
+			Dir:        stacksDir,
 			Bin:        envOr("TAINERHUB_COMPOSE_BIN", "/usr/local/bin/docker-compose"),
 			Socket:     socket,
 			WorkDir:    filepath.Join(dataDir, "compose"),

@@ -176,6 +176,7 @@ type Container struct {
 
 	// Live resource use, refreshed about every 10 s for running containers.
 	// CPU is a percentage of one core (like `docker stats`), so it can exceed 100.
+	// The web UI divides it by Hello.NCPU to show it on the host's scale (web/src/cpu.ts).
 	CPU      float64 `json:"cpu,omitempty"`
 	Mem      int64   `json:"mem,omitempty"`       // bytes, excluding page cache
 	MemLimit int64   `json:"mem_limit,omitempty"` // bytes
