@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -172,8 +173,59 @@ func (c *folderCache) keep(paths map[string]bool) {
 }
 
 // measurableFolder: a bind source worth measuring (not the host's own
-// plumbing such as the Docker socket or /etc/localtime).
-func measurableFolder(src string) bool { return wire.ValidHostDir(src) == nil }
+// plumbing such as the Docker socket or /etc/localtime, nor TainerHub's
+// stacks folder).
+//
+// The agent mounts the whole stacks folder to run compose, so counting it
+// gave the agent's own container the size of every stack's files (each
+// stack's containers already count their own folders): on a host with one
+// 4 GB stack, both that stack and the agent showed 4 GB. The folder holds
+// the stacks' files, not the agent's, so it's left out for any container.
+//
+// It's found by where it's mounted: the bind whose destination is the
+// stacks folder (the agent's). Its source is usually the same path, but
+// Docker Desktop, for one, names it /host_mnt/<path>.
+func (d *SocketDocker) measurableFolder(src string) bool {
+	if wire.ValidHostDir(src) != nil {
+		return false
+	}
+	if d.stacksDir == "" {
+		return true
+	}
+	src = filepath.Clean(src)
+	if src == d.stacksDir {
+		return false
+	}
+	d.stacksMu.Lock()
+	defer d.stacksMu.Unlock()
+	return !d.stacksSrc[src]
+}
+
+// noteStacksMount records a container's bind mount if it's the stacks
+// folder mounted at its own path (the agent's), under whatever name Docker
+// gives its source. Mounts seen in one listing replace the last listing's.
+func (d *SocketDocker) noteStacksMounts(binds [][2]string) { // {source, destination}
+	if d.stacksDir == "" {
+		return
+	}
+	srcs := map[string]bool{}
+	for _, b := range binds {
+		if filepath.Clean(b[1]) == d.stacksDir {
+			srcs[filepath.Clean(b[0])] = true
+		}
+	}
+	d.stacksMu.Lock()
+	d.stacksSrc = srcs
+	d.stacksMu.Unlock()
+}
+
+// SetStacksDir tells the agent where TainerHub's stacks folder is, so its
+// size isn't counted for containers that mount it (see measurableFolder).
+func (d *SocketDocker) SetStacksDir(dir string) {
+	if dir != "" {
+		d.stacksDir = filepath.Clean(dir)
+	}
+}
 
 // folderSizes lists the host folders a container's mounts bind, with what
 // is known of their sizes.
@@ -181,7 +233,7 @@ func (d *SocketDocker) folderSizes(binds []string) []wire.FolderSize {
 	var out []wire.FolderSize
 	seen := map[string]bool{}
 	for _, b := range binds {
-		if !measurableFolder(b) || seen[b] {
+		if !d.measurableFolder(b) || seen[b] {
 			continue
 		}
 		seen[b] = true
@@ -226,15 +278,24 @@ func (d *SocketDocker) measureFolder(ctx context.Context, p string) error {
 func (d *SocketDocker) boundFolders(ctx context.Context) (map[string][]string, error) {
 	var raw []struct {
 		ID     string `json:"Id"`
-		Mounts []struct{ Type, Source string }
+		Mounts []struct{ Type, Source, Destination string }
 	}
 	if err := d.getJSON(ctx, "/containers/json", url.Values{"all": {"1"}}, &raw); err != nil {
 		return nil, err
 	}
+	var all [][2]string
+	for _, c := range raw {
+		for _, m := range c.Mounts {
+			if m.Type == "bind" {
+				all = append(all, [2]string{m.Source, m.Destination})
+			}
+		}
+	}
+	d.noteStacksMounts(all)
 	out := map[string][]string{}
 	for _, c := range raw {
 		for _, m := range c.Mounts {
-			if m.Type == "bind" && measurableFolder(m.Source) {
+			if m.Type == "bind" && d.measurableFolder(m.Source) {
 				out[c.ID] = append(out[c.ID], m.Source)
 			}
 		}
@@ -288,7 +349,7 @@ func (d *SocketDocker) measureContainerFolders(ctx context.Context, ref string) 
 	var errs []error
 	seen := map[string]bool{}
 	for _, m := range insp.Mounts {
-		if m.Type == "bind" && measurableFolder(m.Source) && !seen[m.Source] {
+		if m.Type == "bind" && d.measurableFolder(m.Source) && !seen[m.Source] {
 			seen[m.Source] = true
 			errs = append(errs, d.measureFolder(ctx, m.Source))
 		}

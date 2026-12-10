@@ -6,6 +6,7 @@ import { Badge, Button, Card, ErrorNote, Modal, cx, useConfirm, useToast } from 
 import { useFleet } from '../fleet'
 import { usePlacement } from '../placement'
 import { useOpenJob } from '../stacks'
+import { coresText } from '../cpu'
 
 /** Rough speed of a copy through the hub on a gigabit LAN, for the downtime estimate. */
 export const COPY_BYTES_PER_SEC = 80 * 1024 * 1024
@@ -180,7 +181,7 @@ function MoveDialog({ s, onClose }: { s: StackSummary; onClose: () => void }) {
           </div>
           {placement.data?.footprint && (
             <p className="mt-2 text-xs text-ink-100/50">
-              {s.name} uses about {Math.round(placement.data.footprint.cpu)}% of a core and {bytes(placement.data.footprint.mem)} of memory now; “after” adds that to each host.
+              {s.name} keeps about {coresText(placement.data.footprint.cpu)} busy and uses {bytes(placement.data.footprint.mem)} of memory now; “after” adds that to each host.
             </p>
           )}
         </div>

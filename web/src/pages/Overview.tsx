@@ -3,7 +3,8 @@ import { Link } from '@tanstack/react-router'
 import { ArrowRight, Cpu, MemoryStick, PartyPopper, Plus, RotateCw, ScrollText, Server, WifiOff } from 'lucide-react'
 import { can, isUnhealthy, mem, timeAgo, type Activity, type Container, type Host } from '../api'
 import { loadPref, savePref, sortFns, useContainerAction, useSteadySort, useFleet, useOpenDetails, useOpenLogs, type SortKey } from '../fleet'
-import { bytes, short, storageOf } from '../storage'
+import { DISK_TIP, bytes, short, storageOf } from '../storage'
+import { coreCpu, coresText, cpuDetail, cpuToneClass, hostShare, shareText } from '../cpu'
 import { Button, Card, EmptyState, ErrorNote, cx } from '../ui'
 import { useMe } from './AppLayout'
 
@@ -143,7 +144,7 @@ function Rack({ host, containers, sort, again }: { host: Host; containers: Conta
     return sort === 'name' || sort === 'storage' ? list : [...list.filter((c) => c.state !== 'exited' && c.state !== 'created'), ...list.filter((c) => c.state === 'exited' || c.state === 'created')]
   }, [steady, sort])
   const shown = all ? sorted : sorted.slice(0, MAX_ROWS)
-  const cpuTotal = containers.reduce((a, c) => a + (c.cpu ?? 0), 0)
+  const cpuTotal = containers.reduce((a, c) => a + (c.cpu ?? 0), 0) // % of one core
   const memTotal = containers.reduce((a, c) => a + (c.mem ?? 0), 0)
   const cores = host.hello?.ncpu ?? 1
 
@@ -166,7 +167,9 @@ function Rack({ host, containers, sort, again }: { host: Host; containers: Conta
         <div className="mt-1.5 flex flex-wrap justify-between gap-x-3 text-xs text-ink-100/60">
           <span className="truncate">{host.hello.os}</span>
           <span className="mono">
-            CPU {Math.round(cpuTotal / cores)}% of {cores} · {mem(memTotal)}
+            <span title={`Its containers use ${shareText(hostShare(cpuTotal, cores))} of the CPU (${coresText(cpuTotal)} of ${cores}) and ${mem(memTotal)} of memory`}>
+              CPU {shareText(hostShare(cpuTotal, cores))} of {cores} cores · {mem(memTotal)}
+            </span>
           </span>
         </div>
       ) : (
@@ -177,9 +180,13 @@ function Rack({ host, containers, sort, again }: { host: Host; containers: Conta
         <>
           <div className="mono mt-4 flex gap-2 px-3 text-[10px] tracking-[0.12em] text-ink-100/50">
             <span className="flex-1 pl-3.5">CONTAINER</span>
-            <span className={cx('w-11 text-right', sort === 'cpu' && 'text-lime-300/80')}>CPU</span>
+            <span className={cx('w-11 text-right', sort === 'cpu' && 'text-lime-300/80')} title={`Share of ${host.name}'s CPU (all ${cores} cores), like the host's own figure. The tooltip on a row also gives the cores it keeps busy.`}>
+              CPU
+            </span>
             <span className={cx('w-10 text-right', sort === 'memory' && 'text-lime-300/80')}>MEM</span>
-            <span className={cx('w-10 text-right', sort === 'storage' && 'text-lime-300/80')}>DISK</span>
+            <span className={cx('w-10 text-right', sort === 'storage' && 'text-lime-300/80')} title={DISK_TIP}>
+              DISK
+            </span>
           </div>
           <div className="mt-1.5 space-y-1.5 rounded-[3px] bg-black/25 p-2 ring-1 ring-white/[0.07]">
             {shown.map((c) => (
@@ -216,7 +223,7 @@ const barTone = {
 function Bar({ c, onClick }: { c: Container; onClick: () => void }) {
   const stopped = c.state === 'exited' || c.state === 'created'
   const disk = storageOf(c)
-  const tip = `${c.name} · ${c.status} · ${c.image}\nCPU ${c.cpu === undefined ? '–' : `${(c.cpu ?? 0).toFixed(1)}%`} · memory ${mem(c.mem)} · disk ${bytes(disk)}`
+  const tip = `${c.name} · ${c.status} · ${c.image}\nCPU ${cpuDetail(c, c.ncpu)} · memory ${mem(c.mem)} · disk ${bytes(disk)}`
   if (stopped && !isUnhealthy(c)) {
     return (
       <button onClick={onClick} title={tip} className="flex h-9 w-full items-center gap-2 rounded-[3px] border border-dashed border-white/15 px-3 text-left text-[13px] text-ink-100/50 transition hover:border-white/30">
@@ -228,17 +235,17 @@ function Bar({ c, onClick }: { c: Container; onClick: () => void }) {
     )
   }
   const t = isUnhealthy(c) ? barTone.bad : c.state === 'paused' ? barTone.warn : barTone.good
-  const cpu = c.cpu ?? 0
+  const share = hostShare(coreCpu(c), c.ncpu)
   return (
     <button
       onClick={onClick}
       title={tip}
       className={cx('group relative flex h-9 w-full items-center gap-2 overflow-hidden rounded-[3px] px-3 text-left ring-1 transition hover:brightness-125', t.ring, t.bg)}
     >
-      <span className={cx('absolute inset-y-0 left-0 transition-all duration-700', t.fill)} style={{ width: `${Math.min(cpu, 100)}%` }} />
+      <span className={cx('absolute inset-y-0 left-0 transition-all duration-700', t.fill)} style={{ width: `${Math.min(share ?? 0, 100)}%` }} />
       <span className={cx('relative mr-0.5 h-4 w-[3px] shrink-0', t.line)} />
       <span className="relative flex-1 truncate text-[13px] font-semibold text-white">{c.name}</span>
-      <span className={cx('mono relative w-11 text-right text-[11px] tabular-nums', cpu >= 50 ? 'text-rose-300' : 'text-ink-200')}>{c.cpu === undefined ? '–' : `${cpu.toFixed(1)}%`}</span>
+      <span className={cx('mono relative w-11 text-right text-[11px] tabular-nums', cpuToneClass(share, 'text-ink-200'))}>{shareText(share)}</span>
       <span className="mono relative w-10 text-right text-[11px] tabular-nums text-ink-100/70">{short(c.mem, 1024)}</span>
       <span className="mono relative w-10 text-right text-[11px] tabular-nums text-ink-100/70">{short(disk, 1000)}</span>
     </button>
@@ -268,7 +275,7 @@ function Attention({ issues, offline, canAct }: { issues: Container[]; offline: 
           <div className="mt-2 font-display text-2xl font-bold text-white">{first.name}</div>
           <div className="mt-0.5 text-sm text-ink-100/75">
             {first.hostName} · {first.status}
-            {first.cpu !== undefined && ` · ${first.cpu.toFixed(0)}% CPU`}
+            {first.cpu !== undefined && ` · ${shareText(hostShare(first.cpu, first.ncpu))} CPU`}
           </div>
           <div className="mt-4 flex flex-wrap gap-2">
             {canAct && (
@@ -313,7 +320,9 @@ function TopConsumers({ containers }: { containers: Container[] }) {
     .filter((c) => c.state === 'running' && (by === 'cpu' ? c.cpu !== undefined : c.mem))
     .sort(by === 'cpu' ? sortFns.cpu : sortFns.memory)
     .slice(0, 5)
-  const max = Math.max(...top.map((c) => (by === 'cpu' ? c.cpu ?? 0 : c.mem ?? 0)), by === 'cpu' ? 1 : 1)
+  // CPU as a share of each container's host, like the rest of the page.
+  const value = (c: Container) => (by === 'cpu' ? hostShare(c.cpu ?? 0, c.ncpu) ?? 0 : c.mem ?? 0)
+  const max = Math.max(...top.map(value), by === 'cpu' ? 1 : 1)
   return (
     <Card className="p-5">
       <div className="mb-3 flex items-center">
@@ -339,7 +348,7 @@ function TopConsumers({ containers }: { containers: Container[] }) {
       {top.length === 0 && <p className="py-3 text-sm text-ink-100/50">Waiting for the first samples from your agents…</p>}
       <ul className="space-y-3">
         {top.map((c) => {
-          const v = by === 'cpu' ? c.cpu ?? 0 : c.mem ?? 0
+          const v = value(c)
           return (
             <li key={c.hostId + c.id}>
               <button onClick={() => openLogs(c)} className="w-full text-left">
@@ -347,7 +356,9 @@ function TopConsumers({ containers }: { containers: Container[] }) {
                   <span className="truncate font-medium text-white">
                     {c.name} <span className="text-xs font-normal text-ink-100/50">{c.hostName}</span>
                   </span>
-                  <span className="mono shrink-0 text-xs tabular-nums text-ink-200">{by === 'cpu' ? `${v.toFixed(1)}%` : mem(v)}</span>
+                  <span className="mono shrink-0 text-xs tabular-nums text-ink-200" title={by === 'cpu' ? cpuDetail(c, c.ncpu) : undefined}>
+                    {by === 'cpu' ? `${shareText(v)} · ${coresText(c.cpu)}` : mem(v)}
+                  </span>
                 </div>
                 <div className="mt-1.5 h-1 overflow-hidden bg-white/[0.07]">
                   <div className="h-full bg-lime-400 transition-all duration-700" style={{ width: `${Math.max((v / max) * 100, 3)}%` }} />

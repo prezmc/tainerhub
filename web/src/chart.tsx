@@ -1,11 +1,12 @@
 // Trend charts: one measure per chart (no second axis), with a crosshair
 // and tooltip on hover, the period's peak in the tooltip, and a dashed line
 // for a ceiling (a memory limit or the disk's size).
-import { useId, useState, type PointerEvent } from 'react'
+import { useId, useMemo, useState, type PointerEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api, mem } from './api'
 import { bytes as size } from './storage'
-import { RANGES, capOf, freshness, hasData, linePath, nearest, peakOf, timeLabel, valueOf, yTop, type Metric, type TrendRange, type TrendSeries } from './trends'
+import { coresText } from './cpu'
+import { RANGES, asHostShare, capOf, freshness, hasData, linePath, nearest, peakOf, timeLabel, valueOf, yTop, type Metric, type TrendRange, type TrendSeries } from './trends'
 import { cx } from './ui'
 
 const W = 600 // drawing units; the SVG scales to its box
@@ -145,7 +146,7 @@ export function RangePicker({ value, onChange }: { value: TrendRange; onChange: 
  * History charts for a host (container undefined) or a container: CPU,
  * memory and storage, with the period and how fresh the data is.
  */
-export function TrendCharts({ hostId, container }: { hostId: string; container?: string }) {
+export function TrendCharts({ hostId, container, ncpu }: { hostId: string; container?: string; ncpu?: number }) {
   const [range, setRange] = useState<TrendRange>('2d')
   const path = container ? `/api/hosts/${hostId}/containers/${encodeURIComponent(container)}/trends` : `/api/hosts/${hostId}/trends`
   const q = useQuery({
@@ -153,7 +154,11 @@ export function TrendCharts({ hostId, container }: { hostId: string; container?:
     queryFn: () => api<TrendSeries>(`${path}?range=${range}`),
     refetchInterval: range === '2d' ? 60000 : 600000,
   })
-  const s = q.data
+  // A container's CPU comes as % of one core; shown as a share of its host
+  // (the host chart's scale) when the host's cores are known.
+  const shared = !!container && !!ncpu
+  const s = useMemo(() => (q.data && shared ? asHostShare(q.data, ncpu!) : q.data), [q.data, shared, ncpu])
+  const cpuFmt = shared ? (v: number) => `${pct(v)} · ${coresText((v * ncpu!))}` : pct
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -164,7 +169,7 @@ export function TrendCharts({ hostId, container }: { hostId: string; container?:
       </div>
       {s && (
         <div className="grid gap-2">
-          <TrendChart s={s} metric="cpu" title={container ? 'CPU (% of one core)' : 'CPU'} fmt={pct} percent={!container} />
+          <TrendChart s={s} metric="cpu" title={!container ? 'CPU' : shared ? `CPU (share of the host's ${ncpu} cores)` : 'CPU (% of one core)'} fmt={cpuFmt} percent={!container} />
           <TrendChart s={s} metric="mem" title={container ? 'Memory' : 'Memory in use'} fmt={(v) => mem(v)} capLabel={container ? 'limit' : 'total'} />
           <TrendChart s={s} metric="disk" title={container ? 'Storage' : 'Disk used (stacks folder)'} fmt={(v) => (container ? size(v) : mem(v))} capLabel="disk size" />
         </div>

@@ -269,3 +269,92 @@ func TestListFolderSizes(t *testing.T) {
 		t.Error("the snapshot changed")
 	}
 }
+
+// The agent mounts the whole stacks folder; counting it gave the agent the
+// size of every stack (each stack already counts its own folders), so two
+// containers showed the same figure. It's left out, for any container.
+func TestStacksFolderNotCounted(t *testing.T) {
+	dir, err := os.MkdirTemp("", "fs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "d.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /containers/json", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`[
+			{"Id":"a1","Names":["/demo-agent"],"Image":"agent:1","State":"running","Mounts":[
+				{"Type":"bind","Source":"/opt/tainerhub/stacks/"},{"Type":"bind","Source":"/var/run/docker.sock"}]},
+			{"Id":"w1","Names":["/demo-web"],"Image":"web:1","State":"running","Mounts":[
+				{"Type":"bind","Source":"/opt/tainerhub/stacks/demo/data"}]}]`))
+	})
+	srv := &http.Server{Handler: mux}
+	go srv.Serve(l)
+	t.Cleanup(func() { srv.Close() })
+
+	d := NewSocketDocker(sock)
+	d.SetStacksDir("/opt/tainerhub/stacks")
+	d.sizes.set(map[string]wire.ContainerSize{"a1": {RW: 1, At: 1}, "w1": {RW: 1, At: 1}}, time.Now())
+
+	byCtr, err := d.boundFolders(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(byCtr["a1"]) != 0 || len(byCtr["w1"]) != 1 {
+		t.Errorf("folders to measure: %v", byCtr)
+	}
+	cs, err := d.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cs {
+		switch c.Name {
+		case "demo-agent":
+			if len(c.Size.Folders) != 0 {
+				t.Errorf("the agent counts %+v", c.Size.Folders)
+			}
+		case "demo-web":
+			if len(c.Size.Folders) != 1 || c.Size.Folders[0].Path != "/opt/tainerhub/stacks/demo/data" {
+				t.Errorf("the stack's own folder: %+v", c.Size.Folders)
+			}
+		}
+	}
+
+	// Docker Desktop names the host side /host_mnt/<path>: the folder is
+	// still found by where the agent mounts it.
+	mux2 := http.NewServeMux()
+	mux2.HandleFunc("GET /containers/json", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`[
+			{"Id":"a1","Names":["/demo-agent"],"Image":"agent:1","State":"running","Mounts":[
+				{"Type":"bind","Source":"/host_mnt/opt/tainerhub/stacks","Destination":"/opt/tainerhub/stacks"}]},
+			{"Id":"x1","Names":["/demo-files"],"Image":"files:1","State":"running","Mounts":[
+				{"Type":"bind","Source":"/host_mnt/opt/tainerhub/stacks","Destination":"/srv"},
+				{"Type":"bind","Source":"/host_mnt/opt/tainerhub/stacks/demo/data","Destination":"/data"}]}]`))
+	})
+	sock2 := filepath.Join(dir, "d2.sock")
+	l2, err := net.Listen("unix", sock2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv2 := &http.Server{Handler: mux2}
+	go srv2.Serve(l2)
+	t.Cleanup(func() { srv2.Close() })
+	d2 := NewSocketDocker(sock2)
+	d2.SetStacksDir("/opt/tainerhub/stacks")
+	byCtr, err = d2.boundFolders(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(byCtr["a1"]) != 0 || len(byCtr["x1"]) != 1 || byCtr["x1"][0] != "/host_mnt/opt/tainerhub/stacks/demo/data" {
+		t.Errorf("Docker Desktop names: %v", byCtr)
+	}
+
+	// Without a stacks folder set (tests, older setups), nothing changes.
+	if !NewSocketDocker(sock).measurableFolder("/opt/tainerhub/stacks") {
+		t.Error("no stacks folder set, yet it's left out")
+	}
+}

@@ -17,7 +17,7 @@ Live updates don't move the page while you use it. Numbers change in place, but 
 The Overview shows your whole fleet at a glance.
 
 - **Counters**: hosts connected (for example `2/2`), running and stopped containers, and **Alerts** (unhealthy containers plus offline hosts).
-- **Fleet map**: one block per host, with a bar per container showing its CPU and memory. Sort by **CPU**, **Memory**, **Storage**, **Name** or **Status**. Sorting by **Storage** shows each container's disk use in place of its memory. Click a host's name to see its containers, or a container to open its [details](#details-panel).
+- **Fleet map**: one block per host, with a bar per container showing its CPU and memory. CPU is the container's [share of the host](#how-container-cpu-is-shown), so it adds up to the host's own figure. Sort by **CPU**, **Memory**, **Storage**, **Name** or **Status**. Sorting by **Storage** shows each container's disk use in place of its memory. Click a host's name to see its containers, or a container to open its [details](#details-panel).
 - **Needs attention**: unhealthy containers and offline hosts, with **Restart** (operators) and **View logs** for the first one. When nothing is wrong it says so.
 - **Top consumers**: the containers using the most CPU or memory right now. Switch between **By CPU** and **By memory**.
 - **Live activity**: containers starting, stopping and changing health, hosts connecting or going offline, and actions people take, as they happen. **Audit log** links to the full record (admins).
@@ -42,8 +42,12 @@ Every container on every host in one list.
 | **Image** | The image, with an **update** badge when a newer one is available. |
 | **Ports** | Published ports as links to `http://<host address>:<port>`. A container in another container's network shows **via** *that container*. |
 | **Status** | Running, stopped, unhealthy and so on, with the uptime. |
-| **CPU**, **Memory** | Live use. |
-| **Disk** | The container's [storage](#details-panel). Hover for the breakdown. Containers not measured yet show **–** and sort last. |
+| **CPU**, **Memory** | Live use. CPU is the container's [share of the host](#how-container-cpu-is-shown); hover it for the cores it keeps busy. An idle container shows **0%**; **–** means no figure yet. |
+| **Disk** | The container's [storage](#details-panel): what it wrote, plus the volumes and host folders it mounts (not its image). Hover for the breakdown. Containers not measured yet show **–** and sort last. |
+
+### How container CPU is shown
+
+A container's CPU is shown as its share of the whole host, the same scale as the host's own CPU: on a 12-core server, a container keeping one core busy shows **8.3%**, and the containers' figures add up to roughly the host's. The cores it keeps busy show alongside, in the tooltip and in the details panel (**8.3%**, **1.00 core of 12**). `docker stats` counts the other way (100% is one core, so the same container shows 100%, and a busier one can pass 100%); the [API](api.md) sends that figure. A figure turns amber from 50% of the host and red from 80%.
 
 ### Container actions
 
@@ -107,7 +111,7 @@ Click a container's name, or **More actions → Details**. The top of the panel 
 - **Each volume**, by name (unnamed ones by their short ID), biggest first, with the folder where Docker keeps its files on the host (`/var/lib/docker/volumes/<name>/_data` by default). A network share volume says **network share** and isn't counted.
 - **Each host folder** it bind-mounts (`-v /opt/app:/data`), biggest first, with when it was last measured. Only this host's own disk counts: a folder on a network share shows **network share (cifs)** and isn't measured, and a share or disk mounted inside a folder is named under it and left out. System paths such as the Docker socket and `/etc/localtime` aren't listed.
 
-A volume or folder used by several containers counts for each. Measuring reads file sizes, never contents. The agent measures the writable layer and volumes a minute after it connects and then every half hour, and host folders every 6 hours, using a short-lived helper container at the lowest CPU priority. A folder that takes over 2 minutes shows **at least** what was counted. Operators can click **Measure now** to measure the folders straight away. **Not measured yet** means the first measurement hasn't run; if it stays, update the host's agent on the Hosts page.
+A volume or folder used by several containers counts for each. TainerHub's stacks folder (`/opt/tainerhub/stacks`), which the agent mounts to run stacks, isn't counted for any container: it holds the stacks' own files, which their containers already count, and counting it gave the agent the size of every stack. Measuring reads file sizes, never contents. The agent measures the writable layer and volumes a minute after it connects and then every half hour, and host folders every 6 hours, using a short-lived helper container at the lowest CPU priority. A folder that takes over 2 minutes shows **at least** what was counted. Operators can click **Measure now** to measure the folders straight away. **Not measured yet** means the first measurement hasn't run; if it stays, update the host's agent on the Hosts page.
 
 Below that, the panel shows:
 
@@ -734,7 +738,7 @@ Agents sample stats every 10 seconds while someone has TainerHub open, and once 
 TainerHub keeps a history of each host's and container's use and draws it as charts: on each host card (**History**) and in a container's [details panel](#details-panel).
 
 - **Hosts**: CPU (share of all cores), memory in use, and space used on the disk with the stacks folder. A dashed line marks the disk's size.
-- **Containers**: CPU (% of one core, like `docker stats`), memory, and storage (what it wrote, its volumes and folders). A dashed line marks a memory limit when the container is close to it.
+- **Containers**: CPU (share of the host's cores, as [elsewhere](#how-container-cpu-is-shown); the tooltip adds the cores busy), memory, and storage (what it wrote, its volumes and folders). A dashed line marks a memory limit when the container is close to it.
 
 Pick **2 days** (a point every 5 minutes), **30 days** (hourly) or **1 year** (daily). Hover or tap a chart for the value at that time and, for longer periods, the peak. The line above the charts says how fresh the data is, for example **up to date** or **updated 40 min ago**. A gap in a line means the host was offline or the container didn't exist.
 

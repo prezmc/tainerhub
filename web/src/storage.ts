@@ -60,6 +60,10 @@ export function byStorage(a: { name: string; size?: ContainerSize }, b: { name: 
   return (storageOf(b) ?? -1) - (storageOf(a) ?? -1) || a.name.localeCompare(b.name)
 }
 
+/** What a container's disk figure adds up, for column headers. */
+export const DISK_TIP =
+  "Disk: what the container wrote itself, plus the volumes and host folders it mounts (not its image, which containers share). A volume or folder that several containers mount counts for each. TainerHub's stacks folder, which the agent mounts, isn't counted for it: its files belong to the stacks."
+
 /** Disk sizes in decimal units, like `docker system df`: 0 B, 12 KB, 40 MB, 1.2 GB. */
 /**
  * Compact size for tight columns: "649M", "1.8G", "12G". base is 1024 for

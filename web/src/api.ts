@@ -182,7 +182,9 @@ export interface Container {
   hostName: string
   /** A newer image is available for this container's tag. */
   update?: boolean
-  cpu?: number // % of one core
+  cpu?: number // % of one core, as `docker stats` shows it (see cpu.ts for the UI's scale)
+  /** Filled in by useFleet, not the API: the host's cores, to show cpu as a share of the host. */
+  ncpu?: number
   mem?: number // bytes
   mem_limit?: number
   /** Disk use as of the agent's last measurement (every half hour); missing from older agents. */

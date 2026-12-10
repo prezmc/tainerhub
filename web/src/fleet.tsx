@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, can, errorText, pullErrorText, type Activity, type Container, type DetailResponse, type Host, type Me, type VolumeRes } from './api'
@@ -8,6 +8,7 @@ import { hubAdmin } from './hostscope'
 import { useNavigate } from '@tanstack/react-router'
 import { networkUsers, sharedNetConsequence } from './sharednet'
 import { byStorage } from './storage'
+import { coreCpu, hostShare } from './cpu'
 import type { Incident } from './alerts'
 import { idle, steadySort } from './steady'
 import { recreateDone, recreateNotes, type RecreateNotes, type RecreateResult } from './recreate'
@@ -62,8 +63,14 @@ export function useFleet() {
   const activity = useQuery<Activity[]>({ queryKey: ['activity'], queryFn: () => Promise.resolve([]), staleTime: Infinity })
   // An error only matters while there's nothing to show: stale data beats an error.
   const error = (!containers.data && containers.error) || (!hosts.data && hosts.error) || null
+  // Each container carries its host's cores, so its CPU can be shown (and
+  // sorted) as a share of the host, the host's own scale (see cpu.ts).
+  const withCores = useMemo(() => {
+    const ncpu = new Map((hosts.data ?? []).map((h) => [h.id, h.hello?.ncpu]))
+    return (containers.data ?? []).map((c) => ({ ...c, ncpu: ncpu.get(c.hostId) }))
+  }, [containers.data, hosts.data])
   return {
-    containers: containers.data ?? [],
+    containers: withCores,
     hosts: hosts.data ?? [],
     activity: activity.data ?? [],
     loading: (containers.isPending || hosts.isPending) && !error,
@@ -385,7 +392,8 @@ export function useSteadySort(list: Container[], cmp: (a: Container, b: Containe
 }
 
 export const sortFns = {
-  cpu: (a: Container, b: Container) => (b.cpu ?? -1) - (a.cpu ?? -1) || a.name.localeCompare(b.name),
+  // By share of the host, as shown; unmeasured last.
+  cpu: (a: Container, b: Container) => (hostShare(coreCpu(b), b.ncpu) ?? -1) - (hostShare(coreCpu(a), a.ncpu) ?? -1) || a.name.localeCompare(b.name),
   memory: (a: Container, b: Container) => (b.mem ?? -1) - (a.mem ?? -1) || a.name.localeCompare(b.name),
   name: (a: Container, b: Container) => a.name.localeCompare(b.name),
   status: (a: Container, b: Container) => rank(a) - rank(b) || a.name.localeCompare(b.name),
