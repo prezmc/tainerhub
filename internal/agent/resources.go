@@ -524,22 +524,57 @@ func isAnonymousVolume(name string) bool {
 	return true
 }
 
+// agentSecurity is the part of the agent's own container settings that
+// decides whether Docker can start it with a bind mount: a read-only root
+// (the mount point has to be made before the root goes read-only),
+// capabilities, security options (AppArmor, SELinux labels, seccomp) and
+// the user. mountCheck copies them so the throwaway container faces what
+// the recreated agent will.
+type agentSecurity struct {
+	ReadonlyRootfs bool
+	CapDrop        []string
+	CapAdd         []string
+	SecurityOpt    []string
+	User           string // from Config, not HostConfig
+}
+
 // mountCheck starts a throwaway container from image (an ID) with the read-only
-// bind spec, and returns Docker's error if it can't start. Docker checks
-// mounts when it starts a container, so this is the same check the
-// recreated agent would face, without the agent going down.
-func (d *SocketDocker) mountCheck(ctx context.Context, image, spec string) error {
+// bind spec and the agent's own security settings, and returns Docker's
+// error if it can't start. Docker checks mounts when it starts a container,
+// so this is the same check the recreated agent would face, without the
+// agent going down.
+func (d *SocketDocker) mountCheck(ctx context.Context, image string, sec agentSecurity, spec string) error {
 	name := fmt.Sprintf("tainerhub-mountcheck-%d", time.Now().UnixNano())
-	resp, err := d.doBody(ctx, http.MethodPost, "/containers/create", url.Values{"name": {name}}, map[string]any{
+	secOpt := append([]string{}, sec.SecurityOpt...)
+	nnp := false
+	for _, o := range secOpt {
+		nnp = nnp || strings.HasPrefix(o, "no-new-privileges")
+	}
+	if !nnp {
+		secOpt = append(secOpt, "no-new-privileges:true")
+	}
+	host := map[string]any{
+		"Binds":          []string{spec},
+		"NetworkMode":    "none",
+		"ReadonlyRootfs": sec.ReadonlyRootfs,
+		"SecurityOpt":    secOpt,
+	}
+	if len(sec.CapDrop) > 0 {
+		host["CapDrop"] = sec.CapDrop
+	}
+	if len(sec.CapAdd) > 0 {
+		host["CapAdd"] = sec.CapAdd
+	}
+	create := map[string]any{
 		"Image":      image,
 		"Entrypoint": []string{"/tainerhub-agent", "compose-helper"}, // exits at once (usage)
 		"Labels":     map[string]string{"tainerhub.mountcheck": "1"},
-		"HostConfig": map[string]any{
-			"Binds":       []string{spec},
-			"NetworkMode": "none",
-			"SecurityOpt": []string{"no-new-privileges:true"},
-		},
-	})
+		"HostConfig": host,
+	}
+	if sec.User != "" {
+		create["User"] = sec.User
+	}
+	resp, err := d.doBody(ctx, http.MethodPost, "/containers/create", url.Values{"name": {name}}, create)
 	if err != nil {
 		return err
 	}
@@ -592,6 +627,11 @@ func (d *SocketDocker) selfUpdate(ctx context.Context, mount string, auths []wir
 		Image  string // the image ID this agent runs
 		Config struct {
 			Labels map[string]string
+			User   string
+		}
+		HostConfig struct {
+			ReadonlyRootfs               bool
+			CapDrop, CapAdd, SecurityOpt []string
 		}
 		Mounts []struct{ Source, Destination string }
 	}
@@ -631,7 +671,14 @@ func (d *SocketDocker) selfUpdate(ctx context.Context, mount string, auths []wir
 		// Some Dockers can't mount it (an agent recreated with it would
 		// never start, and the host would drop off TainerHub): try it on a
 		// throwaway container first.
-		if err := d.mountCheck(ctx, image, m.spec); err != nil {
+		sec := agentSecurity{
+			ReadonlyRootfs: insp.HostConfig.ReadonlyRootfs,
+			CapDrop:        insp.HostConfig.CapDrop,
+			CapAdd:         insp.HostConfig.CapAdd,
+			SecurityOpt:    insp.HostConfig.SecurityOpt,
+			User:           insp.Config.User,
+		}
+		if err := d.mountCheck(ctx, image, sec, m.spec); err != nil {
 			if addMount {
 				return res, fmt.Errorf("this server's Docker can't give the agent %s, so nothing was changed: %w", strings.SplitN(m.spec, ":", 2)[0], err)
 			}

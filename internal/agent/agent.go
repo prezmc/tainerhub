@@ -145,6 +145,11 @@ func (a *Agent) path(name string) string { return filepath.Join(a.cfg.DataDir, n
 // Run enrolls if needed, then connects and reconnects until ctx ends.
 func (a *Agent) Run(ctx context.Context) error {
 	a.root = ctx
+	// The health check reads "connected" from the data volume, which
+	// outlives this container: clear the last run's mark so the check
+	// passes only once this run has heard from the hub. (The updater relies
+	// on that to tell a recreated agent that runs but can't reconnect.)
+	_ = os.Remove(a.path(HealthFile))
 	// Put stacks back in depends_on order if Docker just started them all at once.
 	go a.runStartOrder(ctx, time.Now())
 	creds, err := a.loadCreds()

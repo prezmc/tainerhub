@@ -100,8 +100,11 @@ func TestComposeHelperArgs(t *testing.T) {
 		nil,
 		{"--override", "/x", "--service", "a"},
 		{"--override", "/x", "--service", "a", "up"},
-		{"--override", "/x", "--service", "a", "--mount", "net", "up"},
+		{"--override", "/x", "--service", "a", "--try-mount", "net", "--project", "p", "up"},
+		// The old --mount KEY (write the override, run compose without it) is gone.
+		{"--override", "/x", "--service", "a", "--mount", "net", "--", "up"},
 		{"--override", "/x", "--service", "a", "--mount", "net", "--try-mount", "net", "--project", "p", "--", "up"},
+		{"--override", "/x", "--service", "a", "--", "up"},                       // no --try-mount
 		{"--override", "/x", "--service", "a", "--try-mount", "net", "--", "up"}, // no --project
 		{"--override", "/x", "--service", "a", "--project", "p", "--", "up"},     // --project without --try-mount
 		{"--override", "/x", "--override", "/y", "--service", "a", "--", "up"},
@@ -111,11 +114,15 @@ func TestComposeHelperArgs(t *testing.T) {
 			t.Errorf("%q: %v", args, err)
 		}
 	}
-	// A valid command line gets as far as writing the file (and would then
-	// run compose, which isn't here): an unknown mount stops it first.
+	// A valid command line with an unknown mount runs the plain update
+	// without writing anything (the update never fails over the mount).
 	path := filepath.Join(t.TempDir(), "compose.override.yml")
-	if err := ComposeHelper([]string{"--override", path, "--service", "a", "--mount", "disk", "--", "up"}); err == nil || err.Error() != "unknown mount" {
-		t.Fatalf("unknown mount: %v", err)
+	f := fakeHelper{path: path}
+	if err := composeHelper([]string{"--override", path, "--service", "agent", "--try-mount", "disk", "--project", "tainerhub-agent", "--", "up"}, f.env()); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(f.execed, " ") != "up" || len(f.ran) != 0 || !strings.Contains(f.log.String(), "unknown mount") {
+		t.Fatalf("exec %q, ran %q, log %q", f.execed, f.ran, f.log.String())
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("wrote an override for an unknown mount")
