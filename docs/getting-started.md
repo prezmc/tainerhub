@@ -218,7 +218,7 @@ Each green build of TainerHub's `main` branch publishes new images. The hub asks
 - **Update everything** updates the other servers first and the hub's own server last.
 - A server is listed even when TainerHub is the latest version if one of its TainerHub containers has a newer image, such as the hub's database (`postgres:17-alpine`). **Update** then recreates just those, keeping their volumes and settings; TainerHub pauses for a few seconds while its database restarts.
 
-Only TainerHub's own containers are recreated. Your other containers aren't touched. When the hub's server is updated, the hub restarts, and the page reconnects and reloads by itself, usually within a minute or two.
+Only TainerHub's own containers are recreated. Your other containers aren't touched. When the hub's server is updated, the hub restarts, and the page reconnects and reloads by itself, usually within a minute or two. Other open pages, such as the app on your phone, load the new version when you next open them (see [Picking up a new version](features.md#picking-up-a-new-version)).
 
 How it works: the agent on each server starts a short-lived helper container. The helper runs `docker compose up -d --pull always` for the compose project the agent belongs to, then removes itself. On the hub's server that project is `~/tainerhub`, so the hub and its database are updated too.
 

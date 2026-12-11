@@ -1100,6 +1100,15 @@ TainerHub can go on your home screen and open in its own window, without the bro
 
 The app opens at the Overview with the TainerHub icon, and keeps you signed in as the browser does. It's the same web UI the hub serves, so it updates with the hub and needs nothing installed on your servers. It needs the hub to be reachable: it doesn't work offline and doesn't keep copies of your data on the device.
 
+#### Picking up a new version
+
+Pages that are already open, such as the app on your phone or a browser tab left open, notice when the hub has been updated and load the new version:
+
+- **When you come back to it** (open the app again, switch back to the tab), it reloads straight away, on the same page.
+- **While you're looking at it**, or **when reloading could lose something** (unsaved stack edits, the New container or New stack form, a field you're typing in), it doesn't reload by itself. A banner says **TainerHub was updated** with a **Reload** button.
+
+It checks when the page comes back and every 5 minutes while it's open, by asking the hub for its start page (a couple of kilobytes). If a reload still gets the old version (a cache in the way), it shows the banner rather than reloading again.
+
 ### Tablets and foldables
 
 On a touch screen at least 768 pixels wide (an iPad or other tablet, or a foldable such as iPhone Duo opened up), the screen splits in two. The page stays on the left and a container's details open on the right instead of covering the page, so you can go down the list and see each one beside it. The list switches to cards when its side is too narrow for the full table.

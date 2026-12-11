@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { getRouteApi, Link, useBlocker, useNavigate } from '@tanstack/react-router'
+import { useUnsavedWork } from '../newversionui'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDownToLine, ArrowLeft, Download, FileCode, FilePlus, FileText, Hammer, Lock, Pencil, Play, RefreshCw, RotateCw, Save, ScrollText, ShieldCheck, Square, Terminal, Trash2, Undo2 } from 'lucide-react'
 import { api, ApiError, can, errorText, stackProblem, timeAgo, type StackAction, type StackDetail, type StackFile, type StackSaveResult, type StackSummary } from '../api'
@@ -58,6 +59,7 @@ const leaveWithoutPrompt = () => {
 /** Asks before leaving the page (in-app or closing the tab) with unsaved edits. */
 function useUnsavedWarning(dirty: boolean) {
   const confirm = useConfirm()
+  useUnsavedWork(dirty) // a new TainerHub version mustn't reload the page under these edits
   useBlocker({
     disabled: !dirty,
     enableBeforeUnload: () => dirty && !leavingOnPurpose,

@@ -10,6 +10,7 @@ import { hubAdmin } from '../hostscope'
 import { DetailsContext, LiveContext, LogsContext, PaletteContext, TerminalContext } from '../fleet'
 import { Kbd, Menu, cx, useToast } from '../ui'
 import { ReauthPrompt } from '../reauth'
+import { NewVersionBanner } from '../newversionui'
 import { CommandPalette } from './CommandPalette'
 import { Logo } from './Logo'
 import { LogsPanel } from './LogsPanel'
@@ -293,6 +294,7 @@ export function AppLayout() {
               </div>
             </header>
 
+            <NewVersionBanner />
             {me.data.passkeysEnabled && me.data.passkeys.length === 0 && (
               <div className="flex items-center justify-center gap-2 bg-amber-500/15 px-4 py-2 text-center text-sm text-amber-100">
                 <TriangleAlert className="size-4" />
