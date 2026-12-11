@@ -214,8 +214,21 @@ type fleetPayload struct {
 	Alerts     []store.Incident    `json:"alerts"` // open incidents (see alerts.go)
 }
 
-// scopedFleetFrame is the fleet message for a user limited to some hosts:
-// only those hosts, their containers and their activity.
+// userFleetFrame is the fleet message for u: the shared frame, or, when u
+// may not see all of it, one made for u (see scopedFleetFrame).
+func userFleetFrame(u store.User, frame []byte, data any) []byte {
+	if u.Scoped {
+		return scopedFleetFrame(u, data)
+	}
+	if p, ok := data.(fleetPayload); ok && len(visibleIncidents(u, p.Alerts)) < len(p.Alerts) {
+		return scopedFleetFrame(u, data)
+	}
+	return frame
+}
+
+// scopedFleetFrame is the fleet message for a user limited to some hosts,
+// or one who isn't an admin: only those hosts, their containers, their
+// activity and the alerts the user may see.
 func scopedFleetFrame(u store.User, data any) []byte {
 	p, ok := data.(fleetPayload)
 	if !ok {
@@ -224,7 +237,7 @@ func scopedFleetFrame(u store.User, data any) []byte {
 	p.Hosts = visible(u, p.Hosts, func(h hostView) string { return h.ID })
 	p.Containers = visible(u, p.Containers, func(c containerView) string { return c.HostID })
 	p.Activity = visible(u, p.Activity, func(a registry.Activity) string { return a.HostID })
-	p.Alerts = visible(u, p.Alerts, func(i store.Incident) string { return i.HostID })
+	p.Alerts = visibleIncidents(u, p.Alerts)
 	b, err := json.Marshal(p)
 	if err != nil {
 		return nil

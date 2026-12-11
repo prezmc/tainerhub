@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -568,6 +569,11 @@ func (m *Monitor) Activity(ctx context.Context, rule, hostID, host, target, titl
 
 // SignInFailed counts a failed sign-in. When as many as the rule's number
 // fail within SignInWindow, a notice goes out, at most once per window.
+//
+// who is the account tried, or "" when the name isn't an account: anyone
+// can type anything there (a password by mistake, or markdown that would
+// show as a link in a chat channel), so only account names are told, and
+// only ones made of safe characters.
 func (m *Monitor) SignInFailed(ctx context.Context, who string) {
 	now := m.clock()
 	m.mu.Lock()
@@ -576,6 +582,9 @@ func (m *Monitor) SignInFailed(ctx context.Context, who string) {
 	r := m.rulesLocked(ctx)
 	if !r.SignInFailures.On {
 		return
+	}
+	if !safeName.MatchString(who) {
+		who = ""
 	}
 	keep := m.signIns[:0]
 	for _, f := range m.signIns {
@@ -590,18 +599,33 @@ func (m *Monitor) SignInFailed(ctx context.Context, who string) {
 	m.signInTold = now
 	names := map[string]bool{}
 	var list []string
+	unknown := 0
 	for _, f := range m.signIns {
-		if f.who != "" && !names[f.who] && len(list) < 5 {
+		switch {
+		case f.who == "":
+			unknown++
+		case !names[f.who] && len(list) < 5:
 			names[f.who] = true
 			list = append(list, f.who)
 		}
 	}
 	detail := "Someone may be guessing passwords."
+	switch unknown {
+	case 0:
+	case 1:
+		detail = "1 try used a name that isn't an account here. " + detail
+	default:
+		detail = strconv.Itoa(unknown) + " tries used names that aren't accounts here. " + detail
+	}
 	if len(list) > 0 {
-		detail = "Usernames tried: " + strings.Join(list, ", ") + ". " + detail
+		detail = "Accounts tried: " + strings.Join(list, ", ") + ". " + detail
 	}
 	m.notice(ctx, finding{rule: "signInFailures", title: strconv.Itoa(len(m.signIns)) + " failed sign-ins in the last 10 minutes", detail: detail}, now)
 }
+
+// safeName is what an account name told in a sign-in notice may hold
+// (usernames are 2-32 letters, digits, dots, dashes and underscores).
+var safeName = regexp.MustCompile(`^[A-Za-z0-9._@-]{1,64}$`)
 
 // MoveDismissed closes a move's alert when its note is dismissed.
 func (m *Monitor) MoveDismissed(ctx context.Context, hostID, name, by string) {

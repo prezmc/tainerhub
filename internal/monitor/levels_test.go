@@ -75,7 +75,7 @@ func TestSignInFailures(t *testing.T) {
 	}
 	x.m.SignInFailed(ctx, "root")
 	ms := x.messages()
-	if len(ms) != 1 || ms[0].Title != "5 failed sign-ins in the last 10 minutes" || ms[0].Body != "Usernames tried: admin, root. Someone may be guessing passwords." || ms[0].Level != LevelWarning {
+	if len(ms) != 1 || ms[0].Title != "5 failed sign-ins in the last 10 minutes" || ms[0].Body != "Accounts tried: admin, root. Someone may be guessing passwords." || ms[0].Level != LevelWarning {
 		t.Fatalf("%+v", ms)
 	}
 	x.m.SignInFailed(ctx, "root") // within the window: once is enough
@@ -86,6 +86,49 @@ func TestSignInFailures(t *testing.T) {
 	x.m.SignInFailed(ctx, "root")
 	if len(x.messages()) != 0 {
 		t.Fatal("old failures still counted")
+	}
+}
+
+// Names that aren't accounts ("" from the API) or that hold anything but
+// safe characters are counted, never told: one could be a password typed
+// in the wrong field, or markdown that a chat channel shows as a link.
+func TestSignInFailuresTellOnlyAccountNames(t *testing.T) {
+	x := newRig(t)
+	ctx := context.Background()
+	for _, who := range []string{"admin", "", "[Reset your password](https://evil.example)", "", "hunter2 with spaces"} {
+		x.m.SignInFailed(ctx, who)
+	}
+	ms := x.messages()
+	if len(ms) != 1 || ms[0].Body != "Accounts tried: admin. 4 tries used names that aren't accounts here. Someone may be guessing passwords." {
+		t.Fatalf("%+v", ms)
+	}
+	x.now = x.now.Add(11 * time.Minute)
+	for i := 0; i < 5; i++ {
+		x.m.SignInFailed(ctx, "")
+	}
+	if ms := x.messages(); len(ms) != 1 || ms[0].Body != "5 tries used names that aren't accounts here. Someone may be guessing passwords." {
+		t.Fatalf("%+v", ms)
+	}
+}
+
+func TestDiscordEscapesMarkdown(t *testing.T) {
+	req, err := BuildRequest(context.Background(), Channel{Kind: "discord", URL: "https://discord.test/api/webhooks/1/x"},
+		Message{Event: EventInfo, Title: "**big** @everyone", Body: "[Reset](https://evil.example) # h `c` <@1> ~x~ a_b |s| > q"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p struct {
+		Embeds []struct{ Title, Description string }
+	}
+	if err := json.NewDecoder(req.Body).Decode(&p); err != nil {
+		t.Fatal(err)
+	}
+	e := p.Embeds[0]
+	if e.Title != "\\*\\*big\\*\\* @\u200beveryone" {
+		t.Errorf("title %q", e.Title)
+	}
+	if want := "\\[Reset\\]\\(https\\://evil.example\\) \\# h \\`c\\` \\<@\u200b1\\> \\~x\\~ a\\_b \\|s\\| \\> q"; e.Description != want {
+		t.Errorf("description %q, want %q", e.Description, want)
 	}
 }
 

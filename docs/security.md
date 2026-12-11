@@ -61,7 +61,7 @@ Moving a stack copies its volumes and its folder from one agent to another. Movi
 
 - Each copy has a random ID that only the two hosts it was set up for can use, once each.
 - Both agents report the size and SHA-256 of what they sent and received. The copy fails if they differ. It also stops after 2 minutes without data, or if it grows past what was measured.
-- The receiving agent never overwrites an existing volume, or a stack folder or host folder with files in it. It refuses archives with paths outside the data, hard links out of it, device files or sparse files.
+- The receiving agent never overwrites an existing volume, or a stack folder or host folder with files in it. It refuses archives with paths outside the data, hard links out of it, device files or sparse files. In a stack folder or host folder it also refuses symlinks that lead out of the folder (absolute, or out through `..`, alone or through other links in the archive), because Docker follows them when a compose file binds a path inside the folder: a compromised sending host could otherwise point `./data` at `/` on the new host. Such a move fails and the copy is removed; replace the link with the data, or a link inside the folder, and move again. Volumes keep their links, since containers resolve those inside their own root.
 - Folders on a network share are never copied, and never written into.
 - The agent itself has no capabilities, so the data is read and written through short-lived helper containers made from the agent's own image, without network. Helpers that copy host folders or delete an old copy keep Docker's default capabilities, so they can read and delete files that belong to other users.
 
@@ -239,6 +239,8 @@ To stop TainerHub on purpose, use `docker compose` on the server.
 Admins can read the audit log under **Audit**. It records sign-ins (and failed ones), account changes, API tokens created and revoked, every container and stack action, terminal sessions with the command used, host changes, agent enrollments and certificate renewals, updates, user management, and HTTPS changes. Each entry has the time, user, action, target and client IP. Actions taken with an API token also name the token.
 
 Failed sign-ins that hit the rate limit aren't logged, so an attacker can't flood the log.
+
+The audit log keeps the username a failed sign-in typed, which may be a password typed in the wrong box. That stays in the audit log, which only admins read. The **Failed sign-ins** alert, which goes to chat services, names only accounts that exist (as the account is spelled) and just counts the other names, so neither a mistyped password nor text crafted by a stranger reaches an alert channel. Notices about sign-ins, users, security changes and settings show only to admins with every host, not to viewers, operators or power users. Discord alerts escape markdown, and Slack alerts escape its link syntax, so text from a container or stack name can't become a link or a mention.
 
 Entries older than 365 days are deleted. Set `TAINERHUB_AUDIT_RETENTION_DAYS` on the hub to keep them longer or shorter (`0` keeps them forever).
 
