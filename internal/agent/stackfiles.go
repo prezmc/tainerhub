@@ -257,7 +257,7 @@ func checkPlacement(dir string, files []wire.StackFile) error {
 			}
 		}
 	}
-	for _, f := range []string{composeFile, envFile, manifestFile} {
+	for _, f := range []string{composeFile, envFile, manifestFile, builtFile} {
 		if err := checkTarget(dir, f); err != nil {
 			return err
 		}
@@ -278,7 +278,9 @@ func swapFiles(staging, dir string, files []wire.StackFile, old []string) error 
 	if err := os.Mkdir(keep, 0o700); err != nil {
 		return err
 	}
-	placed := []string{composeFile, envFile, manifestFile}
+	// builtFile is placed by the deploy if it needs one (writeBuiltNames):
+	// the last deploy's goes, like an extra file the stack no longer has.
+	placed := []string{composeFile, envFile, manifestFile, builtFile}
 	isNew := map[string]bool{}
 	for _, f := range files {
 		placed = append(placed, f.Path)
@@ -373,7 +375,7 @@ func restorePrevious(dir string) error {
 		return errSymlink{previousDir} // never made by the agent
 	}
 	ours := func(rel string) bool {
-		return rel == composeFile || rel == envFile || rel == manifestFile || wire.ValidStackFilePath(rel) == nil
+		return rel == composeFile || rel == envFile || rel == manifestFile || rel == builtFile || wire.ValidStackFilePath(rel) == nil
 	}
 	var errs []error
 	b, _ := os.ReadFile(filepath.Join(keep, placedList))

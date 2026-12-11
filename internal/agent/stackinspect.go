@@ -38,7 +38,11 @@ func (r *StackRunner) Inspect(ctx context.Context, name string) (wire.StackInspe
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	var stdout, stderr bytes.Buffer
-	args := []string{"--project-name", name, "--file", filepath.Join(dir, composeFile), "--project-directory", dir}
+	args := []string{"--project-name", name, "--file", filepath.Join(dir, composeFile)}
+	if fileExists(filepath.Join(dir, builtFile)) {
+		args = append(args, "--file", filepath.Join(dir, builtFile))
+	}
+	args = append(args, "--project-directory", dir)
 	if fileExists(filepath.Join(dir, envFile)) {
 		args = append(args, "--env-file", filepath.Join(dir, envFile))
 	}
@@ -68,7 +72,7 @@ func scanStackDir(dir string) (files int, size int64, partial bool) {
 	}
 	for _, e := range ents {
 		n := e.Name()
-		if n == composeFile || n == envFile || n == stagingDir || n == previousDir || n == manifestFile || strings.HasPrefix(n, incomingPrefix) {
+		if n == composeFile || n == envFile || n == stagingDir || n == previousDir || n == builtFile || n == manifestFile || strings.HasPrefix(n, incomingPrefix) {
 			continue
 		}
 		files++

@@ -25,12 +25,14 @@ func (cr composeRunner) checkRestricted(ctx context.Context, c wire.StackCommand
 		return errors.New("this agent can't check a power user's stack")
 	}
 	fmt.Fprintln(out, "Checking what a power user's stack may do…")
+	args := []string{"--project-name", c.Name, "--file", filepath.Join(dir, composeFile)}
+	if fileExists(filepath.Join(dir, builtFile)) {
+		args = append(args, "--file", filepath.Join(dir, builtFile)) // as `up` reads it
+	}
+	args = append(args, "--project-directory", dir, "--env-file", filepath.Join(dir, envFile),
+		"config", "--format", "json", "--no-env-resolution")
 	var resolved bytes.Buffer
-	if err := cr.runSplit(ctx, &resolved, out, "--project-name", c.Name,
-		"--file", filepath.Join(dir, composeFile),
-		"--project-directory", dir,
-		"--env-file", filepath.Join(dir, envFile),
-		"config", "--format", "json", "--no-env-resolution"); err != nil {
+	if err := cr.runSplit(ctx, &resolved, out, args...); err != nil {
 		return fmt.Errorf("compose file is not valid: %w", err)
 	}
 	files := make([]string, 0, len(c.Files))

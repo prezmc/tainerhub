@@ -27,6 +27,9 @@ const (
 	composeFile = "compose.yaml"
 	envFile     = ".env"
 	stagingDir  = ".tainerhub-staging"
+	// builtFile names the images a power user's stack builds (see
+	// writeBuiltNames). Every compose command for the stack reads it.
+	builtFile = ".tainerhub-built.yaml"
 )
 
 // StackRunner runs `docker compose` for stacks kept under Dir.
@@ -236,7 +239,7 @@ func (r *StackRunner) Run(ctx context.Context, c wire.StackCommand, out io.Write
 				return err
 			}
 		}
-		for _, f := range []string{composeFile, envFile, wire.StackRollbackFile} {
+		for _, f := range []string{composeFile, envFile, wire.StackRollbackFile, builtFile} {
 			if err := os.Remove(filepath.Join(dir, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
@@ -355,6 +358,9 @@ func (cr composeRunner) writeFiles(ctx context.Context, c wire.StackCommand, dir
 	}
 	build = composeBuilds(resolved.Bytes())
 	if c.Restricted {
+		if err := writeBuiltNames(dir, c.Name, resolved.Bytes()); err != nil {
+			return false, fmt.Errorf("couldn't name the stack's built images: %w", err)
+		}
 		if err := cr.checkRestricted(ctx, c, dir, out); err != nil {
 			return false, err
 		}
@@ -369,6 +375,59 @@ func (cr composeRunner) writeFiles(ctx context.Context, c wire.StackCommand, dir
 	keepSwap(dir, old)
 	removeStale(dir, old, c.Files, out) // reports old files it couldn't take out
 	return build, nil
+}
+
+// writeBuiltNames gives each service of a power user's stack that builds
+// its image without naming it (image:) a name in the stack's own space,
+// tainerhub.local/<stack>/<service>, in builtFile. Compose would otherwise
+// name it <stack>-<service>, and Docker keeps images by name for the whole
+// host: a stack called mongo with a service called express would replace
+// the mongo-express image an admin's stack runs. Without such services
+// there is no builtFile (swapFiles took out the last deploy's).
+func writeBuiltNames(dir, project string, resolved []byte) error {
+	var cfg struct {
+		Services map[string]struct {
+			Image string          `json:"image"`
+			Build json.RawMessage `json:"build"`
+		} `json:"services"`
+	}
+	if err := json.Unmarshal(resolved, &cfg); err != nil {
+		return err
+	}
+	names := map[string]map[string]string{}
+	for svc, s := range cfg.Services {
+		if s.Image == "" && len(s.Build) > 0 && string(s.Build) != "null" {
+			names[svc] = map[string]string{"image": wire.BuiltImagePrefix(project) + imagePathPart(svc)}
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	b, err := json.Marshal(map[string]any{"services": names})
+	if err != nil {
+		return err
+	}
+	return writeNoFollow(filepath.Join(dir, builtFile), append(b, '\n'), 0o600)
+}
+
+// imagePathPart turns a compose service name into an image name part:
+// lowercase letters, digits and single separators.
+func imagePathPart(s string) string {
+	var b strings.Builder
+	sep := false
+	for _, r := range strings.ToLower(s) {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			b.WriteRune(r)
+			sep = false
+		} else if !sep && b.Len() > 0 {
+			b.WriteByte('-')
+			sep = true
+		}
+	}
+	if out := strings.TrimRight(b.String(), "-"); out != "" {
+		return out
+	}
+	return "service"
 }
 
 // composeBuilds reports whether a resolved compose file (`config --format
@@ -400,6 +459,9 @@ type composeRunner struct {
 
 func (cr composeRunner) compose(ctx context.Context, name, dir string, out io.Writer, args ...string) error {
 	base := []string{"--project-name", name, "--file", filepath.Join(dir, composeFile)}
+	if fileExists(filepath.Join(dir, builtFile)) {
+		base = append(base, "--file", filepath.Join(dir, builtFile))
+	}
 	if cr.pinned {
 		base = append(base, "--file", rollbackOverridePath(dir))
 	}
