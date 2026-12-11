@@ -292,6 +292,14 @@ func (s *Server) dismissMove(w http.ResponseWriter, r *http.Request) {
 	if s.Mon != nil {
 		s.Mon.MoveDismissed(r.Context(), mv.FromHost, mv.StackName, userFrom(r).Username)
 	}
+	u := userFrom(r)
+	name := func(id string) string {
+		if h, err := s.aus().GetHost(r.Context(), id); err == nil {
+			return h.Name
+		}
+		return id
+	}
+	s.record(r, &u, "stack.move_dismissed", name(mv.FromHost)+"/"+mv.StackName, map[string]any{"kind": mv.Kind, "state": mv.State, "to": name(mv.ToHost)})
 	w.WriteHeader(http.StatusNoContent)
 }
 

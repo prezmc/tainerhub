@@ -36,4 +36,13 @@ func TestDismissMove(t *testing.T) {
 			t.Errorf("move %s dismissed %v, want %v", m.ID, m.DismissedAt != nil, want)
 		}
 	}
+	var dismissed int
+	for _, e := range x.audit {
+		if e.Action == "stack.move_dismissed" {
+			dismissed++
+		}
+	}
+	if dismissed != 2 {
+		t.Errorf("%d audit entries for dismissed moves, want 2: %+v", dismissed, x.audit)
+	}
 }
