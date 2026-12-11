@@ -42,6 +42,29 @@ func (s *Server) als() alertStore {
 	return s.Store
 }
 
+// adminAlerts are the notices about sign-ins, accounts, security and
+// settings. Only admins see them: a failed sign-in's notice can name the
+// accounts tried, and the rest is about other people's accounts and the
+// hub's settings.
+var adminAlerts = map[string]bool{"signInFailures": true, "securityChange": true, "userActivity": true, "settingsActivity": true}
+
+// seesIncident says whether u may see an incident: one about a host u can
+// see, and an admin-only one only for an admin.
+func seesIncident(u store.User, i store.Incident) bool {
+	return u.CanSeeHost(i.HostID) && (!adminAlerts[i.Rule] || roleRank[u.Role] >= roleRank["admin"])
+}
+
+// visibleIncidents is the incidents u may see.
+func visibleIncidents(u store.User, is []store.Incident) []store.Incident {
+	out := make([]store.Incident, 0, len(is))
+	for _, i := range is {
+		if seesIncident(u, i) {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
 // openIncidents is the open incidents the fleet stream carries (for the
 // bell in the menu).
 func (s *Server) openIncidents() []store.Incident {
@@ -140,7 +163,7 @@ func (s *Server) listIncidents(w http.ResponseWriter, r *http.Request) {
 	if is == nil {
 		is = []store.Incident{}
 	}
-	writeJSON(w, http.StatusOK, visible(u, is, func(i store.Incident) string { return i.HostID }))
+	writeJSON(w, http.StatusOK, visibleIncidents(u, is))
 }
 
 // incidentChannel is a channel as it stands now, and whether this
@@ -179,7 +202,7 @@ func (s *Server) getIncident(w http.ResponseWriter, r *http.Request) {
 		s.notFoundOr(w, err)
 		return
 	}
-	if !u.CanSeeHost(inc.HostID) { // a scoped user sees no hub-wide ones, like the list
+	if !seesIncident(u, inc) { // a scoped user sees no hub-wide ones, like the list
 		jsonErr(w, http.StatusNotFound, "not found")
 		return
 	}
@@ -227,7 +250,7 @@ func (s *Server) dismissIncident(w http.ResponseWriter, r *http.Request) {
 		s.notFoundOr(w, err)
 		return
 	}
-	if !u.CanSeeHost(inc.HostID) {
+	if !seesIncident(u, inc) {
 		jsonErr(w, http.StatusNotFound, "not found")
 		return
 	}

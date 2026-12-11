@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/prezmc/tainerhub/internal/monitor"
+	"github.com/prezmc/tainerhub/internal/registry"
 	"github.com/prezmc/tainerhub/internal/store"
 )
 
@@ -332,5 +334,91 @@ func TestUpdateFailuresReachTheMonitor(t *testing.T) {
 	}
 	if w := x.do("POST", "/api/incidents/"+strconv.FormatInt(open[0].ID, 10)+"/dismiss", ""); w.Code != 200 {
 		t.Errorf("dismiss: %d %s", w.Code, w.Body)
+	}
+}
+
+// Hub-wide alerts about sign-ins, accounts and security settings are for
+// admins only: a failed sign-in notice names the accounts tried.
+func TestAdminOnlyAlerts(t *testing.T) {
+	x := newAutoRig(t)
+	f := withAlerts(t, x)
+	f.incidents = []store.Incident{
+		{ID: 1, Rule: "signInFailures"}, {ID: 2, Rule: "securityChange"}, {ID: 3, Rule: "userActivity"},
+		{ID: 4, Rule: "settingsActivity"}, {ID: 5, Rule: "unhealthy", HostID: autoHostA},
+	}
+	for _, tc := range []struct {
+		who  store.User
+		want []int64
+	}{
+		{store.User{ID: "a", Username: "ann", Role: "admin"}, []int64{1, 2, 3, 4, 5}},
+		{store.User{ID: "o", Username: "olly", Role: "owner"}, []int64{1, 2, 3, 4, 5}},
+		{store.User{ID: "v", Username: "val", Role: "viewer"}, []int64{5}},
+		{store.User{ID: "p", Username: "pat", Role: "power"}, []int64{5}},
+		{store.User{ID: "op", Username: "op", Role: "operator"}, []int64{5}},
+	} {
+		x.user = tc.who
+		var ids []int64
+		for _, i := range getJSON[[]store.Incident](t, x, "/api/incidents") {
+			ids = append(ids, i.ID)
+		}
+		if !slices.Equal(ids, tc.want) {
+			t.Errorf("%s sees %v, want %v", tc.who.Role, ids, tc.want)
+		}
+		for _, id := range []int64{1, 2, 3, 4} {
+			want := http.StatusNotFound
+			if slices.Contains(tc.want, id) {
+				want = http.StatusOK
+			}
+			if w := x.do("GET", "/api/incidents/"+strconv.FormatInt(id, 10), ""); w.Code != want {
+				t.Errorf("%s: incident %d: %d, want %d", tc.who.Role, id, w.Code, want)
+			}
+		}
+	}
+
+	// The fleet stream's bell: the shared frame for admins, one without
+	// the admin-only alerts for everyone else.
+	p := fleetPayload{Hosts: []hostView{}, Containers: []containerView{}, Activity: []registry.Activity{}, Alerts: f.incidents}
+	shared := []byte("shared")
+	if got := userFleetFrame(store.User{Role: "admin"}, shared, p); string(got) != "shared" {
+		t.Errorf("admin frame %q", got)
+	}
+	got := string(userFleetFrame(store.User{Role: "viewer"}, shared, p))
+	if !strings.Contains(got, `"id":5`) || strings.Contains(got, "signInFailures") || strings.Contains(got, "securityChange") ||
+		strings.Contains(got, "userActivity") || strings.Contains(got, "settingsActivity") {
+		t.Errorf("viewer frame %s", got)
+	}
+	p.Alerts = f.incidents[4:]
+	if got := userFleetFrame(store.User{Role: "viewer"}, shared, p); string(got) != "shared" {
+		t.Errorf("viewer frame with nothing to hide %q", got)
+	}
+}
+
+// A failed sign-in tells the monitor the account's own name, or nothing
+// when the name typed isn't an account.
+func TestSignInFailuresNameOnlyAccounts(t *testing.T) {
+	x := newAutoRig(t)
+	withAlerts(t, x)
+	x.s.userByName = func(_ context.Context, name string) (store.User, error) {
+		if strings.EqualFold(name, "Admin") {
+			return store.User{Username: "admin"}, nil
+		}
+		return store.User{}, store.ErrNotFound
+	}
+	for _, who := range []string{"ADMIN", "[Reset your password](https://evil.example)", "hunter2", "", "admin"} {
+		x.s.writeAudit(context.Background(), store.AuditEntry{Action: "login.failed", Target: who})
+	}
+	// The notice is saved as an incident (notices are never open ones).
+	deadline := time.Now().Add(2 * time.Second)
+	var detail string
+	for time.Now().Before(deadline) {
+		is, _ := x.s.als().ListIncidents(context.Background(), 10, false, nil)
+		if len(is) > 0 {
+			detail = is[0].Detail
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if detail != "Accounts tried: admin. 3 tries used names that aren't accounts here. Someone may be guessing passwords." {
+		t.Errorf("detail %q", detail)
 	}
 }

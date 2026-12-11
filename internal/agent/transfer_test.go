@@ -473,7 +473,7 @@ func TestCheckTarRefusesDevicesAndOutsideLinks(t *testing.T) {
 		tw := tar.NewWriter(&buf)
 		_ = tw.WriteHeader(h)
 		_ = tw.Close()
-		if _, err := checkTar(&buf, io.Discard); err == nil {
+		if _, err := checkTar(&buf, io.Discard, wire.TransferStackDir); err == nil {
 			t.Errorf("%s accepted", h.Name)
 		}
 	}
@@ -534,7 +534,7 @@ func TestCheckTarRefusesSparseFiles(t *testing.T) {
 	if err != nil || h.Size != 1<<30 {
 		t.Fatalf("test archive: size %v, err %v", h, err)
 	}
-	if _, err := checkTar(sparseTar(t), io.Discard); err == nil || !strings.Contains(err.Error(), "sparse") {
+	if _, err := checkTar(sparseTar(t), io.Discard, wire.TransferVolume); err == nil || !strings.Contains(err.Error(), "sparse") {
 		t.Errorf("checkTar: %v, want a sparse-file error", err)
 	}
 	if _, err := filterTar(sparseTar(t), io.Discard, nil); err == nil {
@@ -546,5 +546,89 @@ func TestCheckTarRefusesSparseFiles(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "big")); !os.IsNotExist(err) {
 		t.Errorf("untarDir wrote the file: %v", err)
+	}
+}
+
+// linkTar builds an archive of folders, files and symlinks:
+// "name>target" is a symlink, a name ending in "/" a folder, anything else
+// an empty file.
+func linkTar(t *testing.T, entries ...string) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	for _, e := range entries {
+		h := &tar.Header{Name: "th-data/" + e, Typeflag: tar.TypeReg, Mode: 0o644}
+		if name, target, ok := strings.Cut(e, ">"); ok {
+			h.Name, h.Typeflag, h.Linkname, h.Mode = "th-data/"+name, tar.TypeSymlink, target, 0o777
+		} else if strings.HasSuffix(e, "/") {
+			h.Typeflag, h.Mode = tar.TypeDir, 0o755
+		}
+		if err := tw.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return &buf
+}
+
+// Links that lead out of a stack or host folder are refused (Docker would
+// follow them when a compose file binds a path in the folder); links in
+// volumes are kept.
+var (
+	insideLinks = [][]string{
+		{"a/", "a/f", "l>a/f"},
+		{"a/", "a/b/", "a/b/l>../f", "f"},
+		{"a/", "a/l>..", "m>a/l/a"},        // through a link that stays inside
+		{"missing>nothing/here"},           // dangling, but inside
+		{"a/", "a/l>../a/../a/./f", "a/f"}, // dots that stay inside
+		{"l>.", "m>l/l/l/f"},               // a link to the folder itself
+		{"self>self"},                      // loops lead nowhere
+		{"x>y", "y>x", "z>x/f"},
+	}
+	escapingLinks = [][]string{
+		{"data>/"},
+		{"data>/etc/passwd"},
+		{"data>.."},
+		{"a/", "a/b/", "a/b/l>../../../x"},
+		{"d/", "d/l2>..", "l3>d/l2/.."}, // "d" when cleaned, but d/l2 is the folder
+		{"l3>d/l2/..", "d/", "d/l2>.."}, // the same, the links in the other order
+		{"up>a/..", "a>.."},             // through a link that comes later
+		{"l>.", "m>l/.."},
+		{"a>abs", "abs>/srv"},    // to an absolute link
+		{"d>sub", "sub/", "d/x"}, // an entry beneath a link
+	}
+)
+
+func TestCheckTarSymlinksInFolders(t *testing.T) {
+	for _, kind := range []string{wire.TransferStackDir, wire.TransferHostDir} {
+		for _, es := range insideLinks {
+			if _, err := checkTar(linkTar(t, es...), io.Discard, kind); err != nil {
+				t.Errorf("%s %v refused: %v", kind, es, err)
+			}
+		}
+		for _, es := range escapingLinks {
+			if _, err := checkTar(linkTar(t, es...), io.Discard, kind); err == nil {
+				t.Errorf("%s %v accepted", kind, es)
+			}
+		}
+	}
+	for _, es := range escapingLinks[:len(escapingLinks)-1] {
+		if _, err := checkTar(linkTar(t, es...), io.Discard, wire.TransferVolume); err != nil {
+			t.Errorf("volume %v refused: %v", es, err)
+		}
+	}
+}
+
+func TestTransferStackDirRefusesEscapingLinks(t *testing.T) {
+	stacks := t.TempDir()
+	to := &transferRunner{docker: newFakeTransferer(), stacksDir: stacks, hub: &memHub{corrupt: linkTar(t, "compose.yaml", "data>/").Bytes()}}
+	_, err := to.run(context.Background(), wire.TransferCommand{ID: strings.Repeat("56", 16), Role: wire.TransferReceive, Item: wire.TransferItem{Kind: wire.TransferStackDir, Name: "app"}, MaxBytes: 1 << 20})
+	if err == nil || !strings.Contains(err.Error(), "leads out of the folder") {
+		t.Fatalf("err = %v", err)
+	}
+	if ents, _ := os.ReadDir(stacks); len(ents) != 0 {
+		t.Errorf("left behind: %v", ents)
 	}
 }

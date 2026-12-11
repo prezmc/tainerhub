@@ -255,7 +255,7 @@ func (t *transferRunner) receive(ctx context.Context, c wire.TransferCommand) (r
 	}
 	done := make(chan checked, 1)
 	go func() {
-		n, err := checkTar(in, pw)
+		n, err := checkTar(in, pw, c.Item.Kind)
 		if err == nil {
 			// The tar reader stops at the end-of-archive marker; read the
 			// padding after it too, so the checksum covers every byte sent.
@@ -378,8 +378,18 @@ func notSparse(h *tar.Header) error {
 // th-data/, hard links that point outside it, and device files. It returns
 // the number of entries. Docker unpacks inside the helper container, which
 // only has th-data mounted, but a stream from another host is checked anyway.
-func checkTar(r io.Reader, w io.Writer) (int, error) {
-	return copyTar(r, w, func(h *tar.Header) (bool, error) {
+//
+// For a stack folder or host folder (kind), symlinks must also stay inside
+// the folder: Docker follows them on the receiving host when a compose file
+// binds a path inside the folder, so a link to / from a compromised sender
+// would give its containers this host's root. Volumes keep any link, since
+// containers resolve those inside their own root.
+func checkTar(r io.Reader, w io.Writer, kind string) (int, error) {
+	var links *linkCheck
+	if kind == wire.TransferStackDir || kind == wire.TransferHostDir {
+		links = newLinkCheck()
+	}
+	keep := func(h *tar.Header) (bool, error) {
 		switch h.Typeflag {
 		case tar.TypeChar, tar.TypeBlock:
 			return false, fmt.Errorf("device file in archive: %q", h.Name)
@@ -388,8 +398,110 @@ func checkTar(r io.Reader, w io.Writer) (int, error) {
 				return false, fmt.Errorf("hard link out of the data: %q", h.Name)
 			}
 		}
+		if links != nil {
+			if err := links.add(h); err != nil {
+				return false, err
+			}
+		}
 		return true, nil
-	})
+	}
+	var end func() error
+	if links != nil {
+		end = links.check
+	}
+	return copyTar(r, w, keep, end)
+}
+
+// linkCheck collects a folder's symlinks as the archive goes by and checks,
+// before the end of the archive, that none of them leads out of it, alone or
+// through other links in the archive.
+type linkCheck struct {
+	links map[string]string // path inside th-data -> link target
+}
+
+func newLinkCheck() *linkCheck { return &linkCheck{links: map[string]string{}} }
+
+// maxLinkHops is how many links one path may go through, as Linux's limit.
+const maxLinkHops = 40
+
+func (c *linkCheck) add(h *tar.Header) error {
+	rel := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSuffix(h.Name, "/"), wire.TransferRoot), "/")
+	// tarDir and Docker never write an entry beneath a symlink; one that
+	// did would be written wherever the link leads.
+	for p := path.Dir(rel); p != "." && p != ""; p = path.Dir(p) {
+		if _, ok := c.links[p]; ok {
+			return fmt.Errorf("entry inside a symlink in archive: %q", h.Name)
+		}
+	}
+	if h.Typeflag != tar.TypeSymlink {
+		delete(c.links, rel) // a later entry replaces the link
+		return nil
+	}
+	if rel == "" {
+		return fmt.Errorf("the folder itself is a symlink in archive")
+	}
+	if path.IsAbs(h.Linkname) {
+		return escapingLink(rel, h.Linkname)
+	}
+	c.links[rel] = h.Linkname
+	_, err := c.resolve(rel) // fail early when the link alone leads out
+	return err
+}
+
+// check resolves every link with all the others in place.
+func (c *linkCheck) check() error {
+	for rel := range c.links {
+		if _, err := c.resolve(rel); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// resolve follows the link at rel the way the kernel would, through any
+// links in the archive, and fails if that leaves the folder. A part that
+// isn't in the archive is taken as a folder, as Docker would create it.
+func (c *linkCheck) resolve(rel string) (string, error) {
+	cur := strings.Split(path.Dir(rel), "/")
+	if cur[0] == "." {
+		cur = nil
+	}
+	todo := strings.Split(c.links[rel], "/")
+	hops := 0
+	for len(todo) > 0 {
+		part := todo[0]
+		todo = todo[1:]
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			if len(cur) == 0 {
+				return "", escapingLink(rel, c.links[rel])
+			}
+			cur = cur[:len(cur)-1]
+			continue
+		}
+		next := strings.Join(append(cur[:len(cur):len(cur)], part), "/")
+		target, ok := c.links[next]
+		if !ok {
+			cur = append(cur, part)
+			continue
+		}
+		if hops++; hops > maxLinkHops {
+			// A loop: the kernel gives up too (ELOOP) and every step so
+			// far stayed inside, so it leads nowhere.
+			return "", nil
+		}
+		if path.IsAbs(target) {
+			return "", escapingLink(rel, c.links[rel])
+		}
+		todo = append(strings.Split(target, "/"), todo...)
+	}
+	return strings.Join(cur, "/"), nil
+}
+
+func escapingLink(rel, target string) error {
+	return fmt.Errorf("symlink %s -> %s leads out of the folder; only links that stay inside it can be copied", rel, target)
 }
 
 // filterTar is checkTar for the sending side. It also leaves out the
@@ -408,12 +520,14 @@ func filterTar(r io.Reader, w io.Writer, skip []string) (int, error) {
 			}
 		}
 		return true, nil
-	})
+	}, nil)
 }
 
 // copyTar re-writes a tar stream entry by entry. keep decides each entry
-// (after its name has been checked and cleaned).
-func copyTar(r io.Reader, w io.Writer, keep func(*tar.Header) (bool, error)) (int, error) {
+// (after its name has been checked and cleaned). end, if set, runs after the
+// last entry and before the end of the archive is written, so a failing
+// check breaks the stream before it is complete.
+func copyTar(r io.Reader, w io.Writer, keep func(*tar.Header) (bool, error), end func() error) (int, error) {
 	tr := tar.NewReader(r)
 	tw := tar.NewWriter(w)
 	n := 0
@@ -448,6 +562,11 @@ func copyTar(r io.Reader, w io.Writer, keep func(*tar.Header) (bool, error)) (in
 			return n, err
 		}
 		n++
+	}
+	if end != nil {
+		if err := end(); err != nil {
+			return n, err
+		}
 	}
 	return n, tw.Close()
 }

@@ -353,7 +353,7 @@ func BuildRequest(ctx context.Context, ch Channel, msg Message) (*http.Request, 
 		case msg.Level == LevelWarning:
 			color = 0xd9b02b
 		}
-		e := map[string]any{"title": clip(msg.Title, 250), "description": clip(body, 4000), "color": color, "timestamp": msg.At.UTC().Format(time.RFC3339)}
+		e := map[string]any{"title": clip(discordEscape(msg.Title), 250), "description": clip(discordEscape(body), 4000), "color": color, "timestamp": msg.At.UTC().Format(time.RFC3339)}
 		if msg.Link != "" {
 			e["url"] = msg.Link
 		}
@@ -403,6 +403,20 @@ func BuildRequest(ctx context.Context, ch Channel, msg Message) (*http.Request, 
 	}
 	return req, nil
 }
+
+// discordEscape keeps Discord from reading markdown in alert text: a name
+// in an alert could otherwise show as a masked link, a heading or a
+// mention. Every markdown character gets a backslash, and @ a zero-width
+// space after it (Discord has no escape for mentions in embeds).
+func discordEscape(s string) string {
+	return discordEscaper.Replace(s)
+}
+
+var discordEscaper = strings.NewReplacer(
+	`\`, `\\`, "*", `\*`, "_", `\_`, "~", `\~`, "`", "\\`", "|", `\|`, ">", `\>`,
+	"[", `\[`, "]", `\]`, "(", `\(`, ")", `\)`, "#", `\#`, "<", `\<`, ":", `\:`,
+	"@", "@\u200b",
+)
 
 func slackEscape(s string) string {
 	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
