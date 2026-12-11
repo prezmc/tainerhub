@@ -68,7 +68,7 @@ func (d *SocketDocker) ComposeInFolders(ctx context.Context, workDir string, dir
 		"Cmd":             args,
 		"WorkingDir":      workDir,
 		"Env":             []string{"HOME=/tmp", "DOCKER_CONFIG=/tmp/.docker", "COMPOSE_ANSI=never"},
-		"Labels":          map[string]string{helperLabel: "read-project"},
+		"Labels":          helperLabels("read-project"),
 		"NetworkDisabled": true,
 		"HostConfig": map[string]any{
 			"Mounts":      mounts,

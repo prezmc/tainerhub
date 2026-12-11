@@ -95,6 +95,15 @@ func TestRestrictedRefusesEscalation(t *testing.T) {
 		"build as other": {`{"services":{"a":{"image":"tainerhub.local/demo2/a","build":{"context":"/opt/tainerhub/stacks/demo"}}}}`, "can't name its image"},
 		"build bare pre": {`{"services":{"a":{"image":"tainerhub.local/demo/","build":{"context":"/opt/tainerhub/stacks/demo"}}}}`, "can't name its image"},
 		"build digest":   {`{"services":{"a":{"image":"tainerhub.local/demo/a@sha256:0000","build":{"context":"/opt/tainerhub/stacks/demo"}}}}`, "can't name its image"},
+		"rollback image": {`{"services":{"a":{"image":"tainerhub-rollback/other:1"}}}`, "TainerHub's own"},
+		"syslog":         {`{"services":{"a":{"image":"x","logging":{"driver":"syslog","options":{"syslog-address":"tcp://127.0.0.1:514"}}}}}`, "logging driver syslog"},
+		"oom disable":    {`{"services":{"a":{"image":"x","oom_kill_disable":true}}}`, "oom_kill_disable"},
+		"oom adj":        {`{"services":{"a":{"image":"x","oom_score_adj":-1000}}}`, "negative oom_score_adj"},
+		"remote ctx":     {`{"services":{"a":{"build":{"context":"https://example.com/repo.git"}}}}`, "remote build context"},
+		"git ctx":        {`{"services":{"a":{"build":{"context":"git@example.com:x/y.git"}}}}`, "remote build context"},
+		"add url":        {`{"services":{"a":{"build":{"context":"/opt/tainerhub/stacks/demo","dockerfile_inline":"FROM alpine\nADD --chmod=644 http://127.0.0.1:8080/secret /s\n"}}}}`, "ADD http://127.0.0.1:8080/secret"},
+		"add git":        {`{"services":{"a":{"build":{"context":"/opt/tainerhub/stacks/demo","dockerfile_inline":"FROM alpine\nadd [\"git@example.com:x/y.git\", \"/y\"]\n"}}}}`, "ADD git@example.com"},
+		"frontend":       {`{"services":{"a":{"build":{"context":"/opt/tainerhub/stacks/demo","dockerfile_inline":"# syntax=example.com/evil:1\nFROM alpine\n"}}}}`, "frontend example.com/evil:1"},
 		"runtime":        {`{"services":{"a":{"image":"x","runtime":"sysbox"}}}`, "runtime"},
 		"cgroup_parent":  {`{"services":{"a":{"image":"x","cgroup_parent":"/"}}}`, "cgroup_parent"},
 		"hook":           {`{"services":{"a":{"image":"x","post_start":[{"command":"id","privileged":true}]}}}`, "hook"},
@@ -204,5 +213,24 @@ func TestRestrictedWritableFolders(t *testing.T) {
 		if len(p) == 0 || !strings.Contains(strings.Join(p, "; "), tc.want) {
 			t.Errorf("%s: problems %v, want one mentioning %q", name, p, tc.want)
 		}
+	}
+}
+
+// Builds and settings that look harmless stay allowed.
+func TestRestrictedAllowsOrdinaryBuildsAndLogging(t *testing.T) {
+	ok := `{"services":{
+	  "a":{"image":"x","logging":{"driver":"json-file","options":{"max-size":"10m"}},"oom_score_adj":200,"oom_kill_disable":false},
+	  "b":{"build":{"context":"/opt/tainerhub/stacks/demo","dockerfile_inline":"# syntax=docker/dockerfile:1\n# a comment, syntax highlighting\nFROM alpine\nADD ./local /x\nRUN echo http://example.com\n"}},
+	  "c":{"build":{"context":"/opt/tainerhub/stacks/demo"}}
+	}}`
+	files := map[string]string{dir + "/Dockerfile": "FROM alpine\nCOPY . /app\n"}
+	opt := RestrictedOptions{ReadFile: func(p string) ([]byte, error) { return []byte(files[p]), nil }}
+	if p := CheckRestricted([]byte(ok), "demo", dir, opt); len(p) != 0 {
+		t.Fatalf("refused: %v", p)
+	}
+	// The Dockerfile in the stack's folder is read too.
+	files[dir+"/Dockerfile"] = "FROM alpine\nADD https://example.com/x /x\n"
+	if p := CheckRestricted([]byte(ok), "demo", dir, opt); len(p) != 1 || !strings.Contains(p[0], "dockerfile: ADD https://example.com/x") {
+		t.Fatalf("Dockerfile ADD of a URL: %v", p)
 	}
 }

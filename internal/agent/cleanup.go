@@ -95,7 +95,7 @@ func (d *SocketDocker) runHelper(ctx context.Context, mounts []helperMount, bind
 	body := map[string]any{
 		"Image":           image,
 		"Entrypoint":      entrypoint,
-		"Labels":          map[string]string{helperLabel: "cleanup"},
+		"Labels":          helperLabels("cleanup"),
 		"NetworkDisabled": true,
 		"HostConfig":      hc,
 	}

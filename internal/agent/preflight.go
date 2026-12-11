@@ -375,9 +375,9 @@ func (r *StackRunner) Preflight(ctx context.Context, name string, f wire.StackFi
 		out.ConfigError = err.Error()
 		return out, nil
 	}
-	// The hub shows this to users whose stacks deploy restricted. The file
-	// here is resolved with .env, so env_file paths aren't checked until the
-	// deploy; everything else is the same check.
+	// The hub shows this to users whose stacks deploy restricted. For them
+	// (f.Restricted) the file was resolved without reading env files, so
+	// their paths are checked too.
 	if r.Resources != nil && r.Writable != nil {
 		problems, err := r.restrictedProblems(ctx, cfg, name, out.Dir, nil, nil)
 		if err == nil {

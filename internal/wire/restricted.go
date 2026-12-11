@@ -46,9 +46,8 @@ var restrictedServiceKeys = map[string]bool{
 	"deploy": true, "develop": true, "dns": true, "dns_opt": true, "dns_search": true, "domainname": true,
 	"entrypoint": true, "environment": true, "expose": true, "extra_hosts": true, "gpus": true,
 	"group_add": true, "healthcheck": true, "hostname": true, "image": true, "init": true, "labels": true,
-	"links": true, "logging": true, "mac_address": true, "mem_limit": true, "mem_reservation": true,
-	"mem_swappiness": true, "memswap_limit": true, "networks": true, "oom_kill_disable": true,
-	"oom_score_adj": true, "pids_limit": true, "platform": true, "ports": true, "profiles": true,
+	"links": true, "mac_address": true, "mem_limit": true, "mem_reservation": true,
+	"mem_swappiness": true, "memswap_limit": true, "networks": true, "pids_limit": true, "platform": true, "ports": true, "profiles": true,
 	"pull_policy": true, "read_only": true, "restart": true, "scale": true, "shm_size": true,
 	"stdin_open": true, "stop_grace_period": true, "stop_signal": true, "storage_opt": true,
 	"sysctls": true, "tmpfs": true, "tty": true, "ulimits": true, "user": true, "working_dir": true,
@@ -60,7 +59,7 @@ var checkedServiceKeys = map[string]bool{
 	"ipc": true, "uts": true, "userns_mode": true, "cgroup": true, "cgroup_parent": true, "devices": true,
 	"device_cgroup_rules": true, "volumes": true, "volumes_from": true, "env_file": true,
 	"label_file": true, "build": true, "runtime": true, "use_api_socket": true, "post_start": true,
-	"pre_stop": true, "isolation": true,
+	"pre_stop": true, "isolation": true, "logging": true, "oom_kill_disable": true, "oom_score_adj": true,
 }
 
 // RestrictedOptions is what the agent knows beyond the compose file.
@@ -70,6 +69,9 @@ type RestrictedOptions struct {
 	Owner ResourceOwner
 	// StackFiles are the stack's extra files, relative to its folder.
 	StackFiles []string
+	// ReadFile, if set, reads a file in the stack's folder (an absolute
+	// path), for the Dockerfiles builds use.
+	ReadFile func(path string) ([]byte, error)
 	// Writable maps host folders that running containers can write (their
 	// read-write bind mounts) to a container's name.
 	Writable map[string]string
@@ -94,7 +96,7 @@ func CheckRestricted(resolved []byte, project, dir string, opt RestrictedOptions
 	if err := json.Unmarshal(resolved, &cfg); err != nil {
 		return []string{"couldn't read the resolved compose file: " + err.Error()}
 	}
-	c := restrictedCheck{project: project, dir: filepath.Clean(dir), owner: opt.Owner}
+	c := restrictedCheck{project: project, dir: filepath.Clean(dir), owner: opt.Owner, readFile: opt.ReadFile}
 	for k := range cfg {
 		switch {
 		case k == "name", k == "services", k == "volumes", k == "networks", k == "secrets", k == "configs", strings.HasPrefix(k, "x-"):
@@ -123,6 +125,7 @@ func CheckRestricted(resolved []byte, project, dir string, opt RestrictedOptions
 type restrictedCheck struct {
 	project, dir string
 	owner        ResourceOwner
+	readFile     func(string) ([]byte, error)
 	problems     []string
 	// binds and files are paths in the stack's folder that something
 	// other than a container follows: bind sources (Docker, at every
@@ -351,12 +354,38 @@ func (c *restrictedCheck) service(name string, svc map[string]json.RawMessage, a
 					c.bad("%s: a privileged %s hook isn't allowed", where, k)
 				}
 			}
+		case "logging":
+			// Docker dials syslog, gelf, fluentd and the like from the
+			// host's network, not the container's.
+			var l struct {
+				Driver string `json:"driver"`
+			}
+			_ = json.Unmarshal(v, &l)
+			switch l.Driver {
+			case "", "json-file", "local", "none":
+			default:
+				c.bad("%s: logging driver %s isn't allowed (use json-file or local)", where, l.Driver)
+			}
+		case "oom_kill_disable":
+			if isTrue(v) {
+				c.bad("%s: oom_kill_disable isn't allowed", where)
+			}
+		case "oom_score_adj":
+			var n int
+			if json.Unmarshal(v, &n) == nil && n < 0 {
+				c.bad("%s: a negative oom_score_adj isn't allowed (it shields the container from the out-of-memory killer)", where)
+			}
 		case "volumes":
 			c.mounts(where, v)
 		case "build":
 			c.build(where, v)
 			c.builtImage(where, name, str(svc["image"]))
 		}
+	}
+	if img := str(svc["image"]); IsRollbackTag(img) {
+		// TainerHub's rollback copies of other stacks' images; a container
+		// running one may also show another image's name.
+		c.bad("%s: image %s is TainerHub's own", where, img)
 	}
 	var labels map[string]string
 	_ = json.Unmarshal(svc["labels"], &labels)
@@ -407,21 +436,35 @@ func (c *restrictedCheck) build(where string, raw json.RawMessage) {
 		c.bad("%s: build isn't readable", where)
 		return
 	}
-	if ctx := str(b["context"]); ctx != "" && !strings.Contains(ctx, "://") && !strings.HasPrefix(ctx, "git@") && c.inDir(ctx) {
+	if ctx := str(b["context"]); ctx != "" && !remoteContext(ctx) && c.inDir(ctx) {
 		c.files = append(c.files, pathUse{c.abs(ctx), where + ": build context"})
-		if f := str(b["dockerfile"]); f != "" {
-			if !filepath.IsAbs(f) {
-				f = filepath.Join(c.abs(ctx), f)
-			}
-			c.files = append(c.files, pathUse{filepath.Clean(f), where + ": dockerfile"})
+		f := str(b["dockerfile"])
+		if f == "" {
+			f = "Dockerfile"
 		}
+		if !filepath.IsAbs(f) {
+			f = filepath.Join(c.abs(ctx), f)
+		}
+		f = filepath.Clean(f)
+		c.files = append(c.files, pathUse{f, where + ": dockerfile"})
+		if c.readFile != nil && c.inDir(f) && str(b["dockerfile_inline"]) == "" {
+			if content, err := c.readFile(f); err == nil {
+				c.dockerfile(where+": dockerfile", string(content))
+			}
+		}
+	}
+	if inline := str(b["dockerfile_inline"]); inline != "" {
+		c.dockerfile(where+": dockerfile_inline", inline)
 	}
 	for k, v := range b {
 		switch k {
 		case "context":
 			ctx := str(v)
-			if strings.Contains(ctx, "://") || strings.HasPrefix(ctx, "git@") {
-				continue // a remote context: nothing from this host
+			if remoteContext(ctx) {
+				// The daemon fetches it from the host's network, which
+				// reaches services only the host can.
+				c.bad("%s: a remote build context (%s) isn't allowed. Add the files to the stack instead", where, ctx)
+				continue
 			}
 			if !c.inDir(ctx) {
 				c.bad("%s: build context %s is outside the stack's folder", where, ctx)
@@ -450,6 +493,58 @@ func (c *restrictedCheck) build(where string, raw json.RawMessage) {
 			}
 		}
 	}
+}
+
+// remoteContext reports whether a build context is fetched (a URL or Git
+// repository) rather than read from a folder.
+func remoteContext(ctx string) bool {
+	return strings.Contains(ctx, "://") || strings.HasPrefix(ctx, "git@") || strings.HasPrefix(ctx, "github.com/")
+}
+
+// dockerfile refuses what makes a build fetch from the host's network: ADD
+// of a URL or Git repository (BuildKit fetches those itself, from the
+// host's network namespace) and a # syntax= frontend other than Docker's
+// own (a frontend can make the same fetches).
+func (c *restrictedCheck) dockerfile(where, content string) {
+	lines := strings.Split(strings.ReplaceAll(content, "\\\n", " "), "\n")
+	directives := true // parser directives (# key=value) come before anything else
+	for _, line := range lines {
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(t, "#") {
+			if directives {
+				k, v, ok := strings.Cut(strings.TrimSpace(t[1:]), "=")
+				if ok && strings.EqualFold(strings.TrimSpace(k), "syntax") {
+					if v = strings.TrimSpace(v); !officialFrontend(v) {
+						c.bad("%s: the build frontend %s isn't allowed (only docker/dockerfile)", where, v)
+					}
+				} else if !ok {
+					directives = false
+				}
+			}
+			continue
+		}
+		if t != "" {
+			directives = false
+		}
+		fields := strings.Fields(t)
+		if len(fields) < 2 || !strings.EqualFold(fields[0], "ADD") {
+			continue
+		}
+		for _, f := range fields[1:] {
+			if strings.HasPrefix(f, "--") {
+				continue
+			}
+			f = strings.Trim(f, `"[],`)
+			if strings.Contains(f, "://") || strings.HasPrefix(f, "git@") {
+				c.bad("%s: ADD %s isn't allowed (the build fetches it from the host's network). Download it in a RUN step, or add the file to the stack", where, f)
+			}
+		}
+	}
+}
+
+func officialFrontend(ref string) bool {
+	ref = strings.TrimPrefix(ref, "docker.io/")
+	return ref == "docker/dockerfile" || strings.HasPrefix(ref, "docker/dockerfile:") || strings.HasPrefix(ref, "docker/dockerfile@")
 }
 
 // BuiltImagePrefix is how the image a power user's stack builds may be

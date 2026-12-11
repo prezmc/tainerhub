@@ -923,6 +923,10 @@ type Operation struct {
 type StackFiles struct {
 	Compose string `json:"compose"`
 	Env     string `json:"env,omitempty"`
+	// Restricted: a power user is checking the files, so the agent doesn't
+	// read env_file paths (which could be anywhere on the host) to resolve
+	// them; the restricted check then sees the paths instead.
+	Restricted bool `json:"restricted,omitempty"`
 }
 
 const (
