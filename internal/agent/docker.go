@@ -44,6 +44,9 @@ type Usage struct {
 	CPU      float64
 	Mem      int64
 	MemLimit int64
+	// NetRx, NetTx: bytes per second received and sent (containernet.go);
+	// nil when not measured.
+	NetRx, NetTx *int64
 }
 
 // SocketDocker talks to the Docker Engine API over its Unix socket using only

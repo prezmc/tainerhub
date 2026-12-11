@@ -192,6 +192,9 @@ export interface Container {
   ncpu?: number
   mem?: number // bytes
   mem_limit?: number
+  /** Its own network, bytes per second received and sent (see containernet.ts); missing when not measured. */
+  net_rx?: number
+  net_tx?: number
   /** Disk use as of the agent's last measurement (every half hour); missing from older agents. */
   size?: ContainerSize
 }

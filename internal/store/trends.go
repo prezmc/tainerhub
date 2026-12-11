@@ -37,8 +37,9 @@ type TrendPoint struct {
 	MemTotal  *int64
 	Disk      *int64
 	DiskTotal *int64
-	// NetRx and NetTx: a host's network throughput, bytes per second
-	// received and sent (see migration 0020).
+	// NetRx and NetTx: a host's or container's network throughput, bytes
+	// per second received and sent (see migration 0020; containers since
+	// agents measure them).
 	NetRx, NetRxMax *int64
 	NetTx, NetTxMax *int64
 	Samples         int

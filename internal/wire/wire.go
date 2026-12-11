@@ -189,6 +189,14 @@ type Container struct {
 	CPU      float64 `json:"cpu,omitempty"`
 	Mem      int64   `json:"mem,omitempty"`       // bytes, excluding page cache
 	MemLimit int64   `json:"mem_limit,omitempty"` // bytes
+	// NetRx and NetTx are its network throughput since the previous sample,
+	// bytes per second received and sent over its own interfaces (not
+	// loopback or tunnels). Containers sharing a network (NetworkOf) all
+	// report that network's totals. Nil when the agent can't measure it: no
+	// /proc:/host/proc mount, on the host's network, first sample, or an
+	// older agent.
+	NetRx *int64 `json:"net_rx,omitempty"`
+	NetTx *int64 `json:"net_tx,omitempty"`
 
 	// Size is the disk space it uses, as of the agent's last measurement
 	// (every half hour: measuring walks the filesystem, so it's never done

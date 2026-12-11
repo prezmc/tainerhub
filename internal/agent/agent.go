@@ -84,6 +84,8 @@ type Agent struct {
 	creds atomic.Pointer[tls.Certificate]
 	// hostStats measures the whole host for the hub's placement suggestions.
 	hostStats *hostSampler
+	// cnet measures each container's network; nil without the host's /proc.
+	cnet *containerNet
 	// notes waits to tell the hub what the agent did on its own (see note).
 	notes chan wire.DockerEvent
 }
@@ -133,7 +135,15 @@ func New(cfg Config) (*Agent, error) {
 	if cfg.Stacks != nil {
 		disk = cfg.Stacks.Dir
 	}
-	return &Agent{cfg: cfg, log: l, hostStats: newHostSampler(disk), notes: make(chan wire.DockerEvent, 32)}, nil
+	var pids func(context.Context, string) (pidInfo, error)
+	var selfID func() string
+	if d, ok := cfg.Docker.(interface {
+		containerPID(context.Context, string) (pidInfo, error)
+		selfContainerID() string
+	}); ok {
+		pids, selfID = d.containerPID, d.selfContainerID
+	}
+	return &Agent{cfg: cfg, log: l, hostStats: newHostSampler(disk), cnet: newContainerNet(containerProc, pids, selfID), notes: make(chan wire.DockerEvent, 32)}, nil
 }
 
 func (a *Agent) serverName() string {
@@ -861,6 +871,7 @@ func (s *session) publish() {
 			cs[i].CPU = math.Round(u.CPU*10) / 10
 			cs[i].Mem = u.Mem
 			cs[i].MemLimit = u.MemLimit
+			cs[i].NetRx, cs[i].NetTx = u.NetRx, u.NetTx
 		}
 	}
 	host := s.host
@@ -917,6 +928,9 @@ func (s *session) statsLoop() {
 				ctx, cancel := context.WithTimeout(s.ctx, 8*time.Second)
 				defer cancel()
 				if u, err := s.a.cfg.Docker.Stats(ctx, id); err == nil {
+					if rx, tx, ok := s.a.cnet.Rates(ctx, id); ok {
+						u.NetRx, u.NetTx = &rx, &tx
+					}
 					mu.Lock()
 					next[id] = u
 					mu.Unlock()
@@ -924,6 +938,7 @@ func (s *session) statsLoop() {
 			}(c.ID)
 		}
 		wg.Wait()
+		s.a.cnet.Forget(time.Now().Add(-10 * time.Minute))
 		host := s.a.hostStats.Sample()
 		s.mu.Lock()
 		s.usage = next

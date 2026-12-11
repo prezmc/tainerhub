@@ -242,10 +242,10 @@ export function RangePicker({ value, onChange }: { value: TrendRange; onChange: 
 
 /**
  * History charts for a host (container undefined) or a container: CPU,
- * memory and storage, and a host's network, with the period and how fresh
+ * memory, storage and network (a container's once its agent measures it), with the period and how fresh
  * the data is.
  */
-export function TrendCharts({ hostId, container, ncpu }: { hostId: string; container?: string; ncpu?: number }) {
+export function TrendCharts({ hostId, container, ncpu, netNote }: { hostId: string; container?: string; ncpu?: number; netNote?: string }) {
   const [range, setRange] = useState<TrendRange>('2d')
   const path = container ? `/api/hosts/${hostId}/containers/${encodeURIComponent(container)}/trends` : `/api/hosts/${hostId}/trends`
   const q = useQuery({
@@ -271,7 +271,8 @@ export function TrendCharts({ hostId, container, ncpu }: { hostId: string; conta
           <TrendChart s={s} metric="cpu" title={!container ? 'CPU' : shared ? `CPU (share of the host's ${ncpu} cores)` : 'CPU (% of one core)'} fmt={cpuFmt} percent={!container} />
           <TrendChart s={s} metric="mem" title={container ? 'Memory' : 'Memory in use'} fmt={(v) => mem(v)} capLabel={container ? 'limit' : 'total'} />
           <TrendChart s={s} metric="disk" title={container ? 'Storage' : 'Disk used (stacks folder)'} fmt={(v) => (container ? size(v) : mem(v))} capLabel="disk size" />
-          {!container && <TrendChart s={s} metric="rx" also={{ metric: 'tx', label: 'sent', first: 'received' }} title="Network" fmt={rate} />}
+          {(!container || hasData(s, 'rx')) && <TrendChart s={s} metric="rx" also={{ metric: 'tx', label: 'sent', first: 'received' }} title="Network" fmt={rate} />}
+          {container && netNote && <p className="text-xs text-ink-100/50">{netNote}</p>}
         </div>
       )}
     </div>

@@ -841,7 +841,9 @@ type deliveryStore struct {
 	got   []store.Delivery
 }
 
-func (s *deliveryStore) ListChannels(context.Context) ([]store.NotifyChannel, error) { return s.chans, nil }
+func (s *deliveryStore) ListChannels(context.Context) ([]store.NotifyChannel, error) {
+	return s.chans, nil
+}
 func (s *deliveryStore) AddDelivery(_ context.Context, d store.Delivery) error {
 	s.mu2.Lock()
 	defer s.mu2.Unlock()
@@ -902,6 +904,41 @@ func TestAlertLink(t *testing.T) {
 	} {
 		if got := alertLink(c.base, c.id); got != c.want {
 			t.Errorf("alertLink(%q, %d) = %q, want %q", c.base, c.id, got, c.want)
+		}
+	}
+}
+
+// Containers' own network figures go into their trends; a container
+// without figures (host network, older agent) has none, and the host's
+// figures never leak into a container's.
+func TestContainerNetworkTrends(t *testing.T) {
+	x := newRig(t)
+	x.connect(hostA)
+	i64 := func(v int64) *int64 { return &v }
+	for _, s := range []struct{ rx, tx int64 }{{1000, 10}, {3000, 30}} {
+		x.now = x.now.Add(time.Minute)
+		x.m.Snapshot(hostA, &wire.Snapshot{At: x.now.Unix(),
+			Host: &wire.HostStats{At: x.now.Unix(), NetRx: i64(1 << 30), NetTx: i64(1 << 30)},
+			Containers: []wire.Container{
+				{Name: "app", State: "running", CPU: 1, NetRx: i64(s.rx), NetTx: i64(s.tx)},
+				{Name: "hostnet", State: "running", CPU: 1},
+				{Name: "bad", State: "running", CPU: 1, NetRx: i64(-5), NetTx: i64(-5)}, // a broken agent
+				{Name: "halfway", State: "running", CPU: 1, NetRx: i64(7)},              // tx missing: not counted
+			}})
+	}
+	x.now = x.now.Add(Bucket)
+	x.m.flush(context.Background(), false)
+	by := map[string]store.TrendPoint{}
+	for _, p := range x.db.points {
+		by[p.Container] = p
+	}
+	a := by["app"]
+	if a.NetRx == nil || *a.NetRx != 2000 || *a.NetRxMax != 3000 || *a.NetTx != 20 || *a.NetTxMax != 30 {
+		t.Errorf("app network %+v", a)
+	}
+	for _, n := range []string{"hostnet", "bad", "halfway"} {
+		if p := by[n]; p.NetRx != nil || p.NetTx != nil {
+			t.Errorf("%s has network figures: %+v", n, p)
 		}
 	}
 }

@@ -103,7 +103,7 @@ A container started with `network_mode: "service:x"` or `--network container:x` 
 
 <img src="images/container-details.png" width="900" alt="The details panel for files-filebrowser-1: Logs, Terminal, Stop, Restart and Remove buttons, CPU and memory, and the Storage card listing what the container wrote, its volume with the folder on the host, and a host folder with Measure now">
 
-Click a container's name, or **More actions → Details**. The top of the panel has the same buttons as the row (**Logs**, **Terminal**, **Stop** or **Start**, **Restart**, **Remove**, and **Move…** for admins), the [Automatic updates](#automatic-updates) switch for admins, and live **CPU** and **Memory**.
+Click a container's name, or **More actions → Details**. The top of the panel has the same buttons as the row (**Logs**, **Terminal**, **Stop** or **Start**, **Restart**, **Remove**, and **Move…** for admins), the [Automatic updates](#automatic-updates) switch for admins, and live **CPU**, **Memory** and **Network**. See [Container network figures](#container-network-figures).
 
 **Storage** shows the disk space the container uses, with a line for each part so the lines add up to the total:
 
@@ -115,7 +115,7 @@ A volume or folder used by several containers counts for each. TainerHub's stack
 
 Below that, the panel shows:
 
-- **History**: charts of the container's CPU, memory and storage. See [History charts](#history-charts).
+- **History**: charts of the container's CPU, memory, storage and network. See [History charts](#history-charts).
 - **Overview**: image and image ID, when it was created and started (or exited), restart policy (with a warning if it's `no`), the command, and resource limits or the privileged flag when set.
 - **Health check**: current status and recent results, if the container has one.
 - **Ports**: each published port as host address and port → container port, for example `8080 → 80/tcp` (all addresses) or `127.0.0.1:9000 → 9000/udp` (this host only), with a link to open it. Exposed ports that aren't published come after. A stopped container shows the ports it will take when it starts.
@@ -687,6 +687,16 @@ TainerHub used to mount only that one file (`/proc/1/net/dev:/host/proc/net/dev:
 
 Agents from before this version show no network row at all until they're updated. An agent that uses `network_mode: host`, or runs outside a container, needs no mount.
 
+### Container network figures
+
+Each container's **Network** in its [details panel](#details-panel) and [history](#history-charts) is what it received (↓) and sent (↑) per second over its own network interfaces, counted the same way as the host's: loopback and tunnels are left out, so a VPN container such as gluetun counts the encrypted traffic on its `eth0` once.
+
+- **Containers that share a network** (`network_mode: "service:gluetun"`) all show that network's totals, not their own share of it. The panel says so on each of them and on the container whose network they use.
+- **A container on the host's network** (`network_mode: host`) has no figures of its own. Its traffic is in the host's figures.
+- **No figures** on a running container means the agent can't see them: the host lacks the read-only `/proc` mount (see [Host network figures](#host-network-figures)), the agent is older than this feature, or the container only just started.
+
+The agent reads each container's counters from the kernel through the same read-only mount, one small file per container per reading. It adds no mount, sends nothing through Docker except one lookup when a container starts, and doesn't touch the container's traffic. Anything it can't read shows as no figures; it never stops the agent.
+
 ### Ports on a host
 
 <img src="images/host-ports.png" width="900" alt="The Ports on server-1 dialog: an Is a port free? box and the host ports in use, each with the container holding it and the addresses it's bound to">
@@ -762,11 +772,11 @@ Agents sample stats every 10 seconds while someone has TainerHub open, and once 
 TainerHub keeps a history of each host's and container's use and draws it as charts: on each host card (**History**) and in a container's [details panel](#details-panel).
 
 - **Hosts**: CPU (share of all cores), memory in use, space used on the disk with the stacks folder (a dashed line marks the disk's size), and **Network**: received (green) and sent (blue) per second, on one scale. The scale fits the averages, so one short burst doesn't flatten the lines. The tooltip gives both figures and, for longer periods, their peaks. See [Host network figures](#host-network-figures).
-- **Containers**: CPU (share of the host's cores, as [elsewhere](#how-container-cpu-is-shown); the tooltip adds the cores busy), memory, and storage (what it wrote, its volumes and folders). A dashed line marks a memory limit when the container is close to it.
+- **Containers**: CPU (share of the host's cores, as [elsewhere](#how-container-cpu-is-shown); the tooltip adds the cores busy), memory, storage (what it wrote, its volumes and folders), and **Network** once its agent measures it (see [Container network figures](#container-network-figures)). A dashed line marks a memory limit when the container is close to it.
 
 Pick **2 days** (a point every 5 minutes), **30 days** (hourly) or **1 year** (daily). Hover or tap a chart for the value at that time and, for longer periods, the peak. The line above the charts says how fresh the data is, for example **up to date** or **updated 40 min ago**. A gap in a line means the host was offline or the container didn't exist.
 
-The history is built from the figures agents already send, so it adds no work on your servers. While nobody has TainerHub open, agents send a reading every 5 minutes, so a 5-minute point is one reading rather than an average. Containers are followed by name, so a container keeps its history when it's updated or recreated. Storage changes only when it's measured (every half hour). Network points start with the agent version that sends them.
+The history is built from the figures agents already send, so it adds no work on your servers. While nobody has TainerHub open, agents send a reading every 5 minutes, so a 5-minute point is one reading rather than an average. Containers are followed by name, so a container keeps its history when it's updated or recreated. Storage changes only when it's measured (every half hour). Network points start with the agent version that sends them: for containers, the version after per-container network was added.
 
 The hub keeps 5-minute points for 2 days, hourly points for 30 days and daily points for a year, in its database. For 10 hosts and 100 containers that's about 180,000 rows (roughly 30 MB), written in one batch every 5 minutes.
 

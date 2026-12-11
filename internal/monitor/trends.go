@@ -44,7 +44,7 @@ type accum struct {
 	disk           int64
 	hasDisk        bool
 	diskTotal      int64
-	// host network, bytes per second
+	// network, bytes per second (the host's, or the container's)
 	rxSum, txSum float64
 	rxMax, txMax int64
 	netN         int
@@ -175,6 +175,13 @@ func (m *Monitor) Snapshot(hostID string, s *wire.Snapshot) {
 			if realLimit(c.MemLimit, memTotal) {
 				a.memTotal = c.MemLimit
 			}
+			if c.NetRx != nil && c.NetTx != nil && *c.NetRx >= 0 && *c.NetTx >= 0 {
+				a.rxSum += float64(*c.NetRx)
+				a.txSum += float64(*c.NetTx)
+				a.rxMax = max(a.rxMax, *c.NetRx)
+				a.txMax = max(a.txMax, *c.NetTx)
+				a.netN++
+			}
 		}
 		if hasSize {
 			a.disk, a.hasDisk = size, true
@@ -245,8 +252,9 @@ type Point struct {
 	MemTotal  *int64   `json:"memTotal,omitempty"`
 	Disk      *int64   `json:"disk,omitempty"`
 	DiskTotal *int64   `json:"diskTotal,omitempty"`
-	// NetRx and NetTx: a host's network throughput, bytes per second
-	// received and sent, averaged over the period; the Max fields are peaks.
+	// NetRx and NetTx: the host's or container's network throughput, bytes
+	// per second received and sent, averaged over the period; the Max
+	// fields are peaks.
 	NetRx    *int64 `json:"netRx,omitempty"`
 	NetRxMax *int64 `json:"netRxMax,omitempty"`
 	NetTx    *int64 `json:"netTx,omitempty"`

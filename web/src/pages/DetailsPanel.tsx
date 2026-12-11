@@ -18,6 +18,7 @@ import { ContainerAutoUpdate } from '../autoupdatesui'
 import { TrendCharts } from '../chart'
 import { DISK_TIP, bytes, folderNotes, folderText, storageIsPartial, storageOf, storageRows } from '../storage'
 import { coreCpu, coresText, cpuDetail, cpuText, hostShare } from '../cpu'
+import { hasNet, netNote, netText, noNetText } from '../containernet'
 
 /** Slide-over with everything Docker knows about one container. */
 export function DetailsPanel({ container, onClose }: { container: Container; onClose: () => void }) {
@@ -28,6 +29,8 @@ export function DetailsPanel({ container, onClose }: { container: Container; onC
   const host = fleet.hosts.find((h) => h.id === container.hostId)
   const ncpu = host?.hello?.ncpu
   const shared = { owner: container.networkOf ? (networkOwner(container, fleet.containers)?.name ?? container.networkOf.slice(0, 12)) : undefined, users: networkUsers(container, fleet.containers) }
+  const note = netNote(container, shared.owner, shared.users)
+  const netTip = 'Bytes per second received (↓) and sent (↑) over its own network interfaces, from the kernel counters. Loopback and VPN tunnels are left out.'
   const q = useContainerDetail(container, 15000)
 
   // Opened up (a foldable's inner screen, a tablet), the panel docks in the
@@ -169,6 +172,17 @@ export function DetailsPanel({ container, onClose }: { container: Container; onC
                 />
               </div>
             )}
+            {running && (
+              <div className="mt-3 rounded-md bg-white/[0.05] p-3 ring-1 ring-white/10" title={netTip}>
+                <div className="flex items-center justify-between text-xs text-ink-100/60">
+                  <span className="flex items-center gap-1.5">
+                    <Network className="size-3.5" /> Network
+                  </span>
+                  <span className="mono text-white">{netText(container)}</span>
+                </div>
+                {(note || !hasNet(container)) && <p className="mt-1.5 text-xs text-ink-100/50">{note ?? noNetText(host?.load?.noNet)}</p>}
+              </div>
+            )}
             <div className="mt-3 rounded-md bg-white/[0.05] p-3 ring-1 ring-white/10" title={DISK_TIP}>
               <div className="flex items-center justify-between text-xs text-ink-100/60">
                 <span className="flex items-center gap-1.5">
@@ -195,7 +209,7 @@ export function DetailsPanel({ container, onClose }: { container: Container; onC
             {q.isPending && <p className="text-sm text-ink-100/60">Loading details…</p>}
             <ErrorNote error={q.isError ? errorText(q.error) : null} />
             <Section icon={ChartLine} title="History" collapsible defaultOpen>
-              <TrendCharts hostId={container.hostId} container={container.name} ncpu={ncpu} />
+              <TrendCharts hostId={container.hostId} container={container.name} ncpu={ncpu} netNote={note} />
             </Section>
             {d && (
               <>
