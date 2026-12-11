@@ -77,6 +77,8 @@ type Server struct {
 	// that don't need it.
 	Mon     *monitor.Monitor
 	alertDB alertStore // test hook; nil uses s.Store
+	// userByName looks up an account by name (test hook; nil uses s.Store).
+	userByName func(ctx context.Context, name string) (store.User, error)
 }
 
 var roleRank = auth.RoleRank
@@ -1343,7 +1345,8 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	me := userFrom(r)
 	defer s.Reg.Watch()() // agents sample often only while someone is watching
 	// One shared producer builds each update; this stream just copies it,
-	// or, for a user limited to some hosts, sends the part about those.
+	// or, for a user limited to some hosts or not an admin, sends the part
+	// that user may see.
 	feed := s.fleetFeed()
 	defer feed.subscribe()()
 	keepalive := time.NewTicker(25 * time.Second)
@@ -1353,8 +1356,8 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	defer recheck.Stop()
 	for {
 		frame, payload, next := feed.current()
-		if frame != nil && me.Scoped {
-			frame = scopedFleetFrame(me, payload)
+		if frame != nil {
+			frame = userFleetFrame(me, frame, payload)
 		}
 		if frame != nil {
 			if _, err := w.Write(frame); err != nil {

@@ -774,7 +774,7 @@ The hub keeps 5-minute points for 2 days, hourly points for 30 days and daily po
 
 <img src="images/alerts.png" width="800" alt="The Alerts page: two open alerts, web-unhealthy on server-1 is unhealthy and crashy keeps restarting, and an earlier alert that cleared">
 
-The bell at the top opens **Alerts**: problems TainerHub noticed and notices of what people did, open ones first, then what happened earlier (kept for 90 days). The bell shows how many are open. You see the alerts for the hosts you can see; notices about sign-ins, users and settings only show to admins with every host. Use **Show** above the earlier ones to hide the lower levels.
+The bell at the top opens **Alerts**: problems TainerHub noticed and notices of what people did, open ones first, then what happened earlier (kept for 90 days). The bell shows how many are open. You see the alerts for the hosts you can see; notices about sign-ins, users, security changes and settings only show to admins with every host. Use **Show** above the earlier ones to hide the lower levels.
 
 TainerHub checks every 30 seconds, from what agents already send, for:
 
@@ -797,7 +797,7 @@ TainerHub checks every 30 seconds, from what agents already send, for:
 | **Move failed** | moving a stack or container to another host fails, or a hub restart interrupts it | on | error |
 | **Move activity** | a move starts or finishes, or an old copy is deleted | on | info |
 | **Security change** | a role or a user's hosts change, a passkey, password or recovery codes change, an API token is made or revoked, sign-in or HTTPS settings change, or a host is enrolled again (its old certificate stops working) | on | warning |
-| **Failed sign-ins** | this many failed sign-ins within 10 minutes (at most one notice per 10 minutes) | 5 | warning |
+| **Failed sign-ins** | this many failed sign-ins within 10 minutes (at most one notice per 10 minutes). The notice names the accounts tried and only counts names that aren't accounts, so a password typed in the username box never reaches a channel | 5 | warning |
 | **Stack activity** | someone creates, edits, deploys, stops, removes or rolls back a stack | on | info |
 | **Container activity** | someone starts, stops, restarts, updates, creates or removes a container, or removes an image, volume or network; and what each [automatic prune](#automatic-prune) freed, or why it failed | on | info |
 | **Host changes** | a host is added, removed or renamed, or its agent, Docker Engine or OS packages are updated | on | info |

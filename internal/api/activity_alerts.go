@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/prezmc/tainerhub/internal/store"
 )
@@ -117,7 +118,8 @@ func (s *Server) alertActivity(ctx context.Context, e store.AuditEntry) {
 		return
 	}
 	if e.Action == "login.failed" {
-		go s.Mon.SignInFailed(context.WithoutCancel(ctx), e.Target)
+		ctx := context.WithoutCancel(ctx)
+		go func() { s.Mon.SignInFailed(ctx, s.accountName(ctx, e.Target)) }()
 		return
 	}
 	var d map[string]any
@@ -198,4 +200,28 @@ func (s *Server) alertActivity(ctx context.Context, e store.AuditEntry) {
 		}
 	}
 	go s.Mon.Activity(ctx, a.rule, hostID, host, name, title, detail)
+}
+
+// accountName is the account a failed sign-in tried, as the account is
+// spelled, or "" when no account has that name. Only account names go into
+// the sign-in notice: whatever else was typed (a password by mistake, or
+// text made to look like a link in a chat channel) is only counted.
+func (s *Server) accountName(ctx context.Context, name string) string {
+	if name == "" {
+		return ""
+	}
+	look := s.userByName
+	if look == nil {
+		if s.Store == nil {
+			return ""
+		}
+		look = s.Store.UserByUsername
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	u, err := look(ctx, name)
+	if err != nil {
+		return ""
+	}
+	return u.Username
 }
