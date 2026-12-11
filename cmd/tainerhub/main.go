@@ -210,6 +210,14 @@ func run(log *slog.Logger) error {
 		}}
 	// reg.OnEvent is set once the API server exists (see below).
 	reg.OnSnapshot = mon.Snapshot
+	reg.OnCloned = func(hostID, name string, addrs []string, n int) {
+		log.Warn("agent connections keep replacing each other from different addresses: two machines may share one agent certificate",
+			"host", name, "host_id", hostID, "replacements", n, "addresses", addrs)
+		mon.Activity(context.WithoutCancel(ctx), "securityChange", hostID, name, "",
+			"Two machines may be connecting as "+name,
+			fmt.Sprintf("Its connection was taken over %d times in %d minutes, from %s. A cloned VM or a restored backup may be running with the same agent certificate, so commands can land on either machine. Turn one off, or remove the host and add it again.",
+				n, int(registry.CloneWindow.Minutes()), strings.Join(addrs, ", ")))
+	}
 	for _, mv := range interrupted { // alert like any failed move
 		name := mv.FromHost
 		if h, err := st.GetHost(ctx, mv.FromHost); err == nil {

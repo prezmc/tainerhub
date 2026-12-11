@@ -81,6 +81,10 @@ type Registry struct {
 	// images needs, just before it is sent (see api's addRegistryAuth). Set
 	// it before agents connect.
 	AddAuth func(ctx context.Context, a *Agent, cmd *wire.Command)
+	// OnCloned, if set, is called (on its own goroutine) when a host's
+	// connections keep replacing each other from different addresses:
+	// likely two machines with one agent certificate (see clones.go).
+	OnCloned func(hostID, name string, addrs []string, replacements int)
 
 	chMu    sync.Mutex
 	changed chan struct{}
@@ -106,6 +110,9 @@ type Registry struct {
 	checkMu sync.Mutex
 	checks  map[string]*hostCheck // host ID -> image update checks; kept across reconnects
 	now     func() time.Time      // tests set a fake clock; nil: time.Now
+
+	replMu sync.Mutex
+	repl   map[string]*replHistory // host ID -> recent replaced connections
 }
 
 // SetStatsFromDocker records a host's stats source and tells its agent now
@@ -331,6 +338,7 @@ func (r *Registry) AttachFrom(hostID, name, remoteIP string, cancel context.Canc
 	a.tell(wire.HubMessage{StatsFromDocker: &fromDocker})
 	if old != nil {
 		old.cancel()
+		r.noteReplacement(hostID, name, old.RemoteIP, remoteIP)
 	} else {
 		r.AddActivity(Activity{Kind: "host", Action: "connected", HostID: hostID, Host: name})
 	}

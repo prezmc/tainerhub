@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/prezmc/tainerhub/internal/store"
 	"github.com/prezmc/tainerhub/internal/wire"
@@ -24,7 +26,7 @@ func (s *Server) AgentNote(hostID string, ev wire.DockerEvent) {
 		return
 	}
 	var n startOrderNote
-	if json.Unmarshal([]byte(ev.Detail), &n) != nil || n.Stack == "" {
+	if json.Unmarshal([]byte(ev.Detail), &n) != nil || !n.clean() {
 		return
 	}
 	host := hostID
@@ -34,6 +36,58 @@ func (s *Server) AgentNote(hostID string, ev wire.DockerEvent) {
 	e := store.AuditEntry{Actor: "TainerHub", Action: "stack.start_order", Target: host + "/" + n.Stack, HostIDs: []string{hostID}}
 	e.Detail, _ = json.Marshal(map[string]any{"restarted": n.Restarted, "problems": n.Problems})
 	s.writeAudit(context.Background(), e)
+}
+
+// Caps on what an agent's start-order note may put in the audit log and
+// the alerts it raises.
+const (
+	maxNoteServices = 50
+	maxNoteProblems = 20
+	maxProblemLen   = 300
+)
+
+// clean drops what an agent shouldn't be able to put in the audit log or
+// an alert: a stack name that isn't one, service names that aren't, odd
+// characters and overlong or too many entries. It reports false when the
+// stack name is bad, so the note is ignored.
+func (n *startOrderNote) clean() bool {
+	if !wire.ValidStackName(n.Stack) {
+		return false
+	}
+	var restarted []string
+	for _, svc := range n.Restarted {
+		if len(restarted) == maxNoteServices {
+			break
+		}
+		if wire.ValidContainerRef(svc) {
+			restarted = append(restarted, svc)
+		}
+	}
+	var problems []string
+	for _, p := range n.Problems {
+		if len(problems) == maxNoteProblems {
+			break
+		}
+		p = strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) || r == unicode.ReplacementChar {
+				return ' '
+			}
+			return r
+		}, p)
+		p = strings.TrimSpace(p)
+		if len(p) > maxProblemLen {
+			cut := maxProblemLen
+			for cut > 0 && !utf8.RuneStart(p[cut]) {
+				cut--
+			}
+			p = p[:cut] + "…"
+		}
+		if p != "" {
+			problems = append(problems, p)
+		}
+	}
+	n.Restarted, n.Problems = restarted, problems
+	return true
 }
 
 // startOrderAlert words a start-order note for the alerts.
