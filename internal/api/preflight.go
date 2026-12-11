@@ -503,7 +503,7 @@ func (s *Server) preflight(ctx context.Context, h store.Host, stacks []store.Sta
 	st := a.Status()
 	ph := preflightHost{Name: h.Name, Hello: st.Hello, Containers: st.Containers, Stacks: stacks, HostID: h.ID,
 		SuggestTags: func(repo, want, arch string) []string { return s.hubTagsFor(ctx, repo, want, arch) }}
-	files := &wire.StackFiles{Compose: in.Compose, Env: in.Env}
+	files := &wire.StackFiles{Compose: in.Compose, Env: in.Env, Restricted: restricted}
 	if st.Hello == nil || st.Hello.Stacks == nil || !st.Hello.Stacks.Preflight {
 		raw, err := a.Operate(ctx, wire.Operation{Kind: wire.OpStackPreview, Target: in.Name, Files: files})
 		if err != nil {

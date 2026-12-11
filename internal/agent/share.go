@@ -222,7 +222,7 @@ func (d *SocketDocker) checkShare(ctx context.Context, s *wire.ShareVolume, imag
 	body := map[string]any{
 		"Image":           image,
 		"Entrypoint":      cmd,
-		"Labels":          map[string]string{helperLabel: "share-check"},
+		"Labels":          helperLabels("share-check"),
 		"NetworkDisabled": true,
 		"HostConfig": map[string]any{
 			"Mounts": []map[string]any{{

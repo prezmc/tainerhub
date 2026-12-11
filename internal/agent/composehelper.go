@@ -28,7 +28,7 @@ const overrideMarker = "# Added by TainerHub"
 // agentMount is a read-only host path the agent can be given from the
 // Hosts page, by adding it to the agent's service in compose.override.yml.
 type agentMount struct {
-	key  string // what the hub asks for (compose-helper --mount KEY)
+	key  string // what the hub asks for (compose-helper --try-mount KEY)
 	spec string // the compose volume line
 	why  string // a comment line in the override
 }
@@ -154,19 +154,18 @@ func writeOverride(path, service, key string) error {
 // ComposeHelper runs in the short-lived updater container, then becomes
 // docker compose:
 //
-//	tainerhub-agent compose-helper --override PATH --service NAME [--mount KEY] -- <compose args>
-//
-// writes the override with mount KEY (cgroup without --mount, which is all
-// it did before there were others) and fails if it can't: the admin asked
-// for that mount.
-//
 //	tainerhub-agent compose-helper --override PATH --service NAME --try-mount KEY --project P -- <compose args>
 //
 // is an agent update that also tries to add mount KEY. The update never
 // fails because of it: when the override can't be written (a file the user
 // wrote is there), the merged files don't check out, compose fails with it,
-// or the agent doesn't stay up with it, the override goes back to what it
-// was and compose runs as it would have without it.
+// or the agent doesn't stay up and healthy with it, the override goes back
+// to what it was and compose runs as it would have without it.
+//
+// (It once also took --mount KEY, which wrote the override and then ran
+// compose without it. Nothing has used that since --try-mount; the helper
+// always runs the image of the agent that starts it, so no older agent can
+// ask a newer helper for it.)
 func ComposeHelper(args []string) error {
 	return composeHelper(args, realHelperEnv())
 }
@@ -181,13 +180,12 @@ type helperEnv struct {
 
 type helperArgs struct {
 	override, service, mount, project string
-	try                               bool
 	compose                           []string
 }
 
 func parseHelperArgs(args []string) (helperArgs, error) {
-	usage := errors.New("usage: compose-helper --override PATH --service NAME [--mount KEY | --try-mount KEY --project NAME] -- COMPOSE ARGS")
-	h := helperArgs{mount: "cgroup"}
+	usage := errors.New("usage: compose-helper --override PATH --service NAME --try-mount KEY --project NAME -- COMPOSE ARGS")
+	var h helperArgs
 	seen := map[string]bool{}
 	for len(args) > 0 && args[0] != "--" {
 		if len(args) < 2 || seen[args[0]] {
@@ -199,10 +197,8 @@ func parseHelperArgs(args []string) (helperArgs, error) {
 			h.override = v
 		case "--service":
 			h.service = v
-		case "--mount":
-			h.mount = v
 		case "--try-mount":
-			h.mount, h.try = v, true
+			h.mount = v
 		case "--project":
 			h.project = v
 		default:
@@ -210,7 +206,7 @@ func parseHelperArgs(args []string) (helperArgs, error) {
 		}
 		args = args[2:]
 	}
-	if len(args) == 0 || h.override == "" || h.service == "" || (seen["--mount"] && h.try) || h.try != (h.project != "") {
+	if len(args) == 0 || h.override == "" || h.service == "" || h.mount == "" || h.project == "" {
 		return h, usage
 	}
 	h.compose = args[1:]
@@ -221,12 +217,6 @@ func composeHelper(args []string, env helperEnv) error {
 	h, err := parseHelperArgs(args)
 	if err != nil {
 		return err
-	}
-	if !h.try {
-		if err := writeOverride(h.override, h.service, h.mount); err != nil {
-			return err
-		}
-		return env.exec(h.compose)
 	}
 	prev, readErr := os.ReadFile(h.override)
 	existed := readErr == nil
@@ -252,7 +242,7 @@ func composeHelper(args []string, env helperEnv) error {
 		return env.exec(h.compose)
 	}
 	if !env.steady(h.project, h.service) {
-		restore("the agent didn't stay up with it")
+		restore("the agent didn't stay up (and healthy, if it has a health check) with it")
 		return env.exec(h.compose)
 	}
 	return nil
@@ -296,42 +286,118 @@ func realHelperEnv() helperEnv {
 			return syscall.Exec(composeBin, append([]string{composeBin}, args...), os.Environ())
 		},
 		steady: func(project, service string) bool {
-			return containerSteady(project, service, 10*time.Second, 60*time.Second)
+			// Long enough for the health check (every 30s in TainerHub's
+			// compose files) to pass once the agent reaches the hub, which
+			// on the hub's own server is being recreated too.
+			return containerSteady(project, service, 10*time.Second, 150*time.Second)
 		},
 		log: os.Stderr,
 	}
 }
 
-// containerSteady waits for the compose service's container to be running
-// for hold in a row (not restarting, not exited), up to limit, asking the
-// Docker socket the helper is given.
+// containerSteady waits for the compose service's container to be steady
+// for hold in a row, up to limit, asking the Docker socket the helper is
+// given. See steadyProbe.wait.
 func containerSteady(project, service string, hold, limit time.Duration) bool {
 	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", "/var/run/docker.sock")
 		},
 	}}
+	return steadyProbe{client: client, base: "http://docker", poll: 2 * time.Second}.wait(project, service, hold, limit)
+}
+
+// steadyProbe asks a Docker API (base) about a compose service's container.
+type steadyProbe struct {
+	client *http.Client
+	base   string
+	poll   time.Duration
+}
+
+// wait reports whether the service's container was steady for hold in a
+// row before limit: running (not restarting, not exited), healthy when it
+// has a health check, and the same container all along (same ID, start
+// time and restart count, so a crash loop that is "running" at every look
+// doesn't count).
+//
+// The agent's health check passes only once the agent has heard from the
+// hub since it started (it clears the old mark when it starts, see
+// Agent.Run), so with the health check in TainerHub's compose files this
+// also means the recreated agent reconnected. Without one, running is all
+// it can tell.
+func (p steadyProbe) wait(project, service string, hold, limit time.Duration) bool {
 	filters, _ := json.Marshal(map[string][]string{"label": {
 		"com.docker.compose.project=" + project, "com.docker.compose.service=" + service}})
-	u := "http://docker/containers/json?all=1&filters=" + url.QueryEscape(string(filters))
+	list := p.base + "/containers/json?all=1&filters=" + url.QueryEscape(string(filters))
 	var since time.Time
-	for end := time.Now().Add(limit); time.Now().Before(end); time.Sleep(2 * time.Second) {
-		var cs []struct{ State string }
-		resp, err := client.Get(u)
-		if err == nil {
-			err = json.NewDecoder(resp.Body).Decode(&cs)
-			resp.Body.Close()
-		}
-		if err != nil || len(cs) == 0 || cs[0].State != "running" {
-			since = time.Time{}
+	var seen string // ID, start time and restart count of the container being timed
+	for end := time.Now().Add(limit); time.Now().Before(end); time.Sleep(p.poll) {
+		key, ok := p.look(list)
+		if !ok {
+			since, seen = time.Time{}, ""
 			continue
 		}
-		if since.IsZero() {
-			since = time.Now()
+		if key != seen {
+			since, seen = time.Now(), key
 		}
 		if time.Since(since) >= hold {
 			return true
 		}
 	}
 	return false
+}
+
+// look returns what identifies the service's container's current run, and
+// whether it is up (and healthy, when it has a health check).
+func (p steadyProbe) look(list string) (string, bool) {
+	var cs []struct {
+		ID string `json:"Id"`
+	}
+	if err := p.getJSON(list, &cs); err != nil || len(cs) != 1 || !validContainerID(cs[0].ID) {
+		return "", false
+	}
+	var insp struct {
+		RestartCount int
+		State        struct {
+			Status    string
+			StartedAt string
+			Health    *struct{ Status string }
+		}
+	}
+	if err := p.getJSON(p.base+"/containers/"+cs[0].ID+"/json", &insp); err != nil {
+		return "", false
+	}
+	if insp.State.Status != "running" {
+		return "", false
+	}
+	if h := insp.State.Health; h != nil && h.Status != "" && h.Status != "none" && h.Status != "healthy" {
+		return "", false // starting or unhealthy
+	}
+	return fmt.Sprintf("%s %s %d", cs[0].ID, insp.State.StartedAt, insp.RestartCount), true
+}
+
+func (p steadyProbe) getJSON(u string, v any) error {
+	resp, err := p.client.Get(u)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("docker: %s", resp.Status)
+	}
+	return json.NewDecoder(resp.Body).Decode(v)
+}
+
+// validContainerID accepts Docker's hex container IDs only, so one can go
+// in a URL path as is.
+func validContainerID(id string) bool {
+	if len(id) == 0 || len(id) > 64 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		if !(id[i] >= '0' && id[i] <= '9' || id[i] >= 'a' && id[i] <= 'f') {
+			return false
+		}
+	}
+	return true
 }

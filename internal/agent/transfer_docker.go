@@ -3,7 +3,9 @@ package agent
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -74,7 +76,34 @@ type VolumeInfo struct {
 	Labels  map[string]string
 }
 
-const helperLabel = "tainerhub.helper"
+const (
+	helperLabel    = "tainerhub.helper"
+	helperKeyLabel = "tainerhub.helper-key"
+)
+
+// helperKey marks the helpers this agent process creates. Hiding a
+// container because it carries helperLabel alone would let anyone who
+// can set labels (an image's LABEL, say, in a power user's build) hide a
+// container from TainerHub's lists and monitoring; the key is random and
+// never shown. A helper left from before the agent restarted shows up as
+// an ordinary container, which is harmless.
+var helperKey = func() string {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b)
+}()
+
+// helperLabels are the labels of a helper of kind.
+func helperLabels(kind string) map[string]string {
+	return map[string]string{helperLabel: kind, helperKeyLabel: helperKey}
+}
+
+// ownHelper reports whether labels are those of one of this agent's helpers.
+func ownHelper(labels map[string]string) bool {
+	return labels[helperLabel] != "" && labels[helperKeyLabel] == helperKey
+}
 
 func (d *SocketDocker) HelperImage(ctx context.Context) (string, error) {
 	self, _ := os.Hostname() // Docker sets it to the container ID unless overridden
@@ -105,7 +134,7 @@ func (d *SocketDocker) CreateHelper(ctx context.Context, image string, m HelperM
 	body := map[string]any{
 		"Image":           image,
 		"Entrypoint":      []string{"/nonexistent"}, // never started
-		"Labels":          map[string]string{helperLabel: "transfer"},
+		"Labels":          helperLabels("transfer"),
 		"NetworkDisabled": true,
 		"HostConfig":      map[string]any{"Mounts": []helperMount{mt}, "NetworkMode": "none"},
 	}
@@ -240,7 +269,7 @@ func (d *SocketDocker) runDirHelperWith(ctx context.Context, mt helperMount, std
 	body := map[string]any{
 		"Image":           image,
 		"Entrypoint":      append([]string{"/tainerhub-agent", "dir-helper"}, args...),
-		"Labels":          map[string]string{helperLabel: "transfer"},
+		"Labels":          helperLabels("transfer"),
 		"NetworkDisabled": true,
 		"AttachStdin":     stdin != nil, "OpenStdin": stdin != nil, "StdinOnce": stdin != nil,
 		"AttachStdout": true, "AttachStderr": true,

@@ -4,20 +4,34 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
 )
 
+// checkSettings is what a container was created with, beyond its binds.
+type checkSettings struct {
+	User           string
+	ReadonlyRootfs bool
+	CapDrop        []string
+	CapAdd         []string
+	SecurityOpt    []string
+}
+
 // selfUpdateRig fakes the Docker API selfUpdate uses: the agent's own
 // container, the throwaway mount check, and the updater helper.
 type selfUpdateRig struct {
 	mu          sync.Mutex
-	refuseMount bool     // starting a container with a /proc bind fails, as on some LXC hosts
-	checks      []string // binds of the mount checks
-	removed     []string
-	helper      []string // the helper's entrypoint, when one was started
-	images      []string // the image of each container created
+	refuseMount bool // starting a container with a /proc bind fails, as on some LXC hosts
+	// refuseReadonly refuses the /proc bind only in a read-only container,
+	// like the agent's own: a check without the agent's settings would pass.
+	refuseReadonly bool
+	checkSec       []checkSettings // the security settings of each mount check
+	checks         []string        // binds of the mount checks
+	removed        []string
+	helper         []string // the helper's entrypoint, when one was started
+	images         []string // the image of each container created
 }
 
 func newSelfUpdateRig(t *testing.T) (*selfUpdateRig, *SocketDocker) {
@@ -32,7 +46,13 @@ func newSelfUpdateRigImage(t *testing.T, imageID string) (*selfUpdateRig, *Socke
 	mux.HandleFunc("GET /containers/{id}/json", func(w http.ResponseWriter, _ *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{
 			"Image": imageID,
-			"Config": map[string]any{"Image": "ghcr.io/prezmc/tainerhub-agent:latest", "Labels": map[string]string{
+			"HostConfig": map[string]any{
+				"ReadonlyRootfs": true,
+				"CapDrop":        []string{"ALL"},
+				"CapAdd":         []string{"DAC_READ_SEARCH"},
+				"SecurityOpt":    []string{"no-new-privileges:true", "apparmor=docker-default"},
+			},
+			"Config": map[string]any{"Image": "ghcr.io/prezmc/tainerhub-agent:latest", "User": "0:0", "Labels": map[string]string{
 				"com.docker.compose.project":              "tainerhub-agent",
 				"com.docker.compose.project.working_dir":  "/opt/tainerhub-agent",
 				"com.docker.compose.project.config_files": "/opt/tainerhub-agent/compose.yml",
@@ -41,24 +61,33 @@ func newSelfUpdateRigImage(t *testing.T, imageID string) (*selfUpdateRig, *Socke
 		})
 	})
 	created := map[string][]string{} // name -> binds
+	readonly := map[string]bool{}
 	var entry map[string][]string
 	mux.HandleFunc("POST /containers/create", func(w http.ResponseWriter, req *http.Request) {
 		var spec struct {
 			Image      string
+			User       string
 			Entrypoint []string
-			HostConfig struct{ Binds []string }
+			HostConfig struct {
+				Binds []string
+				checkSettings
+			}
 		}
 		json.NewDecoder(req.Body).Decode(&spec)
 		name := req.URL.Query().Get("name")
 		r.mu.Lock()
 		r.images = append(r.images, spec.Image)
 		created[name] = spec.HostConfig.Binds
+		readonly[name] = spec.HostConfig.ReadonlyRootfs
 		if entry == nil {
 			entry = map[string][]string{}
 		}
 		entry[name] = spec.Entrypoint
 		if strings.HasPrefix(name, "tainerhub-mountcheck-") {
 			r.checks = append(r.checks, strings.Join(spec.HostConfig.Binds, ","))
+			sec := spec.HostConfig.checkSettings
+			sec.User = spec.User
+			r.checkSec = append(r.checkSec, sec)
 		}
 		r.mu.Unlock()
 		json.NewEncoder(w).Encode(map[string]string{"Id": name})
@@ -68,7 +97,7 @@ func newSelfUpdateRigImage(t *testing.T, imageID string) (*selfUpdateRig, *Socke
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		for _, b := range created[id] {
-			if r.refuseMount && strings.HasPrefix(b, "/proc") {
+			if (r.refuseMount || r.refuseReadonly && readonly[id]) && strings.HasPrefix(b, "/proc") {
 				w.WriteHeader(http.StatusInternalServerError)
 				json.NewEncoder(w).Encode(map[string]string{"message": `error mounting "/proc/1/net/dev" to rootfs at "/host/proc/net/dev": no such file or directory`})
 				return
@@ -165,5 +194,62 @@ func TestSelfUpdateNeedsImageID(t *testing.T) {
 	_, d := newSelfUpdateRigImage(t, "")
 	if _, err := d.selfUpdate(context.Background(), "", nil); err == nil || !strings.Contains(err.Error(), "which image") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// The mount check runs with the agent's own read-only root, capabilities,
+// security options and user, so it fails wherever the recreated agent
+// would: here Docker refuses the bind only in a read-only container.
+func TestCheckAgentSec(t *testing.T) {
+	r, d := newSelfUpdateRig(t)
+	r.refuseReadonly = true
+	if _, err := d.selfUpdate(context.Background(), "net", nil); err == nil || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Fatalf("err = %v", err)
+	}
+	if r.helper != nil {
+		t.Fatalf("started the updater anyway: %q", r.helper)
+	}
+	want := checkSettings{
+		User:           "0:0",
+		ReadonlyRootfs: true,
+		CapDrop:        []string{"ALL"},
+		CapAdd:         []string{"DAC_READ_SEARCH"},
+		SecurityOpt:    []string{"no-new-privileges:true", "apparmor=docker-default"},
+	}
+	if len(r.checkSec) != 1 || !reflect.DeepEqual(r.checkSec[0], want) {
+		t.Fatalf("mount check settings = %+v, want %+v", r.checkSec, want)
+	}
+	// A plain update on that server leaves the mount out.
+	r, d = newSelfUpdateRig(t)
+	r.refuseReadonly = true
+	res, err := d.selfUpdate(context.Background(), "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.NetMount || len(r.helper) == 0 || r.helper[0] != "/usr/local/bin/docker-compose" {
+		t.Fatalf("netMount=%v helper=%q, want a plain update", res.NetMount, r.helper)
+	}
+}
+
+// Without no-new-privileges of its own, the check still gets it.
+func TestCheckNNP(t *testing.T) {
+	var got []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /containers/create", func(w http.ResponseWriter, req *http.Request) {
+		var spec struct {
+			HostConfig struct{ SecurityOpt []string }
+		}
+		json.NewDecoder(req.Body).Decode(&spec)
+		got = spec.HostConfig.SecurityOpt
+		json.NewEncoder(w).Encode(map[string]string{"Id": "x"})
+	})
+	mux.HandleFunc("POST /containers/{id}/start", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	mux.HandleFunc("DELETE /containers/{id}", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	d := fakeDocker(t, mux)
+	if err := d.mountCheck(context.Background(), agentImageID, agentSecurity{SecurityOpt: []string{"label=disable"}}, "/proc:/host/proc:ro"); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, []string{"label=disable", "no-new-privileges:true"}) {
+		t.Fatalf("SecurityOpt = %q", got)
 	}
 }

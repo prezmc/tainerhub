@@ -627,3 +627,38 @@ func updateFailedTitle(kind, what, host string) string {
 	}
 	return "Updating " + what + " on " + host + " failed"
 }
+
+// MaxSickPerHost caps the containers per host the hub remembers as
+// unhealthy: health events can name containers that don't exist.
+const MaxSickPerHost = 1000
+
+// sickCount is how many of a host's containers are remembered as unhealthy.
+func (m *Monitor) sickCount(hostID string) int {
+	n := 0
+	for k := range m.sick {
+		if h, _, _ := strings.Cut(k, "/"); h == hostID {
+			n++
+		}
+	}
+	return n
+}
+
+// pruneSick forgets a host's unhealthy containers that its snapshot doesn't
+// list, unless Docker said so after the snapshot was taken (see
+// containerRules).
+func (m *Monitor) pruneSick(hostID string, s *wire.Snapshot) {
+	if len(m.sick) == 0 {
+		return
+	}
+	names := make(map[string]bool, len(s.Containers))
+	for i := range s.Containers {
+		names[s.Containers[i].Name] = true
+	}
+	snapAt := time.Unix(s.At, 0)
+	for k, t := range m.sick {
+		h, name, _ := strings.Cut(k, "/")
+		if h == hostID && !names[name] && !t.After(snapAt) {
+			delete(m.sick, k)
+		}
+	}
+}

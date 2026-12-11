@@ -267,3 +267,26 @@ func realComposeBin() string {
 	}
 	return ""
 }
+
+// A power user's preflight doesn't read env_file paths (which could be
+// anywhere on the host) to resolve the stack (security review 2026-12-10,
+// L10); an admin's still does.
+func TestPreflightRestrictedSkipsEnvResolution(t *testing.T) {
+	r, logs := fakeCompose(t)
+	restrictedAgent(r)
+	ctx := context.Background()
+	for _, restricted := range []bool{true, false} {
+		if _, err := r.Preflight(ctx, "app", wire.StackFiles{Compose: goodCompose, Restricted: restricted}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var configs []string
+	for _, c := range calls(t, logs) {
+		if strings.Contains(c, "config --format json") {
+			configs = append(configs, c)
+		}
+	}
+	if len(configs) != 2 || !strings.HasSuffix(configs[0], "--no-env-resolution") || strings.Contains(configs[1], "--no-env-resolution") {
+		t.Fatalf("config calls: %q", configs)
+	}
+}

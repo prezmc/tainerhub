@@ -254,7 +254,7 @@ func (s *Server) routes() []route {
 		rt("PUT /api/registries/{rid}", "admin", scopeHub, s.updateRegistry),
 		rt("DELETE /api/registries/{rid}", "admin", scopeHub, s.deleteRegistry),
 		rt("POST /api/registries/{rid}/test", "admin", scopeHub, s.testRegistry),
-		// alert rules and channels; adding or changing a channel needs a fresh sign-in
+		// alert rules and channels; changes and tests to a new address need a fresh sign-in
 		rt("GET /api/notifications", "admin", scopeHub, s.getNotifications),
 		rt("PUT /api/notifications/rules", "admin", scopeHub, s.putAlertRules),
 		rt("POST /api/notifications/channels", "admin", scopeHub, s.addChannel),

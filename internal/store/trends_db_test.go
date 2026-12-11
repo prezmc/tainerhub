@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -72,6 +73,15 @@ func TestTrendsAndAlertsDB(t *testing.T) {
 	web, _ := s.TrendPoints(ctx, h.ID, "web", TrendHour, now.Add(-3*time.Hour))
 	if len(web) != 2 || web[0].CPU != nil || *web[1].Disk != 1023 {
 		t.Errorf("container hours %+v", web)
+	}
+	// The database refuses container names over 255 bytes (migration 0022).
+	long := TrendPoint{Level: TrendFive, HostID: h.ID, Container: strings.Repeat("x", 256), At: now, Samples: 1}
+	if err := s.AddTrendPoints(ctx, []TrendPoint{long}); err == nil {
+		t.Error("a 256-byte container name was stored")
+	}
+	long.Container = strings.Repeat("x", 255)
+	if err := s.AddTrendPoints(ctx, []TrendPoint{long}); err != nil {
+		t.Errorf("a 255-byte container name: %v", err)
 	}
 	all, _ := s.HostTrendPoints(ctx, TrendFive, now.Add(-3*time.Hour))
 	n := 0

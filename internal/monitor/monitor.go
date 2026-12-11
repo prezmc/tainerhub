@@ -97,6 +97,7 @@ type Monitor struct {
 	closed   []store.TrendPoint
 	hostAt   map[string]int64 // last host sample recorded, per host
 	memTotal map[string]int64 // each host's memory, from its hello
+	capped   map[string]bool  // hosts whose container series were capped (logged once)
 
 	// incidents
 	loaded   bool
@@ -675,7 +676,7 @@ func (m *Monitor) Event(hostID string, ev wire.DockerEvent) {
 		m.ooms[k] = now
 		return
 	case "health_status: unhealthy":
-		if _, ok := m.sick[k]; !ok {
+		if _, ok := m.sick[k]; !ok && m.sickCount(hostID) < MaxSickPerHost {
 			m.sick[k] = now
 		}
 		return

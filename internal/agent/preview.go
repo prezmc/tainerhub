@@ -83,9 +83,13 @@ func (r *StackRunner) config(ctx context.Context, name string, f wire.StackFiles
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, r.Bin, "--project-name", name,
+	args := []string{"--project-name", name,
 		"--file", filepath.Join(tmp, composeFile), "--project-directory", dir,
-		"--env-file", filepath.Join(tmp, envFile), "config", "--format", "json")
+		"--env-file", filepath.Join(tmp, envFile), "config", "--format", "json"}
+	if f.Restricted {
+		args = append(args, "--no-env-resolution")
+	}
+	cmd := exec.CommandContext(ctx, r.Bin, args...)
 	cmd.Env = r.env()
 	cmd.Dir = r.Dir
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

@@ -64,6 +64,7 @@ func (r *StackRunner) restrictedProblems(ctx context.Context, resolved []byte, n
 		StackFiles: files,
 		Writable:   writable,
 		Reads:      reads,
+		ReadFile:   os.ReadFile,
 	}
 	problems := wire.CheckRestricted(resolved, name, dir, opt)
 	return append(problems, bindSymlinks(resolved, dir)...), nil

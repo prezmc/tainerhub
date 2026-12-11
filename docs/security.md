@@ -117,7 +117,9 @@ A power user can create stacks and then run, update, edit and delete those stack
 - anything the host follows by path inside a folder a container can write: another bind mount, a stack file, an env or label file, a secret or config file, a build context or Dockerfile. A container can swap any folder below its mount for a symlink, and Docker follows bind sources again at every start; the folder it mounted itself can't be swapped from inside. The folders counted as writable are the stack's own writable binds and those of every container running on the host, since an old container keeps writing until the deploy replaces it;
 - external volumes and networks, volume and network names other than compose's own (`<project>_<name>`), names already used by another project, volume drivers and `driver_opts` (the local driver with `o=bind` mounts any folder), network drivers other than bridge;
 - `env_file`, `label_file`, secrets and configs from outside the stack's folder or from the agent's environment, `volumes_from` another container;
-- builds from outside the stack's folder, with host networking, SSH forwarding, entitlements or local cache paths;
+- builds from outside the stack's folder, with host networking, SSH forwarding, entitlements or local cache paths; remote build contexts, `ADD` of a URL or Git repository, and `# syntax=` frontends other than `docker/dockerfile` (the daemon fetches those from the host's network, which reaches services only the host can);
+- logging drivers other than `json-file`, `local` and `none` (Docker dials syslog, gelf and the like from the host's network), `oom_kill_disable` and a negative `oom_score_adj`;
+- TainerHub's own `tainerhub-rollback/` images;
 - build `tags`, and an `image:` name on a service that builds, unless it starts with `tainerhub.local/<stack>/`. Docker keeps images by name for the whole host, so a build named like an image something else runs (the agent's own image, or an admin's stack's) would replace what that runs next;
 - `include:` and `extends: file:` files that aren't the stack's own files, `include` with `project_directory`, and paths in them with variables. Compose reads those while it loads the stack, so they leave no trace in the resolved file; the stack's own files are kept out of every folder a container can write (see above), so what was checked is what runs;
 - the reserved labels `com.docker.compose.*` and `tainerhub.*`;
@@ -288,6 +290,15 @@ Be clear-eyed about this:
 - CI runs `govulncheck` on the Go code and `npm audit` on the web UI.
 - Each build is pushed under an immutable version tag (`0.1.0-<commit>`) and scanned with Trivy, failing on fixable high or critical CVEs. Accepted exceptions are listed in `.trivyignore`, each with a reason and an expiry date. Only after the scan passes does `:latest` move to the new build.
 - Images carry an SBOM and build provenance attestations.
+- Each scanned build is signed with [cosign](https://docs.sigstore.dev/) keyless signing: the signature's certificate names TainerHub's CI workflow on `main`, and is recorded in the public Rekor log. To check an image before you pull or update it yourself:
+
+  ```sh
+  cosign verify ghcr.io/prezmc/tainerhub-agent:latest \
+    --certificate-identity https://github.com/prezmc/tainerhub/.github/workflows/ci.yml@refs/heads/main \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com
+  ```
+
+  (Use `ghcr.io/prezmc/tainerhub` for the hub.) It prints the signed digest; `docker pull ghcr.io/prezmc/tainerhub-agent@sha256:…` pulls exactly that. Builds from before signing was added aren't signed. TainerHub's own **Update** button doesn't check signatures yet: it pulls `:latest` as `docker compose pull` would, so verify by hand if you want that check.
 - Dependabot keeps Go, npm, GitHub Actions and base-image dependencies current.
 - The privileged helper image used for Docker upgrades, OS updates and installing network share tools is pinned by digest.
 

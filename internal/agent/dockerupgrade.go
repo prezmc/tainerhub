@@ -147,7 +147,7 @@ func (d *SocketDocker) runOnHost(ctx context.Context, script string) (string, er
 	resp, err := d.doBody(ctx, http.MethodPost, "/containers/create", url.Values{"name": {name}}, map[string]any{
 		"Image":  image,
 		"Cmd":    []string{"nsenter", "-t", "1", "-m", "-u", "-n", "-i", "--", "/bin/sh", "-c", script},
-		"Labels": map[string]string{"tainerhub.helper": "host"},
+		"Labels": helperLabels("host"),
 		"HostConfig": map[string]any{
 			"Privileged": true,
 			"PidMode":    "host",

@@ -255,7 +255,7 @@ func (d *SocketDocker) List(ctx context.Context) ([]wire.Container, error) {
 	defer func() { d.forgetConfigImages(live) }()
 	out := make([]wire.Container, 0, len(raw))
 	for _, r := range raw {
-		if r.Labels[helperLabel] != "" {
+		if ownHelper(r.Labels) {
 			continue // the agent's own short-lived helpers aren't the user's containers
 		}
 		live[r.ID] = true
@@ -377,7 +377,7 @@ func (d *SocketDocker) Events(ctx context.Context, fn func(wire.DockerEvent)) er
 		if strings.HasPrefix(ev.Action, "exec_") { // noisy and not useful in the fleet view
 			continue
 		}
-		if ev.Actor.Attributes[helperLabel] != "" {
+		if ownHelper(ev.Actor.Attributes) {
 			continue // the agent's own short-lived helpers (copies, measurements)
 		}
 		fn(wire.DockerEvent{

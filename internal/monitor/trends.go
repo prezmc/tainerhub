@@ -3,11 +3,28 @@ package monitor
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/prezmc/tainerhub/internal/store"
 	"github.com/prezmc/tainerhub/internal/wire"
 )
+
+// MaxContainerSeries caps the containers a host's trends follow in one
+// 5-minute period, so an agent reporting endless fake containers can't fill
+// the hub's disk. Past it, the first by name are kept.
+const MaxContainerSeries = 1000
+
+// maxTrendName: the longest container name trends store (bytes; migration
+// 0022 enforces it in the database too).
+const maxTrendName = 255
+
+// trendName reports whether a container name can have a trend: a valid
+// Docker name, not "" (the host's own series).
+func trendName(name string) bool {
+	return len(name) <= maxTrendName && wire.ValidContainerRef(name)
+}
 
 // series is one host's (container "") or one container's trend.
 type series struct {
@@ -116,14 +133,37 @@ func (m *Monitor) Snapshot(hostID string, s *wire.Snapshot) {
 			a.netN++
 		}
 	}
+	m.pruneSick(hostID, s)
+	var cs []*wire.Container
 	for i := range s.Containers {
 		c := &s.Containers[i]
+		_, hasSize := StorageOf(c.Size)
+		if (c.State == "running" || hasSize) && trendName(c.Name) {
+			cs = append(cs, c)
+		}
+	}
+	slices.SortFunc(cs, func(a, b *wire.Container) int { return strings.Compare(a.Name, b.Name) })
+	// Series this host already has in this period count against the cap,
+	// so new names in every snapshot can't get past it either.
+	n := 0
+	for k, a := range m.acc {
+		if k.host == hostID && k.container != "" && a.start.Equal(start) {
+			n++
+		}
+	}
+	dropped := 0
+	for _, c := range cs {
 		size, hasSize := StorageOf(c.Size)
 		running := c.State == "running"
-		if !running && !hasSize {
-			continue
+		k := series{hostID, c.Name}
+		if a := m.acc[k]; a == nil || !a.start.Equal(start) {
+			if n >= MaxContainerSeries {
+				dropped++
+				continue
+			}
+			n++
 		}
-		a := get(series{hostID, c.Name})
+		a := get(k)
 		a.n++
 		if running {
 			a.cpuSum += c.CPU
@@ -139,6 +179,13 @@ func (m *Monitor) Snapshot(hostID string, s *wire.Snapshot) {
 		if hasSize {
 			a.disk, a.hasDisk = size, true
 		}
+	}
+	if dropped > 0 && !m.capped[hostID] {
+		if m.capped == nil {
+			m.capped = map[string]bool{}
+		}
+		m.capped[hostID] = true
+		m.Log.Warn("trends: too many containers, some not recorded", "host", hostID, "max", MaxContainerSeries, "dropped", dropped)
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"os"
@@ -145,6 +146,11 @@ func (a *Agent) path(name string) string { return filepath.Join(a.cfg.DataDir, n
 // Run enrolls if needed, then connects and reconnects until ctx ends.
 func (a *Agent) Run(ctx context.Context) error {
 	a.root = ctx
+	// The health check reads "connected" from the data volume, which
+	// outlives this container: clear the last run's mark so the check
+	// passes only once this run has heard from the hub. (The updater relies
+	// on that to tell a recreated agent that runs but can't reconnect.)
+	_ = os.Remove(a.path(HealthFile))
 	// Put stacks back in depends_on order if Docker just started them all at once.
 	go a.runStartOrder(ctx, time.Now())
 	creds, err := a.loadCreds()
@@ -189,14 +195,26 @@ func (a *Agent) Run(ctx context.Context) error {
 		if time.Since(started) > time.Minute {
 			backoff = time.Second
 		}
-		a.log.Warn("disconnected from hub", "err", err, "retry_in", backoff)
+		wait := jitter(backoff)
+		a.log.Warn("disconnected from hub", "err", err, "retry_in", wait.Round(time.Millisecond))
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-time.After(backoff):
+		case <-time.After(wait):
 		}
 		backoff = min(backoff*2, time.Minute)
 	}
+}
+
+// jitter spreads a reconnect wait over [d/2, d], so many agents cut off
+// at once (a hub restart) don't all come back in step, and two machines
+// sharing one certificate don't take the connection from each other on a
+// fixed beat.
+func jitter(d time.Duration) time.Duration {
+	if d <= 1 {
+		return d
+	}
+	return d/2 + rand.N(d/2+1)
 }
 
 // ---- enrollment ----

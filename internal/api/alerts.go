@@ -272,6 +272,13 @@ func (s *Server) dismissIncident(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusConflict, "it has already cleared")
 		return
 	}
+	target := inc.Target
+	if inc.Host != "" && target != "" {
+		target = inc.Host + "/" + target
+	} else if inc.Host != "" {
+		target = inc.Host
+	}
+	s.record(r, &u, "alerts.incident_dismissed", target, map[string]any{"incident": id, "rule": inc.Rule})
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -346,6 +353,10 @@ func (s *Server) getNotifications(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) putAlertRules(w http.ResponseWriter, r *http.Request) {
+	// fresh also refuses API tokens: rules can turn every alert off.
+	if !s.fresh(w, r) {
+		return
+	}
 	var in monitor.Rules
 	if !readJSON(w, r, &in) {
 		return
@@ -529,6 +540,9 @@ func (s *Server) updateChannel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteChannel(w http.ResponseWriter, r *http.Request) {
+	if !s.fresh(w, r) {
+		return
+	}
 	id := r.PathValue("nid")
 	if !validUUID(id) {
 		jsonErr(w, http.StatusNotFound, "not found")
@@ -594,17 +608,27 @@ func (s *Server) testChannel(w http.ResponseWriter, r *http.Request) {
 		res = testResult{Error: err.Error()}
 	}
 	_ = s.als().ChannelSent(context.WithoutCancel(r.Context()), c.ID, time.Now(), res.Error)
+	s.record(r, &u, "alerts.channel_tested", c.Name, map[string]any{"kind": c.Kind, "target": c.Target, "ok": res.OK})
 	writeJSON(w, http.StatusOK, res)
 }
 
 // testNewChannel sends a test message to a channel before it's saved.
 func (s *Server) testNewChannel(w http.ResponseWriter, r *http.Request) {
+	// fresh also refuses API tokens: this sends to any address entered.
+	if !s.fresh(w, r) {
+		return
+	}
 	var in channelIn
 	if !readJSON(w, r, &in) {
 		return
 	}
 	in.URL, in.Token = strings.TrimSpace(in.URL), strings.TrimSpace(in.Token)
-	if _, err := monitor.CheckChannel(in.Kind, in.URL, in.Token); err != nil {
+	target, err := monitor.CheckChannel(in.Kind, in.URL, in.Token)
+	if err != nil {
+		jsonErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := checkTestTarget(r.Context(), in.URL); err != nil {
 		jsonErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -617,5 +641,6 @@ func (s *Server) testNewChannel(w http.ResponseWriter, r *http.Request) {
 	if err := s.Mon.Send(r.Context(), monitor.Channel{Name: "test", Kind: in.Kind, URL: in.URL, Token: in.Token}, s.Mon.TestMessage(u.Username)); err != nil {
 		res = testResult{Error: err.Error()}
 	}
+	s.record(r, &u, "alerts.channel_tested", "", map[string]any{"kind": in.Kind, "target": target, "ok": res.OK})
 	writeJSON(w, http.StatusOK, res)
 }

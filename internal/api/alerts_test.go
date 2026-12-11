@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -14,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prezmc/tainerhub/internal/auth"
 	"github.com/prezmc/tainerhub/internal/monitor"
 	"github.com/prezmc/tainerhub/internal/registry"
 	"github.com/prezmc/tainerhub/internal/store"
@@ -224,6 +227,8 @@ func init() {
 func TestChannelsSealedAndTested(t *testing.T) {
 	x := newAutoRig(t)
 	f := withAlerts(t, x)
+	allowLocalTestTargets = true // the fake channel listens on 127.0.0.1
+	t.Cleanup(func() { allowLocalTestTargets = false })
 	var got []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
@@ -231,7 +236,12 @@ func TestChannelsSealedAndTested(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	// Before saving.
+	// Before saving: needs a fresh sign-in too.
+	x.fresh = false
+	if w := x.do("POST", "/api/notifications/test", `{"kind":"json","url":"`+srv.URL+`/hook"}`); w.Code != http.StatusForbidden || len(got) != 0 {
+		t.Fatalf("tested a new channel without a fresh sign-in: %d %v", w.Code, got)
+	}
+	x.fresh = true
 	w := x.do("POST", "/api/notifications/test", `{"kind":"json","url":"`+srv.URL+`/hook","token":"t0k"}`)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"ok":true`) || len(got) != 1 || !strings.Contains(got[0], "Bearer t0k") {
 		t.Fatalf("test before saving: %d %s %v", w.Code, w.Body, got)
@@ -273,6 +283,11 @@ func TestChannelsSealedAndTested(t *testing.T) {
 	if w := x.do("PUT", "/api/notifications/channels/"+c.ID, `{"url":"ftp://x"}`); w.Code != http.StatusBadRequest {
 		t.Errorf("bad url: %d", w.Code)
 	}
+	x.fresh = false
+	if w := x.do("DELETE", "/api/notifications/channels/"+c.ID, ""); w.Code != http.StatusForbidden || len(f.channels) != 1 {
+		t.Errorf("deleted a channel without a fresh sign-in: %d", w.Code)
+	}
+	x.fresh = true
 	if w := x.do("DELETE", "/api/notifications/channels/"+c.ID, ""); w.Code != http.StatusNoContent || len(f.channels) != 0 {
 		t.Errorf("delete: %d", w.Code)
 	}
@@ -280,7 +295,7 @@ func TestChannelsSealedAndTested(t *testing.T) {
 	for _, e := range x.audit {
 		acts = append(acts, e.Action)
 	}
-	if strings.Join(acts, ",") != "alerts.channel_added,alerts.channel_changed,alerts.channel_removed" {
+	if strings.Join(acts, ",") != "alerts.channel_tested,alerts.channel_added,alerts.channel_changed,alerts.channel_tested,alerts.channel_removed" {
 		t.Errorf("audit %v", acts)
 	}
 }
@@ -288,6 +303,11 @@ func TestChannelsSealedAndTested(t *testing.T) {
 func TestAlertRulesSaved(t *testing.T) {
 	x := newAutoRig(t)
 	f := withAlerts(t, x)
+	x.fresh = false
+	if w := x.do("PUT", "/api/notifications/rules", `{}`); w.Code != http.StatusForbidden || f.settings[monitor.SettingKey] != "" {
+		t.Fatalf("changed the rules without a fresh sign-in: %d %s", w.Code, w.Body)
+	}
+	x.fresh = true
 	if w := x.do("PUT", "/api/notifications/rules", `{"diskLow":{"on":true,"value":90}}`); w.Code != http.StatusBadRequest {
 		t.Fatalf("out of range: %d %s", w.Code, w.Body)
 	}
@@ -334,6 +354,89 @@ func TestUpdateFailuresReachTheMonitor(t *testing.T) {
 	}
 	if w := x.do("POST", "/api/incidents/"+strconv.FormatInt(open[0].ID, 10)+"/dismiss", ""); w.Code != 200 {
 		t.Errorf("dismiss: %d %s", w.Code, w.Body)
+	}
+}
+
+// An API token can't turn alerts off, remove a channel or send a test to a
+// new address: those need a fresh sign-in from a session. The Server has
+// no Store, so reaching the database would panic.
+func TestAlertSettingsRefuseTokens(t *testing.T) {
+	s := &Server{freshCheck: func(*http.Request) error { return nil }}
+	admin := store.User{ID: "u1", Role: "admin", Username: "ann"}
+	for name, h := range map[string]http.HandlerFunc{
+		"putAlertRules":  s.putAlertRules,
+		"addChannel":     s.addChannel,
+		"updateChannel":  s.updateChannel,
+		"deleteChannel":  s.deleteChannel,
+		"testNewChannel": s.testNewChannel,
+	} {
+		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"kind":"json","url":"http://192.0.2.10/hook"}`))
+		r.SetPathValue("nid", "6f1c2f2e-6a8e-4a43-9a65-1d0f6ad7b0a1")
+		r = withUser(r, admin, &auth.TokenInfo{ID: "t1", Name: "ci"})
+		w := httptest.NewRecorder()
+		h(w, r)
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "API token") {
+			t.Errorf("%s: status %d body %s, want 403 naming the API token", name, w.Code, w.Body)
+		}
+	}
+}
+
+func TestTestSendRefusesLocalTargets(t *testing.T) {
+	old := lookupHost
+	t.Cleanup(func() { lookupHost = old })
+	lookupHost = func(_ context.Context, host string) ([]net.IPAddr, error) {
+		switch host {
+		case "hooks.example":
+			return []net.IPAddr{{IP: net.ParseIP("192.0.2.10")}}, nil
+		case "sneaky.example": // one public answer and one on this machine
+			return []net.IPAddr{{IP: net.ParseIP("198.51.100.7")}, {IP: net.ParseIP("127.0.0.1")}}, nil
+		case "meta.example":
+			return []net.IPAddr{{IP: net.ParseIP("169.254.169.254")}}, nil
+		}
+		return nil, errors.New("no such host")
+	}
+	ctx := context.Background()
+	for _, u := range []string{
+		"http://127.0.0.1:5432/x", "http://127.9.9.9/x", "http://[::1]/x", "http://0.0.0.0/x", "http://0.1.2.3/x",
+		"http://[::]/x", "http://169.254.169.254/latest", "http://[fe80::1]/x", "http://[::ffff:127.0.0.1]/x",
+		"https://sneaky.example/x", "https://meta.example/x", "https://nowhere.example/x",
+	} {
+		if err := checkTestTarget(ctx, u); err == nil {
+			t.Errorf("%s: allowed", u)
+		}
+	}
+	for _, u := range []string{"https://hooks.example/x", "http://192.0.2.10:8080/x", "http://[2001:db8::1]/x", "http://198.51.100.7/x"} {
+		if err := checkTestTarget(ctx, u); err != nil {
+			t.Errorf("%s: %v", u, err)
+		}
+	}
+
+	// Through the handler: refused before anything is sent.
+	x := newAutoRig(t)
+	withAlerts(t, x)
+	if w := x.do("POST", "/api/notifications/test", `{"kind":"json","url":"http://127.0.0.1:1/hook"}`); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "this machine") {
+		t.Errorf("loopback test send: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestDismissIncidentAudited(t *testing.T) {
+	x := newAutoRig(t)
+	withAlerts(t, x)
+	x.s.Mon.UpdateResult(context.Background(), autoHostA, "alpha", "web", "auto", "pull failed", "")
+	if w := x.do("POST", "/api/incidents/1/dismiss", ""); w.Code != http.StatusOK {
+		t.Fatalf("dismiss: %d %s", w.Code, w.Body)
+	}
+	var found bool
+	for _, e := range x.audit {
+		if e.Action == "alerts.incident_dismissed" {
+			found = true
+			if e.Target != "alpha/web" || e.Actor != "ann" || !strings.Contains(string(e.Detail), `"rule":"updateFailed"`) {
+				t.Errorf("audit entry %+v detail %s", e, e.Detail)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("no audit entry: %+v", x.audit)
 	}
 }
 
