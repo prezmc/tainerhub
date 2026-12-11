@@ -57,6 +57,10 @@ type StackRunner struct {
 	// write (read-write bind mounts), each with a container's name. The
 	// checks on power users' stacks need it too.
 	Writable func(ctx context.Context) (map[string]string, error)
+	// ProjectVolumes, if set, lists the volumes labelled with a compose
+	// project, for the check that a power user's new stack doesn't take
+	// over a removed one's (see stackowner.go).
+	ProjectVolumes func(ctx context.Context, project string) ([]string, error)
 
 	mu    sync.Mutex
 	busy  map[string]bool
@@ -66,7 +70,7 @@ type StackRunner struct {
 // Probe checks the compose binary and the stacks folder. The result is sent
 // to the hub in Hello so the UI can explain what is missing.
 func (r *StackRunner) Probe(ctx context.Context) wire.StackSupport {
-	sup := wire.StackSupport{Dir: r.Dir, Files: true, Rollback: r.Images != nil, Preflight: true, Restricted: r.Resources != nil && r.Writable != nil}
+	sup := wire.StackSupport{Dir: r.Dir, Files: true, Rollback: r.Images != nil, Preflight: true, Restricted: r.Resources != nil && r.Writable != nil, Owners: r.ProjectVolumes != nil}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	var out bytes.Buffer
@@ -246,6 +250,8 @@ func (r *StackRunner) Run(ctx context.Context, c wire.StackCommand, out io.Write
 		if err := os.Remove(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
 			fmt.Fprintf(out, "Kept %s on the host because it still holds files (for example bind-mounted data).\n", dir)
 		}
+		// What's left (folder, volumes) stays tied to this stack.
+		r.forgetOwner(ctx, c.Name, dir, out)
 		return nil
 	}
 	return errors.New("unknown stack action")
@@ -301,6 +307,9 @@ func (cr composeRunner) writeFiles(ctx context.Context, c wire.StackCommand, dir
 	if err := restorePrevious(dir); err != nil {
 		return false, fmt.Errorf("couldn't put back the files an interrupted deploy replaced: %w", err)
 	}
+	if err := cr.r.checkOwner(ctx, c, dir); err != nil {
+		return false, err
+	}
 	if err := os.Mkdir(staging, 0o700); err != nil {
 		return false, err
 	}
@@ -348,6 +357,12 @@ func (cr composeRunner) writeFiles(ctx context.Context, c wire.StackCommand, dir
 	if c.Restricted {
 		if err := cr.checkRestricted(ctx, c, dir, out); err != nil {
 			return false, err
+		}
+	}
+	if c.StackID != "" {
+		// From now on the name's folder and volumes are this stack's.
+		if err := cr.r.setStackOwner(c.Name, c.StackID); err != nil {
+			return false, fmt.Errorf("couldn't record which stack owns %s: %w", c.Name, err)
 		}
 	}
 	accepted = true

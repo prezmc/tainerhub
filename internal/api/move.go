@@ -332,7 +332,7 @@ func (m *mover) run(ctx context.Context) (err error) {
 
 	// 3. Deploy on the target and wait for it.
 	m.say("Deploying on %s…", toName)
-	if err := m.env.stack(ctx, to, wire.StackCommand{Action: wire.StackDeploy, Name: m.st.Name, Compose: m.st.Compose, Env: m.st.Env, Files: wireFiles(m.st.Files), Restricted: m.st.Restricted}, m.out); err != nil {
+	if err := m.env.stack(ctx, to, wire.StackCommand{Action: wire.StackDeploy, Name: m.st.Name, Compose: m.st.Compose, Env: m.st.Env, Files: wireFiles(m.st.Files), Restricted: m.st.Restricted, StackID: m.st.ID, Moved: true}, m.out); err != nil {
 		return m.rollback(ctx, fmt.Errorf("deploy on %s: %w", toName, err))
 	}
 	if err := m.waitHealthy(ctx); err != nil {

@@ -123,6 +123,8 @@ A power user can create stacks and then run, update, edit and delete those stack
 - the reserved labels `com.docker.compose.*` and `tainerhub.*`;
 - any setting it doesn't know (the check is an allowlist).
 
+**Leftovers of a removed stack stay its own.** Removing a stack keeps its folder when it still holds data, and its named volumes unless you ask to delete them. The agent records which stack (by the hub's ID) last deployed under each name, in `.tainerhub-owners/` in the stacks folder, and keeps that record while anything is left. A restricted deploy is refused when the name's record belongs to another stack, or, with no record and no stack deployed there, when the folder already holds data or volumes with that project's label exist. An admin deploying the stack takes the name and its leftovers over; a stack move tells the agent the copied folder and volumes are the stack's own.
+
 An admin who saves the stack takes responsibility for it, and the check stops applying until someone below admin saves it again. The hub refuses to deploy a restricted stack to an agent too old to check it. Operators rank above power users, so they can create stacks too; theirs are restricted the same way.
 
 **What's left.** A power user can publish ports, use the host's CPU, memory and disk, pull any image and reach the network like any container. Compose's error messages, shown in the deploy output, could echo a line of a file the agent reads while resolving the stack. Combine the role with [Users limited to some hosts](#users-limited-to-some-hosts) to keep them to the machines they should use.

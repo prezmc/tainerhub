@@ -219,6 +219,22 @@ func rollbackTagsOf(tags []string) []string {
 // ResourceProject says which compose project the volume or network ("volume"
 // or "network") called name belongs to, by its label; exists is false when
 // there is none.
+// ProjectVolumes lists the volumes labelled with compose project.
+func (d *SocketDocker) ProjectVolumes(ctx context.Context, project string) ([]string, error) {
+	f, _ := json.Marshal(map[string][]string{"label": {"com.docker.compose.project=" + project}})
+	var v struct {
+		Volumes []struct{ Name string }
+	}
+	if err := d.getJSON(ctx, "/volumes", url.Values{"filters": {string(f)}}, &v); err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(v.Volumes))
+	for _, vol := range v.Volumes {
+		out = append(out, vol.Name)
+	}
+	return out, nil
+}
+
 func (d *SocketDocker) ResourceProject(ctx context.Context, kind, name string) (project string, exists bool, err error) {
 	path := "/volumes/"
 	if kind == "network" {

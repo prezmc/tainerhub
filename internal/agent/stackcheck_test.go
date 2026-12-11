@@ -53,12 +53,13 @@ echo "fake compose ok"
 func restrictedAgent(r *StackRunner) {
 	r.Resources = func(context.Context, string, string) (string, bool, error) { return "", false, nil }
 	r.Writable = func(context.Context) (map[string]string, error) { return map[string]string{}, nil }
+	r.ProjectVolumes = func(context.Context, string) ([]string, error) { return nil, nil }
 }
 
 const includeComposeFile = "include:\n  - inc.yaml\nservices:\n  web:\n    image: nginx\n"
 
 func deployCmd(compose string, restricted bool, files ...wire.StackFile) wire.StackCommand {
-	return wire.StackCommand{Action: wire.StackDeploy, Name: "app", Compose: compose, Files: files, Restricted: restricted}
+	return wire.StackCommand{Action: wire.StackDeploy, Name: "app", Compose: compose, Files: files, Restricted: restricted, StackID: "stack-1"}
 }
 
 // C1 (security review 2026-12-10): the check used to resolve the staged
@@ -150,19 +151,20 @@ func TestDeployValidatesNewIncludedFiles(t *testing.T) {
 func TestRestrictedIncludeMustBeStackFile(t *testing.T) {
 	r := includeCompose(t)
 	dir := filepath.Join(r.Dir, "app")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	var out bytes.Buffer
+	if err := r.Run(context.Background(), deployCmd(goodCompose, true), &out); err != nil {
 		t.Fatal(err)
 	}
+	// Say a container wrote it.
 	if err := os.WriteFile(filepath.Join(dir, "inc.yaml"), []byte("services: {a: {image: alpine}}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var out bytes.Buffer
 	err := r.Run(context.Background(), deployCmd(includeComposeFile, true), &out)
 	if err == nil || !strings.Contains(err.Error(), "isn't one of the stack's own files") {
 		t.Fatalf("include of a file the stack doesn't own: %v\n%s", err, out.String())
 	}
-	if fileExists(filepath.Join(dir, composeFile)) {
-		t.Fatal("a refused first deploy left its compose file in place")
+	if b, _ := os.ReadFile(filepath.Join(dir, composeFile)); string(b) != goodCompose {
+		t.Fatalf("a refused deploy left its compose file in place: %q", b)
 	}
 }
 
