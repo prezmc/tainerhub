@@ -175,6 +175,13 @@ func (r *StackRunner) Run(ctx context.Context, c wire.StackCommand, out io.Write
 	}
 
 	dir := filepath.Join(r.Dir, c.Name)
+	if c.Action != wire.StackRemove {
+		// A deploy the agent didn't finish checking: its files may not
+		// run (see writeFiles).
+		if err := restorePrevious(dir); err != nil {
+			return fmt.Errorf("couldn't put back the files an interrupted deploy replaced: %w", err)
+		}
+	}
 	deployed := fileExists(filepath.Join(dir, composeFile))
 	// A rolled-back stack keeps its override for every command but a
 	// deploy (which returns it to the newest images).
@@ -234,6 +241,7 @@ func (r *StackRunner) Run(ctx context.Context, c wire.StackCommand, out io.Write
 		r.forgetRollbackImages(ctx, c.Name)
 		removeAllManaged(dir, out)
 		_ = os.RemoveAll(filepath.Join(dir, stagingDir))
+		_ = os.RemoveAll(filepath.Join(dir, previousDir))
 		// Only removes the folder when empty: anything left is the stack's own data.
 		if err := os.Remove(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
 			fmt.Fprintf(out, "Kept %s on the host because it still holds files (for example bind-mounted data).\n", dir)
@@ -271,10 +279,14 @@ func deployCommands(pull, build bool) [][]string {
 	return append(cmds, up)
 }
 
-// writeFiles validates the new compose file and .env with `compose config`
-// in a staging folder, then moves them into place along with the stack's
-// extra files. A file that fails validation never replaces a working one.
-// It reports whether any service builds its image.
+// writeFiles puts the new compose file, .env and extra files in place,
+// then validates them with `compose config` (and, for a power user's stack,
+// checks what it may do) exactly as `up` will read them: relative include:
+// and extends: files resolve against the stack's folder, so a check run on
+// staged copies would read the files the last deploy left there. A deploy
+// that fails validation or the checks puts the previous files back, so it
+// never replaces a working stack. It reports whether any service builds its
+// image.
 func (cr composeRunner) writeFiles(ctx context.Context, c wire.StackCommand, dir string, out io.Writer) (build bool, err error) {
 	// The stack folder must be a real folder: writing through a symlink
 	// could put files anywhere on the host.
@@ -285,6 +297,9 @@ func (cr composeRunner) writeFiles(ctx context.Context, c wire.StackCommand, dir
 	_ = os.RemoveAll(staging) // left over from an interrupted deploy (RemoveAll doesn't follow a symlink)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return false, err
+	}
+	if err := restorePrevious(dir); err != nil {
+		return false, fmt.Errorf("couldn't put back the files an interrupted deploy replaced: %w", err)
 	}
 	if err := os.Mkdir(staging, 0o700); err != nil {
 		return false, err
@@ -299,38 +314,45 @@ func (cr composeRunner) writeFiles(ctx context.Context, c wire.StackCommand, dir
 	if err := stageFiles(staging, c.Files); err != nil {
 		return false, err
 	}
+	if len(c.Files) > 0 {
+		fmt.Fprintf(out, "Writing %d stack file(s)…\n", len(c.Files))
+	}
+	old := readManifest(dir)
+	if err := swapFiles(staging, dir, c.Files, old); err != nil {
+		return false, err
+	}
+	accepted := false
+	defer func() {
+		if accepted {
+			return
+		}
+		if err := restorePrevious(dir); err != nil {
+			fmt.Fprintf(out, "Couldn't put all the previous stack files back: %v\n", err)
+		} else {
+			fmt.Fprintln(out, "Put the previous stack files back.")
+		}
+	}()
 	fmt.Fprintln(out, "Checking the compose file…")
 	// The resolved file (stdout) holds .env's values, so it's read here
 	// and never shown; errors (stderr) go to the job output.
 	var resolved bytes.Buffer
 	err = cr.runSplit(ctx, &resolved, out, "--project-name", c.Name,
-		"--file", filepath.Join(staging, composeFile),
+		"--file", filepath.Join(dir, composeFile),
 		"--project-directory", dir,
-		"--env-file", filepath.Join(staging, envFile),
+		"--env-file", filepath.Join(dir, envFile),
 		"config", "--format", "json")
 	if err != nil {
 		return false, fmt.Errorf("compose file is not valid: %w", err)
 	}
 	build = composeBuilds(resolved.Bytes())
 	if c.Restricted {
-		if err := cr.checkRestricted(ctx, c, staging, dir, out); err != nil {
+		if err := cr.checkRestricted(ctx, c, dir, out); err != nil {
 			return false, err
 		}
 	}
-	if len(c.Files) > 0 {
-		fmt.Fprintf(out, "Writing %d stack file(s)…\n", len(c.Files))
-	}
-	old := readManifest(dir)
-	if err := placeFiles(staging, dir, c.Files); err != nil {
-		return false, err
-	}
-	if err := os.Rename(filepath.Join(staging, composeFile), filepath.Join(dir, composeFile)); err != nil {
-		return false, err
-	}
-	if err := os.Rename(filepath.Join(staging, envFile), filepath.Join(dir, envFile)); err != nil {
-		return false, err
-	}
-	removeStale(dir, old, c.Files, out)
+	accepted = true
+	keepSwap(dir, old)
+	removeStale(dir, old, c.Files, out) // reports old files it couldn't take out
 	return build, nil
 }
 

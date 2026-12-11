@@ -22,7 +22,7 @@ func TestRestrictedAllowsOrdinaryStack(t *testing.T) {
 	  "x-note": {"anything": true},
 	  "services": {
 	    "web": {
-	      "image": "nginx:alpine", "command": null, "entrypoint": null, "restart": "unless-stopped",
+	      "image": "tainerhub.local/demo/web:1", "command": null, "entrypoint": null, "restart": "unless-stopped",
 	      "ports": [{"target": 80, "published": "8080", "protocol": "tcp", "mode": "ingress"}],
 	      "environment": {"TZ": "UTC"},
 	      "env_file": [{"path": "/opt/tainerhub/stacks/demo/app.env", "required": true}],
@@ -40,7 +40,8 @@ func TestRestrictedAllowsOrdinaryStack(t *testing.T) {
 	      "privileged": false,
 	      "x-custom": 1
 	    },
-	    "side": {"image": "busybox", "network_mode": "service:web", "volumes_from": ["web:ro"], "ipc": "service:web"}
+	    "side": {"image": "busybox", "network_mode": "service:web", "volumes_from": ["web:ro"], "ipc": "service:web"},
+	    "tool": {"build": {"context": "/opt/tainerhub/stacks/demo/tool"}}
 	  }
 	}`
 	owner := func(kind, name string) (string, bool, error) {
@@ -88,6 +89,12 @@ func TestRestrictedRefusesEscalation(t *testing.T) {
 		"build ssh":      {`{"services":{"a":{"build":{"context":"/opt/tainerhub/stacks/demo","ssh":["default"]}}}}`, "build ssh"},
 		"build cache":    {`{"services":{"a":{"build":{"context":"/opt/tainerhub/stacks/demo","cache_to":["type=local,dest=/"]}}}}`, "build cache_to"},
 		"build entitle":  {`{"services":{"a":{"build":{"context":"/opt/tainerhub/stacks/demo","entitlements":["security.insecure"]}}}}`, "build entitlements"},
+		"build tags":     {`{"services":{"a":{"build":{"context":"/opt/tainerhub/stacks/demo","tags":["ghcr.io/prezmc/tainerhub-agent:latest"]}}}}`, "build tags"},
+		"build as agent": {`{"services":{"a":{"image":"ghcr.io/prezmc/tainerhub-agent:latest","build":{"context":"/opt/tainerhub/stacks/demo"}}}}`, "can't name its image ghcr.io/prezmc/tainerhub-agent:latest"},
+		"build as lib":   {`{"services":{"a":{"image":"traefik:v3","build":{"context":"/opt/tainerhub/stacks/demo"}}}}`, "can't name its image traefik:v3"},
+		"build as other": {`{"services":{"a":{"image":"tainerhub.local/demo2/a","build":{"context":"/opt/tainerhub/stacks/demo"}}}}`, "can't name its image"},
+		"build bare pre": {`{"services":{"a":{"image":"tainerhub.local/demo/","build":{"context":"/opt/tainerhub/stacks/demo"}}}}`, "can't name its image"},
+		"build digest":   {`{"services":{"a":{"image":"tainerhub.local/demo/a@sha256:0000","build":{"context":"/opt/tainerhub/stacks/demo"}}}}`, "can't name its image"},
 		"runtime":        {`{"services":{"a":{"image":"x","runtime":"sysbox"}}}`, "runtime"},
 		"cgroup_parent":  {`{"services":{"a":{"image":"x","cgroup_parent":"/"}}}`, "cgroup_parent"},
 		"hook":           {`{"services":{"a":{"image":"x","post_start":[{"command":"id","privileged":true}]}}}`, "hook"},
@@ -182,6 +189,10 @@ func TestRestrictedWritableFolders(t *testing.T) {
 		"secret inside writable": {
 			`{"services":{"a":{"image":"x","volumes":[` + bind("data", "/data", false) + `]}},"secrets":{"s":{"name":"demo_s","file":"/opt/tainerhub/stacks/demo/data/s"}}}`,
 			RestrictedOptions{}, "secret s: file ./data/s is inside ./data",
+		},
+		"included file's .env inside writable": {
+			`{"services":{"a":{"image":"x","volumes":[` + bind("sub/.env", "/e", false) + `]}}}`,
+			RestrictedOptions{Reads: []string{"sub/.env"}}, "file compose reads ./sub/.env is inside ./sub/.env",
 		},
 		"dockerfile inside writable": {
 			`{"services":{"a":{"build":{"context":"/opt/tainerhub/stacks/demo","dockerfile":"data/Dockerfile"},"volumes":[` + bind("data", "/data", false) + `]}}}`,

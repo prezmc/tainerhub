@@ -15,6 +15,8 @@ import (
 	"github.com/prezmc/tainerhub/internal/wire"
 )
 
+const agentImageID = "sha256:2c9f3a0e5b7d4f1a8c6e0b9d3f5a7c1e4b8d2f6a0c3e5b7d9f1a3c5e7b9d0f2a"
+
 func selfUpdateEngine(t *testing.T, labels map[string]string) (*SocketDocker, *map[string]any, *bool) {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "su") // short: unix socket paths are limited to ~104 bytes on macOS
@@ -33,6 +35,7 @@ func selfUpdateEngine(t *testing.T, labels map[string]string) (*SocketDocker, *m
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /containers/{id}/json", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
+			"Image":  agentImageID,
 			"Config": map[string]any{"Image": "ghcr.io/prezmc/tainerhub-agent:latest", "Labels": labels},
 			"Mounts": []map[string]string{{"Source": "/run/user-docker.sock", "Destination": "/var/run/docker.sock"}},
 		})
@@ -76,8 +79,9 @@ func TestSelfUpdateStartsComposeHelper(t *testing.T) {
 		t.Fatal("helper not started")
 	}
 	c := *created
-	if c["Image"] != "ghcr.io/prezmc/tainerhub-agent:latest" {
-		t.Fatalf("helper image %v", c["Image"])
+	// By ID: a stack may have built another image under the agent's tag.
+	if c["Image"] != agentImageID {
+		t.Fatalf("helper image %v, want the agent's image ID", c["Image"])
 	}
 	var cmd []string
 	for _, x := range c["Cmd"].([]any) {

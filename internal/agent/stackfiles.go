@@ -157,18 +157,7 @@ func checkTarget(dir, rel string) error {
 // writes the new manifest. Every path is checked before anything moves, so
 // a refused path leaves the folder as it was.
 func placeFiles(staging, dir string, files []wire.StackFile) error {
-	for _, f := range files {
-		missing, err := walkParents(dir, f.Path, false)
-		if err != nil {
-			return err
-		}
-		if !missing {
-			if err := checkTarget(dir, f.Path); err != nil {
-				return err
-			}
-		}
-	}
-	if err := checkTarget(dir, manifestFile); err != nil {
+	if err := checkPlacement(dir, files); err != nil {
 		return err
 	}
 	for _, f := range files {
@@ -242,4 +231,193 @@ func removeAllManaged(dir string, out io.Writer) {
 	if st, err := os.Lstat(filepath.Join(dir, manifestFile)); err == nil && st.Mode().IsRegular() {
 		_ = os.Remove(filepath.Join(dir, manifestFile))
 	}
+}
+
+// previousDir holds, while a deploy is being checked, the files it
+// replaced or took out (hard links, so nothing is copied), and placedList
+// there lists what the deploy put in place. The checks then read the stack
+// folder exactly as `up` will, and a refused deploy (or one the agent
+// didn't finish) puts the folder back as it was.
+const (
+	previousDir = ".tainerhub-previous"
+	placedList  = ".placed"
+)
+
+// checkPlacement checks every path placeFiles would write before anything
+// moves, so a refused path leaves the folder as it was.
+func checkPlacement(dir string, files []wire.StackFile) error {
+	for _, f := range files {
+		missing, err := walkParents(dir, f.Path, false)
+		if err != nil {
+			return err
+		}
+		if !missing {
+			if err := checkTarget(dir, f.Path); err != nil {
+				return err
+			}
+		}
+	}
+	for _, f := range []string{composeFile, envFile, manifestFile} {
+		if err := checkTarget(dir, f); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// swapFiles puts the staged compose file, .env and extra files in place,
+// and takes out the extra files the last deploy wrote (old) that are no
+// longer part of the stack. What it replaces or takes out is kept in
+// previousDir: call keepSwap once the new files are accepted, or
+// restorePrevious to put the old ones back.
+func swapFiles(staging, dir string, files []wire.StackFile, old []string) error {
+	if err := checkPlacement(dir, files); err != nil {
+		return err
+	}
+	keep := filepath.Join(dir, previousDir)
+	if err := os.Mkdir(keep, 0o700); err != nil {
+		return err
+	}
+	placed := []string{composeFile, envFile, manifestFile}
+	isNew := map[string]bool{}
+	for _, f := range files {
+		placed = append(placed, f.Path)
+		isNew[f.Path] = true
+	}
+	if err := writeNoFollow(filepath.Join(keep, placedList), []byte(strings.Join(placed, "\n")+"\n"), 0o600); err != nil {
+		_ = os.RemoveAll(keep)
+		return err
+	}
+	fail := func(err error) error {
+		if rerr := restorePrevious(dir); rerr != nil {
+			return fmt.Errorf("%w (and putting the previous files back failed: %v)", err, rerr)
+		}
+		return err
+	}
+	for _, rel := range append(placed, old...) {
+		kept, err := keepFile(dir, keep, rel)
+		if err != nil {
+			return fail(err)
+		}
+		if kept && !isNew[rel] && rel != composeFile && rel != envFile && rel != manifestFile {
+			// No longer part of the stack: out before the checks, so
+			// they don't read it.
+			if err := os.Remove(filepath.Join(dir, filepath.FromSlash(rel))); err != nil {
+				return fail(err)
+			}
+		}
+	}
+	if err := placeFiles(staging, dir, files); err != nil {
+		return fail(err)
+	}
+	for _, f := range []string{composeFile, envFile} {
+		if err := os.Rename(filepath.Join(staging, f), filepath.Join(dir, f)); err != nil {
+			return fail(err)
+		}
+	}
+	return nil
+}
+
+// keepFile hard-links dir/rel into keep, if it is a regular file reached
+// without symlinks. Anything else is left to placeFiles (which refuses it)
+// and removeStale (which reports it).
+func keepFile(dir, keep, rel string) (bool, error) {
+	if missing, err := walkParents(dir, rel, false); err != nil || missing {
+		return false, nil
+	}
+	src := filepath.Join(dir, filepath.FromSlash(rel))
+	if st, err := os.Lstat(src); err != nil || !st.Mode().IsRegular() {
+		return false, nil
+	}
+	dst := filepath.Join(keep, filepath.FromSlash(rel))
+	if _, err := os.Lstat(dst); err == nil {
+		return true, nil // listed twice
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return false, err
+	}
+	return true, os.Link(src, dst)
+}
+
+// keepSwap accepts the files swapFiles put in place: it drops what it kept
+// and the folders the stack's old files leave empty.
+func keepSwap(dir string, old []string) {
+	_ = os.RemoveAll(filepath.Join(dir, previousDir))
+	for _, rel := range old {
+		if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(rel))); err == nil {
+			continue
+		}
+		for d := filepath.Dir(rel); d != "." && d != "/"; d = filepath.Dir(d) {
+			if os.Remove(filepath.Join(dir, filepath.FromSlash(d))) != nil {
+				break
+			}
+		}
+	}
+}
+
+// restorePrevious puts back the files a refused or interrupted deploy
+// replaced, and takes out the ones it added. Without previousDir it does
+// nothing.
+func restorePrevious(dir string) error {
+	if st, err := os.Lstat(dir); err == nil && st.Mode()&fs.ModeSymlink != 0 {
+		return errSymlink{dir}
+	}
+	keep := filepath.Join(dir, previousDir)
+	st, err := os.Lstat(keep)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	case !st.IsDir():
+		return errSymlink{previousDir} // never made by the agent
+	}
+	ours := func(rel string) bool {
+		return rel == composeFile || rel == envFile || rel == manifestFile || wire.ValidStackFilePath(rel) == nil
+	}
+	var errs []error
+	b, _ := os.ReadFile(filepath.Join(keep, placedList))
+	for _, rel := range strings.Split(string(b), "\n") {
+		if rel = strings.TrimSpace(rel); rel == "" || !ours(rel) {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(keep, filepath.FromSlash(rel))); err == nil {
+			continue // put back below
+		}
+		if err := removeManaged(dir, rel); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", rel, err))
+		}
+	}
+	err = filepath.WalkDir(keep, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		rel, err := filepath.Rel(keep, p)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if rel == placedList || !ours(rel) {
+			return nil
+		}
+		if _, err := walkParents(dir, rel, true); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", rel, err))
+			return nil
+		}
+		if err := checkTarget(dir, rel); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", rel, err))
+			return nil
+		}
+		if err := os.Rename(p, filepath.Join(dir, filepath.FromSlash(rel))); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", rel, err))
+		}
+		return nil
+	})
+	if err != nil {
+		errs = append(errs, err)
+	}
+	if len(errs) > 0 {
+		return errors.Join(errs...)
+	}
+	return os.RemoveAll(keep)
 }
