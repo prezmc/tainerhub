@@ -524,7 +524,7 @@ func isAnonymousVolume(name string) bool {
 	return true
 }
 
-// mountCheck starts a throwaway container from image with the read-only
+// mountCheck starts a throwaway container from image (an ID) with the read-only
 // bind spec, and returns Docker's error if it can't start. Docker checks
 // mounts when it starts a container, so this is the same check the
 // recreated agent would face, without the agent going down.
@@ -589,14 +589,21 @@ func (d *SocketDocker) selfUpdate(ctx context.Context, mount string, auths []wir
 		return res, errors.New("can't identify this agent's container")
 	}
 	var insp struct {
+		Image  string // the image ID this agent runs
 		Config struct {
-			Image  string
 			Labels map[string]string
 		}
 		Mounts []struct{ Source, Destination string }
 	}
 	if err := d.getJSON(ctx, "/containers/"+url.PathEscape(self)+"/json", nil, &insp); err != nil {
 		return res, fmt.Errorf("can't find this agent's own container (was its hostname changed?): %w", err)
+	}
+	// The helpers below get the Docker socket, so they run this agent's
+	// image by ID: its name (Config.Image) is a tag that anything building
+	// an image on this host could have moved to another image since.
+	image := insp.Image
+	if !strings.HasPrefix(image, "sha256:") {
+		return res, errors.New("can't tell which image this agent runs")
 	}
 	l := insp.Config.Labels
 	project, dir, files := l["com.docker.compose.project"], l["com.docker.compose.project.working_dir"], l["com.docker.compose.project.config_files"]
@@ -624,7 +631,7 @@ func (d *SocketDocker) selfUpdate(ctx context.Context, mount string, auths []wir
 		// Some Dockers can't mount it (an agent recreated with it would
 		// never start, and the host would drop off TainerHub): try it on a
 		// throwaway container first.
-		if err := d.mountCheck(ctx, insp.Config.Image, m.spec); err != nil {
+		if err := d.mountCheck(ctx, image, m.spec); err != nil {
 			if addMount {
 				return res, fmt.Errorf("this server's Docker can't give the agent %s, so nothing was changed: %w", strings.SplitN(m.spec, ":", 2)[0], err)
 			}
@@ -673,7 +680,7 @@ func (d *SocketDocker) selfUpdate(ctx context.Context, mount string, auths []wir
 		dockerConfig = "/" + helperAuthDir
 	}
 	spec := map[string]any{
-		"Image":      insp.Config.Image,
+		"Image":      image,
 		"Entrypoint": entrypoint,
 		"Cmd":        cmd,
 		"Env":        []string{"DOCKER_HOST=unix:///var/run/docker.sock", "HOME=/tmp", "DOCKER_CONFIG=" + dockerConfig, "COMPOSE_ANSI=never"},

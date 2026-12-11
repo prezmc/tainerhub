@@ -108,7 +108,7 @@ A power user can create stacks and then run, update, edit and delete those stack
 | Remove a stack from TainerHub only (forget) | No | It would leave containers running with nobody to manage them. |
 | Automatic updates, check for updates, pull or prune images | No | Hub- or host-wide. |
 
-**Stopping a compose file from being root on the host.** A compose file can mount `/`, the Docker socket or run privileged containers. So when someone below admin saves a stack, it's marked *restricted*, and every deploy of it (by anyone, including automatic updates and moves) asks the agent to check it first. The agent resolves the staged files with `docker compose config --format json --no-env-resolution` and refuses, before anything runs:
+**Stopping a compose file from being root on the host.** A compose file can mount `/`, the Docker socket or run privileged containers. So when someone below admin saves a stack, it's marked *restricted*, and every deploy of it (by anyone, including automatic updates and moves) asks the agent to check it first. The agent puts the new files in place (keeping the previous ones aside), resolves them with `docker compose config --format json --no-env-resolution` exactly as `up` will read them, and refuses, putting the previous files back, before anything runs:
 
 - `privileged`, capabilities beyond Docker's defaults, `security_opt` other than `no-new-privileges`, `use_api_socket`, `devices` and device cgroup rules, runtimes other than runc and nvidia;
 - host `network_mode` (or another container's), and host `pid`, `ipc`, `uts`, `userns_mode` and `cgroup`, `cgroup_parent`;
@@ -118,8 +118,12 @@ A power user can create stacks and then run, update, edit and delete those stack
 - external volumes and networks, volume and network names other than compose's own (`<project>_<name>`), names already used by another project, volume drivers and `driver_opts` (the local driver with `o=bind` mounts any folder), network drivers other than bridge;
 - `env_file`, `label_file`, secrets and configs from outside the stack's folder or from the agent's environment, `volumes_from` another container;
 - builds from outside the stack's folder, with host networking, SSH forwarding, entitlements or local cache paths;
+- build `tags`, and an `image:` name on a service that builds, unless it starts with `tainerhub.local/<stack>/`. Docker keeps images by name for the whole host, so a build named like an image something else runs (the agent's own image, or an admin's stack's) would replace what that runs next;
+- `include:` and `extends: file:` files that aren't the stack's own files, `include` with `project_directory`, and paths in them with variables. Compose reads those while it loads the stack, so they leave no trace in the resolved file; the stack's own files are kept out of every folder a container can write (see above), so what was checked is what runs;
 - the reserved labels `com.docker.compose.*` and `tainerhub.*`;
 - any setting it doesn't know (the check is an allowlist).
+
+**Leftovers of a removed stack stay its own.** Removing a stack keeps its folder when it still holds data, and its named volumes unless you ask to delete them. The agent records which stack (by the hub's ID) last deployed under each name, in `.tainerhub-owners/` in the stacks folder, and keeps that record while anything is left. A restricted deploy is refused when the name's record belongs to another stack, or, with no record and no stack deployed there, when the folder already holds data or volumes with that project's label exist. An admin deploying the stack takes the name and its leftovers over; a stack move tells the agent the copied folder and volumes are the stack's own.
 
 An admin who saves the stack takes responsibility for it, and the check stops applying until someone below admin saves it again. The hub refuses to deploy a restricted stack to an agent too old to check it. Operators rank above power users, so they can create stacks too; theirs are restricted the same way.
 

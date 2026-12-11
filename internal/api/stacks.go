@@ -570,14 +570,14 @@ func (s *Server) launchStackJob(st store.Stack, action string, opts stackJobOpts
 		return nil, errors.New("this host's agent is too old for stacks with extra files (such as a Dockerfile); update it to the latest tainerhub-agent image")
 	} else if action == wire.StackRollback && !hello.Stacks.Rollback {
 		return nil, errors.New("this host's agent can't roll back stacks; update it to the latest tainerhub-agent image")
-	} else if action == wire.StackDeploy && st.Restricted && !hello.Stacks.Restricted {
+	} else if action == wire.StackDeploy && st.Restricted && (!hello.Stacks.Restricted || !hello.Stacks.Owners) {
 		return nil, errors.New("this host's agent is too old to check a stack a power user saved; update it to the latest tainerhub-agent image, or have an admin save the stack")
 	}
 	j, ok := s.jobs.start(&job{StackID: st.ID, Stack: st.Name, HostID: st.HostID, Host: a.Name, Action: actionLabel(action, pull), Actor: actor.Name})
 	if !ok {
 		return nil, &busyError{jobID: j.ID, action: j.Action}
 	}
-	cmd := wire.StackCommand{Action: action, Name: st.Name, Pull: pull, Volumes: volumes, Restricted: st.Restricted}
+	cmd := wire.StackCommand{Action: action, Name: st.Name, Pull: pull, Volumes: volumes, Restricted: st.Restricted, StackID: st.ID}
 	hash := ""
 	if action == wire.StackDeploy {
 		cmd.Compose, cmd.Env, cmd.Files = st.Compose, st.Env, wireFiles(st.Files)

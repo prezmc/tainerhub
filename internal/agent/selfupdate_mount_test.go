@@ -17,14 +17,21 @@ type selfUpdateRig struct {
 	checks      []string // binds of the mount checks
 	removed     []string
 	helper      []string // the helper's entrypoint, when one was started
+	images      []string // the image of each container created
 }
 
 func newSelfUpdateRig(t *testing.T) (*selfUpdateRig, *SocketDocker) {
+	t.Helper()
+	return newSelfUpdateRigImage(t, agentImageID)
+}
+
+func newSelfUpdateRigImage(t *testing.T, imageID string) (*selfUpdateRig, *SocketDocker) {
 	t.Helper()
 	r := &selfUpdateRig{}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /containers/{id}/json", func(w http.ResponseWriter, _ *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{
+			"Image": imageID,
 			"Config": map[string]any{"Image": "ghcr.io/prezmc/tainerhub-agent:latest", "Labels": map[string]string{
 				"com.docker.compose.project":              "tainerhub-agent",
 				"com.docker.compose.project.working_dir":  "/opt/tainerhub-agent",
@@ -37,12 +44,14 @@ func newSelfUpdateRig(t *testing.T) (*selfUpdateRig, *SocketDocker) {
 	var entry map[string][]string
 	mux.HandleFunc("POST /containers/create", func(w http.ResponseWriter, req *http.Request) {
 		var spec struct {
+			Image      string
 			Entrypoint []string
 			HostConfig struct{ Binds []string }
 		}
 		json.NewDecoder(req.Body).Decode(&spec)
 		name := req.URL.Query().Get("name")
 		r.mu.Lock()
+		r.images = append(r.images, spec.Image)
 		created[name] = spec.HostConfig.Binds
 		if entry == nil {
 			entry = map[string][]string{}
@@ -134,6 +143,11 @@ func TestMountHelper(t *testing.T) {
 		if res.NetMount != (mount == "") {
 			t.Fatalf("mount %q: NetMount = %v", mount, res.NetMount)
 		}
+		// The mount check and the helper (which has the Docker socket) run
+		// the agent's image by ID, not by a tag a build could have moved.
+		if len(r.images) != 2 || r.images[0] != agentImageID || r.images[1] != agentImageID {
+			t.Fatalf("mount %q: created images %q, want the agent's image ID", mount, r.images)
+		}
 	}
 	// The cgroup button too.
 	r, d := newSelfUpdateRig(t)
@@ -142,5 +156,14 @@ func TestMountHelper(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(r.helper, " "), "--try-mount cgroup --project tainerhub-agent --") || r.checks[0] != "/sys/fs/cgroup:/host/sys/fs/cgroup:ro" {
 		t.Fatalf("cgroup: helper %q, checks %q", r.helper, r.checks)
+	}
+}
+
+// Without the image ID (never the case with a real Docker) it refuses
+// rather than fall back to the image's name.
+func TestSelfUpdateNeedsImageID(t *testing.T) {
+	_, d := newSelfUpdateRigImage(t, "")
+	if _, err := d.selfUpdate(context.Background(), "", nil); err == nil || !strings.Contains(err.Error(), "which image") {
+		t.Fatalf("err = %v", err)
 	}
 }

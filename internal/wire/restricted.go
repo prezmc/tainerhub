@@ -73,6 +73,9 @@ type RestrictedOptions struct {
 	// Writable maps host folders that running containers can write (their
 	// read-write bind mounts) to a container's name.
 	Writable map[string]string
+	// Reads are other files compose reads, relative to the stack's folder
+	// (see RestrictedIncludes).
+	Reads []string
 }
 
 // CheckRestricted checks a resolved compose project (`compose config
@@ -184,6 +187,9 @@ func (c *restrictedCheck) overlaps(opt RestrictedOptions) {
 	files := append([]pathUse(nil), c.files...)
 	for _, f := range opt.StackFiles {
 		files = append(files, pathUse{c.abs(filepath.FromSlash(f)), "stack file"})
+	}
+	for _, f := range opt.Reads {
+		files = append(files, pathUse{c.abs(filepath.FromSlash(f)), "file compose reads"})
 	}
 	for _, z := range zones {
 		for _, b := range c.binds {
@@ -349,6 +355,7 @@ func (c *restrictedCheck) service(name string, svc map[string]json.RawMessage, a
 			c.mounts(where, v)
 		case "build":
 			c.build(where, v)
+			c.builtImage(where, name, str(svc["image"]))
 		}
 	}
 	var labels map[string]string
@@ -427,7 +434,13 @@ func (c *restrictedCheck) build(where string, raw json.RawMessage) {
 			if m := str(v); m != "" && m != "default" && m != "bridge" && m != "none" {
 				c.bad("%s: build network %s isn't allowed", where, m)
 			}
-		case "args", "dockerfile_inline", "labels", "target", "tags", "platforms", "pull", "no_cache",
+		case "tags":
+			if !empty(v) {
+				// Extra names for the image: they would replace an
+				// image other stacks (or the agent) run by that name.
+				c.bad("%s: build tags aren't allowed. Name the image with image: %s", where, BuiltImagePrefix(c.project)+"…")
+			}
+		case "args", "dockerfile_inline", "labels", "target", "platforms", "pull", "no_cache",
 			"shm_size", "ulimits", "extra_hosts", "isolation", "secrets", "provenance", "sbom":
 		default:
 			if !empty(v) {
@@ -436,6 +449,30 @@ func (c *restrictedCheck) build(where string, raw json.RawMessage) {
 				c.bad("%s: build %s isn't allowed", where, k)
 			}
 		}
+	}
+}
+
+// BuiltImagePrefix is how the image a power user's stack builds may be
+// named (image: next to build:). Docker keeps images by name host-wide, so
+// building an image under a name something else runs (the agent's own
+// image, or an admin's stack's) would replace what that runs next. The
+// .local host is never a public registry, and the project name keeps
+// stacks apart.
+func BuiltImagePrefix(project string) string {
+	return "tainerhub.local/" + project + "/"
+}
+
+// builtImage checks the image name of a service that builds: none (compose
+// then names it <project>-<service>) or one under BuiltImagePrefix.
+func (c *restrictedCheck) builtImage(where, service, image string) {
+	if image == "" {
+		return
+	}
+	prefix := BuiltImagePrefix(c.project)
+	rest, ok := strings.CutPrefix(image, prefix)
+	if !ok || rest == "" || strings.Contains(rest, "@") || strings.HasPrefix(rest, ":") {
+		c.bad("%s: a service that builds can't name its image %s: leave image: out, or use a name starting with %s (such as %s%s)",
+			where, image, prefix, prefix, service)
 	}
 }
 

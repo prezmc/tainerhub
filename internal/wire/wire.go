@@ -149,6 +149,11 @@ type StackSupport struct {
 	// Restricted). Older agents would ignore the flag, so the hub refuses
 	// to deploy those stacks to them.
 	Restricted bool `json:"restricted,omitempty"`
+	// Owners: the agent ties a removed stack's leftover folder and volumes
+	// to that stack (StackCommand.StackID), and refuses them to a power
+	// user's new stack of the same name. The hub refuses power users'
+	// deploys to agents without it.
+	Owners bool `json:"owners,omitempty"`
 }
 
 type Container struct {
@@ -604,6 +609,26 @@ type StackCommand struct {
 	// Restricted (deploy): a power user saved the stack, so the agent checks
 	// the resolved file with CheckRestricted before anything runs.
 	Restricted bool `json:"restricted,omitempty"`
+	// StackID (deploy) is the hub's ID for the stack. The agent records it
+	// for the stack's name, so a removed stack's leftovers stay its own.
+	StackID string `json:"stack_id,omitempty"`
+	// Moved (deploy): the hub moved this stack's folder and volumes here,
+	// so what the name already holds on this host is the stack's own.
+	Moved bool `json:"moved,omitempty"`
+}
+
+// validStackID accepts the hub's stack IDs (UUIDs), or none.
+func validStackID(id string) bool {
+	if len(id) > 64 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 // ValidStackName accepts compose project names: lowercase letters, digits,
@@ -652,6 +677,9 @@ func ValidStackCommand(c StackCommand) error {
 	}
 	if len(c.Files) > 0 && c.Action != StackDeploy {
 		return errors.New("only a deploy writes stack files")
+	}
+	if !validStackID(c.StackID) {
+		return errors.New("invalid stack ID")
 	}
 	if err := ValidStackFiles(c.Files); err != nil {
 		return err

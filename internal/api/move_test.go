@@ -272,6 +272,11 @@ func TestMoveSucceeds(t *testing.T) {
 	if rec.during == nil || rec.during.HostID != hostB {
 		t.Errorf("leftovers during the copy should point at the target: %+v", rec.during)
 	}
+	// The target's agent is told the copied folder and volumes are this
+	// stack's own (so a restricted stack isn't refused them).
+	if len(env.deploys) != 1 || !env.deploys[0].Moved || env.deploys[0].StackID == "" {
+		t.Errorf("deploy on the target: %+v", env.deploys)
+	}
 }
 
 func TestMoveFailsBeforeStopping(t *testing.T) {

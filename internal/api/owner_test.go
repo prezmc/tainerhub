@@ -253,15 +253,21 @@ func TestRestrictedDeploys(t *testing.T) {
 	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "too old") {
 		t.Fatalf("deploy with an old agent: %d %s", w.Code, w.Body)
 	}
+	// An agent that checks compose files but not who owns a removed
+	// stack's leftovers (security review 2026-12-10, H2) is too old too.
 	h.a.Handle(wire.AgentMessage{Hello: &wire.Hello{OwnProject: "tainerhub", Stacks: &wire.StackSupport{Dir: "/stacks", Rollback: true, Restricted: true}}}, nil)
+	if w := x.do("POST", "/api/stacks/"+stackMine+"/deploy", ""); w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "too old") {
+		t.Fatalf("deploy with an agent that doesn't record owners: %d %s", w.Code, w.Body)
+	}
+	h.a.Handle(wire.AgentMessage{Hello: &wire.Hello{OwnProject: "tainerhub", Stacks: &wire.StackSupport{Dir: "/stacks", Rollback: true, Restricted: true, Owners: true}}}, nil)
 	if w := x.do("POST", "/api/stacks/"+stackMine+"/deploy", ""); w.Code != http.StatusAccepted {
 		t.Fatalf("deploy: %d %s", w.Code, w.Body)
 	}
 	waitFor(t, func() bool { h.mu.Lock(); defer h.mu.Unlock(); return len(h.stackCmds) == 1 })
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if c := h.stackCmds[0]; !c.Restricted || c.Action != wire.StackDeploy {
-		t.Fatalf("agent got %+v, want a restricted deploy", c)
+	if c := h.stackCmds[0]; !c.Restricted || c.Action != wire.StackDeploy || c.StackID != stackMine || c.Moved {
+		t.Fatalf("agent got %+v, want a restricted deploy of stack %s", c, stackMine)
 	}
 }
 
