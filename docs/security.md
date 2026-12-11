@@ -286,6 +286,15 @@ Be clear-eyed about this:
 - CI runs `govulncheck` on the Go code and `npm audit` on the web UI.
 - Each build is pushed under an immutable version tag (`0.1.0-<commit>`) and scanned with Trivy, failing on fixable high or critical CVEs. Accepted exceptions are listed in `.trivyignore`, each with a reason and an expiry date. Only after the scan passes does `:latest` move to the new build.
 - Images carry an SBOM and build provenance attestations.
+- Each scanned build is signed with [cosign](https://docs.sigstore.dev/) keyless signing: the signature's certificate names TainerHub's CI workflow on `main`, and is recorded in the public Rekor log. To check an image before you pull or update it yourself:
+
+  ```sh
+  cosign verify ghcr.io/prezmc/tainerhub-agent:latest \
+    --certificate-identity https://github.com/prezmc/tainerhub/.github/workflows/ci.yml@refs/heads/main \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com
+  ```
+
+  (Use `ghcr.io/prezmc/tainerhub` for the hub.) It prints the signed digest; `docker pull ghcr.io/prezmc/tainerhub-agent@sha256:…` pulls exactly that. Builds from before signing was added aren't signed. TainerHub's own **Update** button doesn't check signatures yet: it pulls `:latest` as `docker compose pull` would, so verify by hand if you want that check.
 - Dependabot keeps Go, npm, GitHub Actions and base-image dependencies current.
 - The privileged helper image used for Docker upgrades, OS updates and installing network share tools is pinned by digest.
 
