@@ -218,10 +218,12 @@ type hostUpdate struct {
 	DockerCandidate string `json:"dockerCandidate,omitempty"` // what the repository offers, e.g. 29.10.1
 	DockerManager   string `json:"dockerManager,omitempty"`   // apt, dnf, snap…, once checked
 	// OS: the host's pending OS package updates, as of its last check.
-	OS      *osStatusEntry `json:"os,omitempty"`
-	Current bool           `json:"current"`
-	HubHost bool           `json:"hubHost"` // this server also runs the hub: updating it updates the hub
-	CanTry  bool           `json:"canUpdate"`
+	OS *osStatusEntry `json:"os,omitempty"`
+	// Reboot: a reboot TainerHub started, until a while after it's back.
+	Reboot  *rebootEntry `json:"reboot,omitempty"`
+	Current bool         `json:"current"`
+	HubHost bool         `json:"hubHost"` // this server also runs the hub: updating it updates the hub
+	CanTry  bool         `json:"canUpdate"`
 	// CgroupStats: the agent reads stats from cgroup files. False offers
 	// "Lighter stats"; nil means an agent too old to say.
 	CgroupStats *bool `json:"cgroupStats,omitempty"`
@@ -325,6 +327,7 @@ func (s *Server) writeUpdates(w http.ResponseWriter, r *http.Request, latest *la
 			}
 		}
 		u.OS = s.osStatus.get(h.ID)
+		u.Reboot = s.rebootOf(h.ID)
 		u.Current = isCurrent(u.Version, latest) && (!u.HubHost || isCurrent(version.Version, latest))
 		u.CanTry = u.Online
 		if !u.Online {

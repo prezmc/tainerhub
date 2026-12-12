@@ -211,6 +211,8 @@ func (d *SocketDocker) Info(ctx context.Context) (wire.Hello, error) {
 	return wire.Hello{
 		CgroupStats:      &cg,
 		NetMountOnUpdate: true,
+		Started:          agentStarted,
+		Reboot:           true,
 		OwnProject:       d.OwnProject(ctx),
 		Hostname:         info.Name,
 		DockerVersion:    info.ServerVersion,

@@ -128,6 +128,13 @@ type Hello struct {
 	// adds the read-only /proc:/host/proc mount when it lacks it, and goes
 	// back without it if the agent doesn't start. False from older agents.
 	NetMountOnUpdate bool `json:"net_mount_on_update,omitempty"`
+	// Started is when this agent process started (unix seconds, the agent's
+	// clock). After a reboot it's a new process: a reconnection with the
+	// same Started is only a network blip. Zero from older agents.
+	Started int64 `json:"started,omitempty"`
+	// Reboot says the agent can reboot its server (OpHostReboot). False from
+	// older agents.
+	Reboot bool `json:"reboot,omitempty"`
 }
 
 // StackSupport reports the agent's compose setup. Error is set (and stacks
@@ -1024,6 +1031,10 @@ const (
 	OpHostOSUpgrade = "host.os_upgrade"
 	// OSUpgradeRestartAll is OpHostOSUpgrade's Arg accepting Docker restarts.
 	OSUpgradeRestartAll = "restart-all"
+	// OpHostReboot reboots the host through its systemd, a few seconds
+	// after answering, unless TainerHub is installing updates there. Every
+	// container stops. Arg must be "reboot" (the admin's explicit OK).
+	OpHostReboot = "host.reboot"
 	// OpStackInspect describes stack Target on this host for moving it: its
 	// volumes (with sizes), bind mounts, published ports and images, read from
 	// `compose config`. Works for a stack not deployed here too (Deployed is
@@ -1468,7 +1479,7 @@ var OpKinds = map[string]bool{
 	OpHostDirStat: false, OpHostDirClear: true, OpFoldersMeasure: false,
 	OpContainerRemoveVolumes: true, OpSelfUpdate: true,
 	OpImagesCheckUpdates: false, OpContainerRecreate: true,
-	OpDockerPlan: false, OpDockerUpgrade: true, OpHostOSStatus: false, OpHostOSUpgrade: true,
+	OpDockerPlan: false, OpDockerUpgrade: true, OpHostOSStatus: false, OpHostOSUpgrade: true, OpHostReboot: true,
 	OpStackInspect: false, OpStackDirRemove: true, OpStackPreview: false, OpStackRead: true,
 	OpContainerExport: false, OpContainerCreate: true,
 	OpRegistryLogin:         false,
@@ -1528,6 +1539,10 @@ func ValidOperation(op Operation) error {
 	case OpHostOSUpgrade:
 		if op.Arg != "install" && op.Arg != OSUpgradeRestartAll {
 			return errors.New("invalid install mode")
+		}
+	case OpHostReboot:
+		if op.Arg != "reboot" {
+			return errors.New("rebooting stops every container: it needs an explicit OK")
 		}
 	case OpDockerUpgrade:
 		if op.Arg != "restart-all" {

@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowUpCircle, CircleStop, LoaderCircle, TriangleAlert, X } from 'lucide-react'
 import { api, errorText } from '../api'
 import { Badge, Button, ErrorNote, Modal, cx, useToast } from '../ui'
-import { osRollCandidates, rollCandidates, rollSummary, showRoll, stateBadge, type Roll, type RollKind } from '../rollout'
+import { ACTIVE, osRollCandidates, rollCandidates, rollSummary, showRoll, stateBadge, type Roll, type RollKind } from '../rollout'
 
 const DISMISSED = 'th.rollDismissed'
 
@@ -49,6 +49,7 @@ export function RollDialog({ kind, hosts, onClose }: { kind: RollKind; hosts: Ho
   const [picked, setPicked] = useState<Set<string>>(() => new Set(offer.map((h) => h.id)))
   const [ok, setOk] = useState(false)
   const [stopOnStopped, setStopOnStopped] = useState(true)
+  const [reboot, setReboot] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const chosen = offer.filter((h) => picked.has(h.id))
@@ -56,13 +57,13 @@ export function RollDialog({ kind, hosts, onClose }: { kind: RollKind; hosts: Ho
   const servers = (n: number) => `${n} ${n === 1 ? 'server' : 'servers'}`
   // OS updates restart containers only where they include Docker; a server
   // not checked yet might.
-  const restarts = kind === 'docker' || chosen.some((h) => !h.os || h.os.restarts_docker)
+  const restarts = kind === 'docker' || (kind === 'os' && reboot) || chosen.some((h) => !h.os || h.os.restarts_docker)
 
   const start = async () => {
     setBusy(true)
     setError(null)
     try {
-      await api('/api/rollout', { method: 'POST', body: { kind, hosts: chosen.map((h) => h.id), confirm: chosen.length, stopOnStopped } })
+      await api('/api/rollout', { method: 'POST', body: { kind, hosts: chosen.map((h) => h.id), confirm: chosen.length, stopOnStopped, reboot: kind === 'os' && reboot } })
       localStorage.removeItem(DISMISSED)
       await qc.invalidateQueries({ queryKey: ['rollout'] })
       toast('good', `${kind === 'os' ? 'Installing OS updates' : 'Updating Docker'} on ${servers(chosen.length)}, one at a time`)
@@ -151,7 +152,14 @@ export function RollDialog({ kind, hosts, onClose }: { kind: RollKind; hosts: Ho
                     <li>
                       Where the updates include Docker or containerd, <strong className="text-white">every container on that server stops and starts again</strong>.
                     </li>
-                    <li>Nothing reboots: servers that ask for a reboot afterwards are marked, for you to reboot when it suits.</li>
+                    {reboot ? (
+                      <li>
+                        Servers that ask for a reboot afterwards <strong className="text-white">reboot, and every container on them stops</strong> until it's back;
+                        TainerHub waits up to 15 minutes for each before moving on. {hub ? `${hub.name} runs TainerHub, so it's only marked: reboot it yourself.` : ''}
+                      </li>
+                    ) : (
+                      <li>Nothing reboots: servers that ask for a reboot afterwards are marked, for you to reboot when it suits.</li>
+                    )}
                   </>
                 )}
                 <li>Containers without a restart policy (restart: no) stay stopped until you start them; the results list any that didn't come back.</li>
@@ -167,6 +175,15 @@ export function RollDialog({ kind, hosts, onClose }: { kind: RollKind; hosts: Ho
                 <li>It carries on if you close this page. You can stop it after the server it's on.</li>
               </ul>
             </div>
+            {kind === 'os' && (
+              <label className="flex items-start gap-2">
+                <input type="checkbox" checked={reboot} onChange={(e) => setReboot(e.target.checked)} className="mt-0.5 accent-lime-400" />
+                <span>
+                  Reboot servers that ask for it after their updates
+                  <span className="block text-xs text-ink-100/50">A new kernel or C library takes effect only after a reboot. The server running TainerHub is left to you.</span>
+                </span>
+              </label>
+            )}
             <label className="flex items-start gap-2">
               <input type="checkbox" checked={stopOnStopped} onChange={(e) => setStopOnStopped(e.target.checked)} className="mt-0.5 accent-lime-400" />
               <span>
@@ -180,7 +197,9 @@ export function RollDialog({ kind, hosts, onClose }: { kind: RollKind; hosts: Ho
                 {restarts
                   ? kind === 'docker'
                     ? 'I understand every container on these servers restarts, one server at a time.'
-                    : 'I understand containers restart on servers whose updates include Docker, one server at a time.'
+                    : reboot
+                      ? 'I understand containers stop and start again on servers that reboot or whose updates include Docker, one server at a time.'
+                      : 'I understand containers restart on servers whose updates include Docker, one server at a time.'
                   : 'I understand these servers install their updates, one at a time.'}
               </span>
             </label>
@@ -272,7 +291,7 @@ export function RollPanel({ kind }: { kind: RollKind }) {
       <ol className="mt-2 space-y-1">
         {run.hosts.map((h) => {
           const b = stateBadge(h, run.running, kind)
-          const active = ['checking', 'updating', 'settling'].includes(h.state) && run.running
+          const active = ACTIVE.includes(h.state) && run.running
           return (
             <li key={h.hostId} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm">
               <span className={cx('font-semibold', active ? 'text-lime-200' : 'text-white')}>{h.name}</span>
@@ -288,6 +307,7 @@ export function RollPanel({ kind }: { kind: RollKind }) {
                   {h.packages} package{h.packages === 1 ? '' : 's'}
                   {!!h.security && `, ${h.security} security`}
                   {h.restartsDocker && ', includes Docker'}
+                  {h.rebooted && ', rebooted'}
                 </span>
               )}
               {kind === 'os' && h.reboot && <Badge tone="warn">reboot needed</Badge>}

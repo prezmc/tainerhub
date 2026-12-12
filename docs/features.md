@@ -766,14 +766,20 @@ TainerHub doesn't check on its own; answers last until the next check or a hub r
 **Install updates…** installs everything the check found, after checking again. It keeps config files you've changed, logs to `/var/log/tainerhub-os-upgrade.log` on the server, and checks again when it's done.
 
 - **Containers keep running**, unless the updates include Docker or containerd. Then the dialog warns that every container restarts and asks you to tick "I understand…".
-- **TainerHub doesn't reboot.** A new kernel takes effect when you reboot the server yourself.
+- **Installing doesn't reboot.** A new kernel takes effect after a reboot: use **Reboot…** (below), or reboot the server yourself.
 - It needs systemd on the server. TainerHub installs only when you ask, so `unattended-upgrades` is still a good idea for routine security updates.
+
+##### Reboot
+
+**Reboot…** on a server's row reboots it, through its systemd, a few seconds after you confirm. It's highlighted when the server asks for a reboot (**reboot needed**). The dialog warns that **every container on the server stops**: ones with a restart policy start again when Docker is back, ones with `restart: no` stay stopped. On the hub's own server, TainerHub is away until it's back.
+
+The row then shows **rebooting**, and **back after reboot** once the server's agent connects again (a new agent process: a network blip doesn't count). TainerHub then checks its OS updates again, which clears **reboot needed**. If it isn't back within 15 minutes, the row says so. The server refuses while TainerHub is installing updates or upgrading Docker there. Reboots are in the audit log as `host.reboot`. It needs systemd, and an agent from this version or later.
 
 ##### Update all, one at a time
 
 With more than one server, **Update all, one at a time…** installs the updates on several servers in a row, like [Docker's](#update-all-one-at-a-time). The dialog lists the online servers with updates TainerHub can install, and ones not checked yet; servers that are up to date, can't install (no systemd), couldn't refresh their package lists or are installing already are left out. For each server in turn, TainerHub checks it again (one that's up to date is left alone), installs, waits for the install to finish, and, where the updates include Docker, waits for the containers that were running to run again.
 
-It stops, leaving the rest alone, if a server's install fails (the package manager exits with an error), hasn't finished within 45 minutes, or, when ticked, leaves containers that were running stopped. **Stop after this server** stops it once the server it's on has finished. Nothing reboots: servers that ask for a reboot are marked **reboot needed**. The hub's own server goes last. Each install is in the audit log as `host.os_upgrade`, and the run as `host.os_upgrade_all`.
+It stops, leaving the rest alone, if a server's install fails (the package manager exits with an error), hasn't finished within 45 minutes, or, when ticked, leaves containers that were running stopped. **Stop after this server** stops it once the server it's on has finished. With **Reboot servers that ask for it after their updates** ticked (off by default), each server that asks for a reboot after its install reboots, and TainerHub waits for it to be back (15 minutes at most, or the run stops) and for its containers, before moving on. Without it, or on the hub's own server, nothing reboots: those servers are marked **reboot needed**. The hub's own server goes last. Each install is in the audit log as `host.os_upgrade`, and the run as `host.os_upgrade_all`.
 
 #### Container stats
 

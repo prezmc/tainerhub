@@ -4,7 +4,7 @@
 
 export type RollKind = 'docker' | 'os'
 
-export type RollState = 'waiting' | 'checking' | 'updating' | 'settling' | 'done' | 'current' | 'skipped' | 'failed' | 'not started'
+export type RollState = 'waiting' | 'checking' | 'updating' | 'rebooting' | 'settling' | 'done' | 'current' | 'skipped' | 'failed' | 'not started'
 
 export type RollHost = {
   hostId: string
@@ -19,6 +19,8 @@ export type RollHost = {
   security?: number
   restartsDocker?: boolean
   reboot?: boolean
+  /** OS: TainerHub rebooted it after its updates. */
+  rebooted?: boolean
   reason?: string
   /** Running before, not running again when the run moved on. */
   stopped?: string[]
@@ -34,6 +36,8 @@ export type Roll = {
   running: boolean
   /** Stop when containers that were running don't run again. */
   stopOnStopped?: boolean
+  /** OS: reboot servers that ask for it after their updates. */
+  reboot?: boolean
   stopping: boolean
   stoppedBy?: string
   /** Why it stopped by itself. */
@@ -92,6 +96,9 @@ export function osRollCandidates<T extends OSCandidate>(hosts: T[]): { offer: T[
   return { offer, left }
 }
 
+/** States of the server a run is on. */
+export const ACTIVE: RollState[] = ['checking', 'updating', 'rebooting', 'settling']
+
 export type Tone = 'good' | 'warn' | 'bad' | 'info' | 'idle'
 
 export function stateBadge(h: Pick<RollHost, 'state'>, running: boolean, kind: RollKind = 'docker'): { label: string; tone: Tone } {
@@ -102,6 +109,8 @@ export function stateBadge(h: Pick<RollHost, 'state'>, running: boolean, kind: R
       return { label: 'checking', tone: 'info' }
     case 'updating':
       return { label: running ? (kind === 'os' ? 'installing' : 'updating') : 'restarting', tone: 'warn' }
+    case 'rebooting':
+      return { label: 'rebooting', tone: 'warn' }
     case 'settling':
       return { label: 'containers starting', tone: 'warn' }
     case 'done':
@@ -121,7 +130,7 @@ export function stateBadge(h: Pick<RollHost, 'state'>, running: boolean, kind: R
 export function rollSummary(run: Roll): string {
   const n = run.hosts.length
   if (run.running) {
-    const i = run.hosts.findIndex((h) => ['checking', 'updating', 'settling'].includes(h.state))
+    const i = run.hosts.findIndex((h) => ACTIVE.includes(h.state))
     const at = i >= 0 ? `${run.hosts[i].name} (${i + 1} of ${n})` : `${n} servers`
     return run.stopping ? `Stopping after ${at}` : `Updating ${at}`
   }

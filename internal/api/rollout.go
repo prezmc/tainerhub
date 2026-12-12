@@ -39,15 +39,16 @@ const (
 	rollDocker = "docker"
 	rollOS     = "os"
 
-	rollWaiting  = "waiting"     // not reached yet
-	rollChecking = "checking"    // asking the server what it would install
-	rollUpdating = "updating"    // installing (Docker may be restarting)
-	rollSettling = "settling"    // back; waiting for the containers
-	rollDone     = "done"        // updated
-	rollCurrent  = "current"     // nothing to install
-	rollSkipped  = "skipped"     // offline, or TainerHub can't update it (Reason)
-	rollFailed   = "failed"      // the update failed or the server didn't come back
-	rollNotRun   = "not started" // the run stopped before it
+	rollWaiting   = "waiting"     // not reached yet
+	rollChecking  = "checking"    // asking the server what it would install
+	rollUpdating  = "updating"    // installing (Docker may be restarting)
+	rollRebooting = "rebooting"   // OS: rebooting after its updates (when asked)
+	rollSettling  = "settling"    // back; waiting for the containers
+	rollDone      = "done"        // updated
+	rollCurrent   = "current"     // nothing to install
+	rollSkipped   = "skipped"     // offline, or TainerHub can't update it (Reason)
+	rollFailed    = "failed"      // the update failed or the server didn't come back
+	rollNotRun    = "not started" // the run stopped before it
 
 	rollMaxHosts = 100
 )
@@ -67,6 +68,7 @@ type roller struct {
 	upWait, settle time.Duration // for Docker to come back (10m), then its containers (3m)
 	quiet          time.Duration // containers unchanged this long: the rest won't come back (30s)
 	osWait         time.Duration // for an OS install to finish (45m)
+	rebootWait     time.Duration // for a server to be back after a reboot (15m)
 }
 
 type rollRun struct {
@@ -78,9 +80,13 @@ type rollRun struct {
 	Running    bool       `json:"running"`
 	// StopOnStopped: stop the run when containers that were running on a
 	// server don't run again after its update.
-	StopOnStopped bool   `json:"stopOnStopped"`
-	Stopping      bool   `json:"stopping"` // an admin asked to stop after the current server
-	StoppedBy     string `json:"stoppedBy,omitempty"`
+	StopOnStopped bool `json:"stopOnStopped"`
+	// Reboot (OS runs): reboot each server that asks for it after its
+	// updates, and wait for it to be back before moving on. Not the hub's
+	// own server: it's marked for you to reboot.
+	Reboot    bool   `json:"reboot,omitempty"`
+	Stopping  bool   `json:"stopping"` // an admin asked to stop after the current server
+	StoppedBy string `json:"stoppedBy,omitempty"`
 	// Halted says why the run stopped by itself.
 	Halted string     `json:"halted,omitempty"`
 	Hosts  []rollHost `json:"hosts"`
@@ -102,6 +108,7 @@ type rollHost struct {
 	Security       int  `json:"security,omitempty"`
 	RestartsDocker bool `json:"restartsDocker,omitempty"`
 	Reboot         bool `json:"reboot,omitempty"`
+	Rebooted       bool `json:"rebooted,omitempty"` // TainerHub rebooted it after its updates
 
 	Reason string `json:"reason,omitempty"`
 	// Stopped: containers that were running before and weren't running again
@@ -186,7 +193,7 @@ func (s *Server) latestRoll(ctx context.Context) *rollRun {
 	var pending []int
 	if !run.Running {
 		for i, h := range run.Hosts {
-			if h.State == rollUpdating || h.State == rollSettling {
+			if h.State == rollUpdating || h.State == rollSettling || h.State == rollRebooting {
 				pending = append(pending, i)
 			}
 		}
@@ -257,7 +264,7 @@ func (s *Server) dockerVersionOf(hostID string) string {
 
 // startRoll starts a run over hosts, in this order but with the hub's own
 // server last.
-func (s *Server) startRoll(kind string, hosts []store.Host, by string, stopOnStopped bool) (*rollRun, error) {
+func (s *Server) startRoll(kind string, hosts []store.Host, by string, stopOnStopped, reboot bool) (*rollRun, error) {
 	s.latestRoll(context.Background()) // a saved run mustn't later replace this one
 	r := &s.roll
 	r.mu.Lock()
@@ -266,7 +273,7 @@ func (s *Server) startRoll(kind string, hosts []store.Host, by string, stopOnSto
 		return r.run.copy(), errRollBusy
 	}
 	local := s.localHostID()
-	run := &rollRun{ID: randID(), Kind: kind, StartedBy: by, StartedAt: s.autoNow(), Running: true, StopOnStopped: stopOnStopped}
+	run := &rollRun{ID: randID(), Kind: kind, StartedBy: by, StartedAt: s.autoNow(), Running: true, StopOnStopped: stopOnStopped, Reboot: reboot && kind == rollOS}
 	var hub *rollHost
 	for _, h := range hosts {
 		e := rollHost{HostID: h.ID, Name: h.Name, HubHost: h.ID == local && local != "", State: rollWaiting}
@@ -631,13 +638,14 @@ func (s *Server) rollOSHost(ctx context.Context, run *rollRun, i int) string {
 	osWait := orDefault(s.roll.osWait, 45*time.Minute)
 	by := time.Now().Add(osWait)
 	var last *wire.OSUpgradeResult
+	var needReboot bool
 	for {
 		if err := s.rollSleep(ctx, 2*poll); err != nil {
 			return p.failed("stopped: " + err.Error())
 		}
 		if a := s.Reg.Get(p.id); a != nil {
 			if now, err := s.osStatusOf(ctx, a); err == nil && !now.UpgradeRunning && now.LastUpgrade != nil && now.LastUpgrade.At != prevAt {
-				last = now.LastUpgrade
+				last, needReboot = now.LastUpgrade, now.RebootRequired
 				p.set(func(h *rollHost) { h.Reboot = now.RebootRequired })
 				break
 			}
@@ -653,10 +661,58 @@ func (s *Server) rollOSHost(ctx context.Context, run *rollRun, i int) string {
 		}
 		return p.failed(reason + " (see /var/log/tainerhub-os-upgrade.log on the server)")
 	}
+	var reboot bool
+	s.rollUpdate(func() { reboot = run.Reboot })
+	reason := ""
+	if reboot && needReboot {
+		if p.hub {
+			reason = "runs TainerHub, so it isn't rebooted here: reboot it from its OS updates row"
+		} else {
+			return s.rollReboot(ctx, p, wasRunning)
+		}
+	}
 	_, halt := p.settle(ctx, wasRunning, func(now *registry.Agent, _ registry.Status) bool {
 		// After a Docker restart, only a reconnected agent's containers count.
 		return !restarts || now != a
 	})
+	p.finish(rollDone, reason)
+	return halt
+}
+
+// rollReboot reboots the server after its updates, waits for it to be
+// back, then for the containers that were running before the updates.
+func (s *Server) rollReboot(ctx context.Context, p step, wasRunning []string) string {
+	a := s.Reg.Get(p.id)
+	if a == nil {
+		return p.failed("it went offline after its updates, before the reboot")
+	}
+	mark := s.bootMarkOf(a)
+	p.set(func(h *rollHost) { h.State = rollRebooting })
+	s.saveRoll(ctx, p.run)
+	err := s.startReboot(ctx, a)
+	p.audit(ctx, "host.reboot", map[string]string{}, err)
+	if err != nil {
+		return p.failed("the reboot didn't start: " + err.Error())
+	}
+	poll := orDefault(s.roll.poll, 5*time.Second)
+	wait := orDefault(s.roll.rebootWait, rebootWait)
+	by := time.Now().Add(wait)
+	var back *registry.Agent
+	for {
+		if err := s.rollSleep(ctx, poll); err != nil {
+			return p.failed("stopped: " + err.Error())
+		}
+		if b, ok := s.rebootedSince(p.id, mark); ok {
+			back = b
+			break
+		}
+		if time.Now().After(by) {
+			return p.failed(fmt.Sprintf("it wasn't back within %s of the reboot", wait))
+		}
+	}
+	p.set(func(h *rollHost) { h.Reboot, h.Rebooted = false, true })
+	s.askOSOnce(back) // what it needs now
+	_, halt := p.settle(ctx, wasRunning, func(now *registry.Agent, _ registry.Status) bool { return now != a })
 	p.finish(rollDone, "")
 	return halt
 }
@@ -718,6 +774,7 @@ func (s *Server) startRollout(w http.ResponseWriter, r *http.Request) {
 		Hosts         []string `json:"hosts"`
 		Confirm       int      `json:"confirm"`
 		StopOnStopped bool     `json:"stopOnStopped"`
+		Reboot        bool     `json:"reboot"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -764,7 +821,7 @@ func (s *Server) startRollout(w http.ResponseWriter, r *http.Request) {
 		hosts = append(hosts, h)
 	}
 	u := userFrom(r)
-	run, err := s.startRoll(in.Kind, hosts, u.Username, in.StopOnStopped)
+	run, err := s.startRoll(in.Kind, hosts, u.Username, in.StopOnStopped, in.Reboot)
 	if errors.Is(err, errRollBusy) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "runId": run.ID})
 		return
@@ -777,7 +834,7 @@ func (s *Server) startRollout(w http.ResponseWriter, r *http.Request) {
 	if in.Kind == rollOS {
 		action = "host.os_upgrade_all"
 	}
-	s.record(r, &u, action, fmt.Sprintf("%d servers", len(names)), map[string]any{"rollout": run.ID, "hosts": names, "stopOnStopped": in.StopOnStopped})
+	s.record(r, &u, action, fmt.Sprintf("%d servers", len(names)), map[string]any{"rollout": run.ID, "hosts": names, "stopOnStopped": in.StopOnStopped, "reboot": run.Reboot})
 	writeJSON(w, http.StatusAccepted, run)
 }
 

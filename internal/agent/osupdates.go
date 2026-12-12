@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/prezmc/tainerhub/internal/wire"
 )
@@ -241,4 +242,44 @@ func (d *SocketDocker) osUpgrade(ctx context.Context, arg string) (wire.HostOSSt
 	}
 	s.UpgradeRunning = true
 	return s, nil
+}
+
+// agentStarted is when this agent process started (Hello.Started).
+var agentStarted = time.Now().Unix()
+
+const rebootUnit = "tainerhub-reboot"
+
+// rebootScript reboots the host through its systemd after a few seconds, so
+// the answer gets back to the hub first. Not while TainerHub is installing
+// updates there: that could leave the server half upgraded.
+const rebootScript = `command -v systemd-run >/dev/null 2>&1 || { echo no-systemd; exit 0; }
+for u in ` + osUpgradeUnit + ` tainerhub-docker-upgrade ` + rebootUnit + `; do
+  if systemctl is-active --quiet "$u" 2>/dev/null; then echo "busy=$u"; exit 0; fi
+done
+systemd-run --unit=` + rebootUnit + ` --collect --description='TainerHub: reboot' /bin/sh -c 'sleep 5; systemctl reboot' >/dev/null 2>&1 || { echo failed; exit 0; }
+echo started`
+
+func (d *SocketDocker) reboot(ctx context.Context) error {
+	out, err := d.runOnHost(ctx, rebootScript)
+	if err != nil {
+		return err
+	}
+	return rebootAnswer(out)
+}
+
+func rebootAnswer(out string) error {
+	out = strings.TrimSpace(out)
+	switch {
+	case strings.HasSuffix(out, "started"):
+		return nil
+	case strings.Contains(out, "no-systemd"):
+		return errors.New("this server doesn't use systemd, so TainerHub can't reboot it; reboot it yourself")
+	case strings.Contains(out, "busy="+osUpgradeUnit):
+		return errors.New("updates are being installed on this server; reboot once they've finished")
+	case strings.Contains(out, "busy=tainerhub-docker-upgrade"):
+		return errors.New("Docker is being upgraded on this server; reboot once it's finished")
+	case strings.Contains(out, "busy="+rebootUnit):
+		return errors.New("this server is already rebooting")
+	}
+	return fmt.Errorf("the server couldn't start the reboot: %s", out)
 }

@@ -1027,7 +1027,7 @@ func (s *session) handle(c wire.Command) {
 		go func() {
 			timeout := time.Minute
 			switch c.Op.Kind {
-			case wire.OpImagePull, wire.OpImagesPrune, wire.OpBuildCachePrune, wire.OpContainersPrune, wire.OpHostDirClear, wire.OpFoldersMeasure, wire.OpContainerRecreate, wire.OpImagesCheckUpdates, wire.OpDockerPlan, wire.OpDockerUpgrade, wire.OpHostOSStatus, wire.OpHostOSUpgrade, wire.OpStackDirRemove, wire.OpContainerExport, wire.OpContainerCreate:
+			case wire.OpImagePull, wire.OpImagesPrune, wire.OpBuildCachePrune, wire.OpContainersPrune, wire.OpHostDirClear, wire.OpFoldersMeasure, wire.OpContainerRecreate, wire.OpImagesCheckUpdates, wire.OpDockerPlan, wire.OpDockerUpgrade, wire.OpHostOSStatus, wire.OpHostOSUpgrade, wire.OpHostReboot, wire.OpStackDirRemove, wire.OpContainerExport, wire.OpContainerCreate:
 				timeout = 15 * time.Minute // pulls and registry round trips
 			}
 			ctx, cancel := context.WithTimeout(s.ctx, timeout)

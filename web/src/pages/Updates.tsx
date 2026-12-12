@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUpCircle, CircleCheck, Feather, LoaderCircle, RefreshCw, TriangleAlert } from 'lucide-react'
+import { ArrowUpCircle, CircleCheck, Feather, LoaderCircle, Power, RefreshCw, TriangleAlert } from 'lucide-react'
 import { api, errorText, pullErrorText, timeAgo, type Host, type HubState } from '../api'
 import { Badge, Button, Card, CopyButton, ErrorNote, Modal, cx, useConfirm, useToast } from '../ui'
 import { AutoUpdatesSummary } from '../autoupdatesui'
@@ -31,6 +31,8 @@ type HostUpdate = {
   note?: string
   /** Pending OS package updates, as of the host's last check (none until checked). */
   os?: OSStatus
+  /** A reboot TainerHub started, until a while after the server's back. */
+  reboot?: { at: string; by: string; state: 'rebooting' | 'back' | 'late'; backAt?: string }
   /**
    * TainerHub's own containers on this host (its compose project: on the
    * hub's server, the hub and its database) with a newer image. Updating
@@ -115,7 +117,12 @@ export function UpdatesCard() {
   const qc = useQueryClient()
   const toast = useToast()
   const confirm = useConfirm()
-  const u = useQuery({ queryKey: ['updates'], queryFn: () => api<Updates>('/api/updates'), refetchInterval: 60_000 })
+  const u = useQuery({
+    queryKey: ['updates'],
+    queryFn: () => api<Updates>('/api/updates'),
+    // Quicker while a server reboots, to show when it's back.
+    refetchInterval: (q) => (q.state.data?.hosts.some((h) => h.reboot?.state === 'rebooting') ? 5000 : 60_000),
+  })
   const [busy, setBusy] = useState<string | null>(null) // host id, or 'all'
   const [restarting, setRestarting] = useState(false)
   const [dockerFor, setDockerFor] = useState<HostUpdate | null>(null)
@@ -401,7 +408,7 @@ export function UpdatesCard() {
             ))}
         </ul>
       </div>
-      <OSUpdates hosts={d.hosts.filter((h) => h.online)} />
+      <OSUpdates hosts={d.hosts.filter((h) => h.online || h.reboot)} />
       {statHosts.length > 0 && (
         <div className="mt-5 border-t border-line pt-4">
           <div className="mb-2 flex flex-wrap items-baseline gap-2">
@@ -477,6 +484,7 @@ function OSUpdates({ hosts }: { hosts: HostUpdate[] }) {
   const toast = useToast()
   const [checking, setChecking] = useState<Set<string>>(new Set())
   const [installFor, setInstallFor] = useState<HostUpdate | null>(null)
+  const [rebootFor, setRebootFor] = useState<HostUpdate | null>(null)
   const [rollOpen, setRollOpen] = useState(false)
   const rolling = !!useRoll().data?.running
 
@@ -522,10 +530,10 @@ function OSUpdates({ hosts }: { hosts: HostUpdate[] }) {
         <h3 className="font-semibold text-white">Operating system</h3>
         <span className="text-xs text-ink-100/50">package updates each server's package manager would install; checking doesn't install anything</span>
         <span className="ml-auto" />
-        <Button variant="ghost" icon={RefreshCw} loading={checking.size > 0} disabled={checking.size > 0} onClick={() => check(hosts)}>
+        <Button variant="ghost" icon={RefreshCw} loading={checking.size > 0} disabled={checking.size > 0} onClick={() => check(hosts.filter((h) => h.online))}>
           Check all
         </Button>
-        {hosts.length > 1 && osRollCandidates(hosts).offer.length > 0 && (
+        {hosts.filter((h) => h.online).length > 1 && osRollCandidates(hosts).offer.length > 0 && (
           <Button
             icon={ArrowUpCircle}
             disabled={rolling}
@@ -546,6 +554,7 @@ function OSUpdates({ hosts }: { hosts: HostUpdate[] }) {
               <div className="flex flex-wrap items-center gap-3">
                 <span className="font-semibold text-white">{h.name}</span>
                 {os?.os && <span className="text-xs text-ink-100/60">{os.os}</span>}
+                <RebootBadge reboot={h.reboot} />
                 {!os ? (
                   <span className="text-xs text-ink-100/50">not checked</span>
                 ) : (
@@ -579,12 +588,29 @@ function OSUpdates({ hosts }: { hosts: HostUpdate[] }) {
                   </>
                 )}
                 <span className="ml-auto" />
-                {os && n > 0 && os.can_install && !os.upgrade_running && !os.refresh_failed && (
+                {h.online && os && n > 0 && os.can_install && !os.upgrade_running && !os.refresh_failed && (
                   <Button icon={ArrowUpCircle} disabled={rolling} onClick={() => setInstallFor(h)}>
                     Install updates…
                   </Button>
                 )}
-                <Button variant="ghost" icon={RefreshCw} loading={checking.has(h.id)} disabled={checking.has(h.id) || !!os?.upgrade_running} onClick={() => check([h])}>
+                {h.online && h.reboot?.state !== 'rebooting' && (
+                  <Button
+                    icon={Power}
+                    variant={os?.reboot_required && !os.upgrade_running ? 'secondary' : 'ghost'}
+                    disabled={rolling || !!os?.upgrade_running}
+                    title={os?.upgrade_running ? 'Wait for the updates to finish installing' : rolling ? 'Servers are being updated one at a time' : 'Reboot this server'}
+                    onClick={() => setRebootFor(h)}
+                  >
+                    Reboot…
+                  </Button>
+                )}
+                <Button
+                  variant="ghost"
+                  icon={RefreshCw}
+                  loading={checking.has(h.id)}
+                  disabled={!h.online || checking.has(h.id) || !!os?.upgrade_running}
+                  onClick={() => check([h])}
+                >
                   Check
                 </Button>
               </div>
@@ -636,6 +662,16 @@ function OSUpdates({ hosts }: { hosts: HostUpdate[] }) {
           hosts={hosts}
           onClose={() => {
             setRollOpen(false)
+            qc.invalidateQueries({ queryKey: ['updates'] })
+          }}
+        />
+      )}
+      {rebootFor && (
+        <RebootDialog
+          host={rebootFor}
+          onClose={() => setRebootFor(null)}
+          onStarted={() => {
+            setRebootFor(null)
             qc.invalidateQueries({ queryKey: ['updates'] })
           }}
         />
@@ -939,6 +975,91 @@ function DockerUpgradeDialog({ host, onClose, onDone }: { host: HostUpdate; onCl
               Update Docker on {host.name}
             </Button>
           )}
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+/** Where a reboot TainerHub started is. */
+function RebootBadge({ reboot }: { reboot?: HostUpdate['reboot'] }) {
+  if (!reboot) return null
+  if (reboot.state === 'rebooting')
+    return (
+      <span title={`Started by ${reboot.by} ${timeAgo(reboot.at)}`}>
+        <Badge tone="info">
+          <LoaderCircle className="size-3 animate-spin" /> rebooting
+        </Badge>
+      </span>
+    )
+  if (reboot.state === 'late')
+    return (
+      <span title={`Rebooted ${timeAgo(reboot.at)}; its agent hasn't connected since. Check the server's console.`}>
+        <Badge tone="bad">not back after 15 minutes</Badge>
+      </span>
+    )
+  return <Badge tone="good">back after reboot</Badge>
+}
+
+/**
+ * Rebooting a server: every container on it stops, and ones with a restart
+ * policy start again once it's back.
+ */
+function RebootDialog({ host, onClose, onStarted }: { host: HostUpdate; onClose: () => void; onStarted: () => void }) {
+  const toast = useToast()
+  const [ok, setOk] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const start = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      await api(`/api/hosts/${host.id}/reboot`, { method: 'POST', body: { confirm: host.name } })
+      toast('good', `${host.name} is rebooting`)
+      onStarted()
+    } catch (e) {
+      setError(errorText(e))
+      setBusy(false)
+    }
+  }
+  return (
+    <Modal open onClose={busy ? () => {} : onClose} title={`Reboot ${host.name}`}>
+      <div className="space-y-4 text-sm text-ink-100/80">
+        {host.os?.reboot_required && (
+          <p>
+            This server asks for a reboot
+            {host.os.reboot_packages?.length ? <> (for {host.os.reboot_packages.join(', ')})</> : null}.
+          </p>
+        )}
+        <div className="space-y-2 rounded-[3px] border-l-4 border-rose-400 bg-rose-500/[0.08] p-3 ring-1 ring-inset ring-rose-400/25">
+          <div className="flex items-center gap-2 font-semibold text-rose-200">
+            <TriangleAlert className="size-4" /> What happens
+          </div>
+          <ul className="list-disc space-y-1 pl-5">
+            <li>
+              The server reboots a few seconds from now: <strong className="text-white">every container on it stops</strong>. Ones with a restart policy start again when
+              Docker is back; ones with restart: no stay stopped until you start them.
+            </li>
+            <li>It usually takes a minute or two. TainerHub shows when it's back, or if it isn't within 15 minutes.</li>
+            {host.hubHost && (
+              <li>
+                <strong className="text-white">This server runs TainerHub itself</strong>: TainerHub is unavailable until it's back.
+              </li>
+            )}
+          </ul>
+        </div>
+        <label className="flex items-start gap-2">
+          <input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} className="mt-0.5 accent-rose-500" />
+          <span>I understand every container on {host.name} stops while it reboots.</span>
+        </label>
+        {error && <ErrorNote error={error} />}
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button variant="danger" icon={Power} loading={busy} disabled={busy || !ok} onClick={start}>
+            Reboot {host.name}
+          </Button>
         </div>
       </div>
     </Modal>

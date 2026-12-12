@@ -65,3 +65,8 @@ test('which servers are offered for OS updates, hub last', () => {
   assert.deepEqual(offer.map((x) => x.name), ['a', 'b', 'hub'])
   assert.deepEqual(left.map((x) => `${x.host.name}: ${x.why}`), ['c: up to date', "d: doesn't use systemd", "e: couldn't refresh its package lists", 'f: installing now'])
 })
+
+test('a server rebooting is where the run is', () => {
+  assert.equal(rollSummary(run([rh('a', 'done'), rh('b', 'rebooting'), rh('c', 'waiting')], { running: true })), 'Updating b (2 of 3)')
+  assert.deepEqual(stateBadge(rh('b', 'rebooting'), true, 'os'), { label: 'rebooting', tone: 'warn' })
+})
