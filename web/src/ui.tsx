@@ -590,8 +590,9 @@ export function Menu({ trigger, items }: { trigger: (toggle: () => void, props: 
   const ref = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const id = useId()
+  const triggerEl = () => ref.current?.querySelector<HTMLElement>('[aria-haspopup]') ?? null
   const place = useCallback(() => {
-    const button = ref.current?.getBoundingClientRect()
+    const button = (triggerEl() ?? ref.current)?.getBoundingClientRect()
     const menu = list.current
     if (!button || !menu) return
     setPos(menuPosition(button, { width: menu.offsetWidth, height: menu.scrollHeight }, { width: window.innerWidth, height: window.innerHeight }))
@@ -609,15 +610,19 @@ export function Menu({ trigger, items }: { trigger: (toggle: () => void, props: 
       window.removeEventListener('scroll', onMove, true)
     }
   }, [open, place])
-  const triggerEl = () => ref.current?.querySelector<HTMLElement>('[aria-haspopup]') ?? null
   const close = useCallback((refocus: boolean) => {
     setOpen(false)
     if (refocus) triggerEl()?.focus()
   }, [])
   useLayer(open, list, () => close(true))
+  // Into the menu once it's placed: until then it's hidden, and a hidden
+  // item can't take focus.
+  const placed = pos !== null
+  useEffect(() => {
+    if (open && placed) list.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus()
+  }, [open, placed])
   useEffect(() => {
     if (!open) return
-    list.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus()
     const onDown = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && !list.current?.contains(e.target as Node) && setOpen(false)
     document.addEventListener('mousedown', onDown)
     return () => document.removeEventListener('mousedown', onDown)

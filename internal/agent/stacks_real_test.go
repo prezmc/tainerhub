@@ -3,9 +3,6 @@ package agent
 import (
 	"bytes"
 	"context"
-	"encoding/json"
-	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -253,48 +250,70 @@ func TestRecreateRealDocker(t *testing.T) {
 //
 //	TAINERHUB_REAL_DOCKER=1 go test ./internal/agent -run SharedNetworkReal -v
 func TestRecreateSharedNetworkRealDocker(t *testing.T) {
-	if os.Getenv("TAINERHUB_REAL_DOCKER") != "1" {
-		t.Skip("set TAINERHUB_REAL_DOCKER=1 to run against a real Docker daemon")
+	// Updating a container that another one runs in the network of (a VPN
+	// gateway): the gateway is replaced, then the other one is recreated in
+	// the new gateway's network and started again. Left alone it would stay
+	// tied to the removed container and lose its network.
+	if os.Getenv("TAINERHUB_REAL_REGISTRY") != "1" {
+		t.Skip("set TAINERHUB_REAL_REGISTRY=1 (and run a registry on localhost:5001)")
 	}
 	socket := os.Getenv("DOCKER_SOCKET")
 	if socket == "" {
 		socket = "/var/run/docker.sock"
 	}
-	const gw, dep = "thgw-test", "thdep-test"
+	const gw, dep, ref = "thgw-test", "thdep-test", "localhost:5001/thgw:latest"
+	run := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("docker", args...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("docker %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	publish := func(v string) {
+		t.Helper()
+		cmd := exec.Command("docker", "build", "-q", "-t", ref, "-")
+		cmd.Stdin = strings.NewReader("FROM alpine:3\nRUN echo " + v + " > /version\nCMD [\"sleep\",\"3600\"]\n")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("build: %v %s", err, out)
+		}
+		run("push", "-q", ref)
+	}
 	cleanup := func() { _ = exec.Command("docker", "rm", "-f", dep, gw).Run() }
 	cleanup()
 	defer cleanup()
-	for _, args := range [][]string{
-		{"run", "-d", "--name", gw, "alpine:3", "sleep", "3600"},
-		{"run", "-d", "--name", dep, "--network", "container:" + gw, "alpine:3", "sleep", "3600"},
-		{"tag", "alpine:3", "thdep-old:1"},
-	} {
-		if out, err := exec.Command("docker", args...).CombinedOutput(); err != nil {
-			t.Fatalf("docker %v: %v %s", args, err, out)
-		}
-	}
-	defer exec.Command("docker", "rmi", "thdep-old:1").Run()
+	defer exec.Command("docker", "rmi", "thgw-v1:keep").Run()
+	publish("v1")
+	run("run", "-d", "--name", gw, ref)
+	run("run", "-d", "--name", dep, "--network", "container:"+gw, "alpine:3", "sleep", "3600")
+	run("tag", ref, "thgw-v1:keep")
+	publish("v2")
+	run("tag", "thgw-v1:keep", ref) // the registry has v2, this host's tag still v1
+	oldGW := run("inspect", "-f", "{{.Id}}", gw)
+
 	d := NewSocketDocker(socket)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-
-	if _, err := d.recreate(ctx, gw, nil); err == nil || !strings.Contains(err.Error(), dep+" uses this container's network") {
-		t.Fatalf("recreating the gateway should be refused, got %v", err)
+	res, err := d.recreate(ctx, gw, nil)
+	if err != nil || res.Status != "updated" {
+		t.Fatalf("recreate: %+v %v", res, err)
 	}
-
-	// The spec for the dependant must be one Docker accepts.
-	var insp map[string]json.RawMessage
-	if err := d.getJSON(ctx, "/containers/"+dep+"/json", nil, &insp); err != nil {
-		t.Fatal(err)
+	if len(res.Rejoined) != 1 || res.Rejoined[0] != dep || len(res.Warnings) != 0 {
+		t.Fatalf("rejoined %v, warnings %v", res.Rejoined, res.Warnings)
 	}
-	var meta containerMeta
-	b, _ := json.Marshal(insp)
-	_ = json.Unmarshal(b, &meta)
-	body := d.createSpec(ctx, insp, meta, "alpine:3")
-	resp, err := d.doBody(ctx, http.MethodPost, "/containers/create", url.Values{"name": {dep + "-new"}}, body)
-	if err != nil {
-		t.Fatalf("create from the spec: %v", err)
+	newGW := run("inspect", "-f", "{{.Id}}", gw)
+	if newGW == oldGW || run("exec", gw, "cat", "/version") != "v2" {
+		t.Fatal("the gateway wasn't replaced with v2")
 	}
-	resp.Body.Close()
-	_ = exec.Command("docker", "rm", "-f", dep+"-new").Run()
+	// Docker stores --network container:<name> by the container's ID.
+	if got := run("inspect", "-f", "{{.State.Running}} {{.HostConfig.NetworkMode}}", dep); got != "true container:"+newGW {
+		t.Fatalf("the container in its network: %s", got)
+	}
+	// Same network: same interfaces and addresses as the new gateway.
+	if a, b := run("exec", gw, "cat", "/sys/class/net/eth0/address"), run("exec", dep, "cat", "/sys/class/net/eth0/address"); a != b {
+		t.Fatalf("not in the new gateway's network:\n%s\nvs\n%s", a, b)
+	}
+	if list := run("ps", "-a", "-q", "--filter", "name=tainerhub-old"); list != "" {
+		t.Fatalf("old containers left behind: %s", list)
+	}
 }
