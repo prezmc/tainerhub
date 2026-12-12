@@ -1,5 +1,8 @@
-// Updating Docker Engine on several servers, one at a time: what the
-// Updates page shows about it. The hub runs it (see internal/api/dockerroll.go).
+// Updating several servers one at a time, Docker Engine or OS packages:
+// what the Updates page shows about it. The hub runs it (see
+// internal/api/rollout.go).
+
+export type RollKind = 'docker' | 'os'
 
 export type RollState = 'waiting' | 'checking' | 'updating' | 'settling' | 'done' | 'current' | 'skipped' | 'failed' | 'not started'
 
@@ -11,20 +14,30 @@ export type RollHost = {
   from?: string
   to?: string
   version?: string
+  /** OS: how many packages, how many security updates, whether they include Docker, and whether the server asks for a reboot. */
+  packages?: number
+  security?: number
+  restartsDocker?: boolean
+  reboot?: boolean
   reason?: string
   /** Running before, not running again when the run moved on. */
   stopped?: string[]
   at?: string
 }
 
-export type DockerRoll = {
+export type Roll = {
   id: string
+  kind: RollKind
   startedBy: string
   startedAt: string
   finishedAt?: string
   running: boolean
+  /** Stop when containers that were running don't run again. */
+  stopOnStopped?: boolean
   stopping: boolean
   stoppedBy?: string
+  /** Why it stopped by itself. */
+  halted?: string
   hosts: RollHost[]
 }
 
@@ -49,16 +62,46 @@ export function rollCandidates<T extends Candidate>(hosts: T[]): { offer: T[]; l
   return { offer, left }
 }
 
+type OSCandidate = {
+  id: string
+  name: string
+  online: boolean
+  hubHost?: boolean
+  os?: { packages: unknown[]; can_install: boolean; refresh_failed?: boolean; upgrade_running?: boolean; manager: string; systemd: boolean }
+}
+
+/**
+ * Servers to offer for OS updates, the hub's own last: ones with updates
+ * TainerHub can install, and ones not checked yet (each is checked first,
+ * so one that turns out up to date is left alone).
+ */
+export function osRollCandidates<T extends OSCandidate>(hosts: T[]): { offer: T[]; left: { host: T; why: string }[] } {
+  const offer: T[] = []
+  const left: { host: T; why: string }[] = []
+  for (const h of hosts) {
+    if (!h.online) continue
+    const os = h.os
+    if (!os) offer.push(h)
+    else if (os.upgrade_running) left.push({ host: h, why: 'installing now' })
+    else if (!os.can_install) left.push({ host: h, why: os.systemd ? 'no apt, dnf or yum' : "doesn't use systemd" })
+    else if (os.refresh_failed) left.push({ host: h, why: "couldn't refresh its package lists" })
+    else if (os.packages.length === 0) left.push({ host: h, why: 'up to date' })
+    else offer.push(h)
+  }
+  offer.sort((a, b) => Number(!!a.hubHost) - Number(!!b.hubHost))
+  return { offer, left }
+}
+
 export type Tone = 'good' | 'warn' | 'bad' | 'info' | 'idle'
 
-export function stateBadge(h: Pick<RollHost, 'state'>, running: boolean): { label: string; tone: Tone } {
+export function stateBadge(h: Pick<RollHost, 'state'>, running: boolean, kind: RollKind = 'docker'): { label: string; tone: Tone } {
   switch (h.state) {
     case 'waiting':
       return { label: running ? 'next' : 'not started', tone: 'idle' }
     case 'checking':
       return { label: 'checking', tone: 'info' }
     case 'updating':
-      return { label: running ? 'updating' : 'restarting', tone: 'warn' }
+      return { label: running ? (kind === 'os' ? 'installing' : 'updating') : 'restarting', tone: 'warn' }
     case 'settling':
       return { label: 'containers starting', tone: 'warn' }
     case 'done':
@@ -75,7 +118,7 @@ export function stateBadge(h: Pick<RollHost, 'state'>, running: boolean): { labe
 }
 
 /** One line about the run: where it is, or how it went. */
-export function rollSummary(run: DockerRoll): string {
+export function rollSummary(run: Roll): string {
   const n = run.hosts.length
   if (run.running) {
     const i = run.hosts.findIndex((h) => ['checking', 'updating', 'settling'].includes(h.state))
@@ -96,6 +139,6 @@ export function rollSummary(run: DockerRoll): string {
 }
 
 /** Shown while it runs, and afterwards until dismissed. */
-export function showRoll(run: DockerRoll | null | undefined, dismissed: string | null): run is DockerRoll {
+export function showRoll(run: Roll | null | undefined, dismissed: string | null): run is Roll {
   return !!run && (run.running || run.id !== dismissed)
 }

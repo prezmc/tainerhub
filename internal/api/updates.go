@@ -692,7 +692,7 @@ func (s *Server) dockerUpgrade(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusBadRequest, "confirm by giving the host's exact name: upgrading Docker restarts every container on it")
 		return
 	}
-	if s.dockerRollRunning() {
+	if s.rollRunning() {
 		jsonErr(w, http.StatusConflict, errRollBusy.Error())
 		return
 	}
@@ -796,6 +796,10 @@ func (s *Server) upgradeOS(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.TrimSpace(in.Confirm) != a.Name {
 		jsonErr(w, http.StatusBadRequest, "confirm by giving the host's exact name")
+		return
+	}
+	if s.rollRunning() {
+		jsonErr(w, http.StatusConflict, errRollBusy.Error())
 		return
 	}
 	arg := "install"

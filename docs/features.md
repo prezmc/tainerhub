@@ -736,9 +736,11 @@ Each host's Docker version next to the latest Docker Engine release. Hosts can o
 
 The upgrade runs outside Docker and logs to `/var/log/tainerhub-docker-upgrade.log` on the server. TainerHub remembers each repository's answer for 12 hours.
 
+**Check all** asks every online server's repository what it offers, all at once, and updates each server's status as its answer comes in. It installs nothing.
+
 ##### Update all, one at a time
 
-With more than one server, **Update all, one at a time…** updates Docker on several servers in a row. The dialog lists the online servers that may have an update, ticked, in the order they'll go; servers known to be up to date, or whose Docker repository is off, are left out. It asks for the same "I understand…" as one server.
+With more than one server, **Update all, one at a time…** updates Docker on several servers in a row. The dialog lists the online servers that may have an update, ticked, in the order they'll go; servers known to be up to date, or whose Docker repository is off, are left out. It asks for the same "I understand…" as one server, and whether to also stop when containers don't come back (below).
 
 For each server in turn, TainerHub:
 
@@ -746,9 +748,9 @@ For each server in turn, TainerHub:
 2. Updates Docker there. Every container on that server restarts; the other servers keep running.
 3. Waits for the server's Docker to come back on the new version, then for the containers that were running to run again. It moves on once they all have, or once nothing more has come back for 30 seconds (3 minutes at most). Containers that didn't come back, such as ones with `restart: no`, are listed as **not running again**.
 
-It stops, and leaves the remaining servers alone, if a server's update fails or its Docker isn't back on the new version within 10 minutes. **Stop after this server** does the same once the current server is done.
+It stops, and leaves the remaining servers alone, if a server's update fails or its Docker isn't back on the new version within 10 minutes. With **Also stop if a container that was running isn't running again** ticked (the default), it also stops when any container on the server it just did didn't come back, so you can look before the next server is touched. The panel says why it stopped. **Stop after this server** stops it yourself, once the server it's on is done: stopping partway through an install could leave a server broken.
 
-The hub runs it, so it carries on if you close the page or your phone locks; the Docker Engine section shows its progress, and how it went until you dismiss it. The hub's own server always goes last: TainerHub restarts with it, and the result for that server appears once it's back and reports its new Docker version. While it runs, the single-server **Update Docker…** buttons are off. Each server's update is in the audit log as `host.docker_upgrade`, and the run as `host.docker_upgrade_all`.
+The hub runs it, so it carries on if you close the page or your phone locks; the Docker Engine section shows its progress, and how it went until you dismiss it. The hub's own server always goes last: TainerHub restarts with it, and the result for that server appears once it's back and reports its new Docker version. Only one run goes at a time, Docker or OS; while it runs, the single-server **Update Docker…** and **Install updates…** buttons are off. Each server's update is in the audit log as `host.docker_upgrade`, the run as `host.docker_upgrade_all`, and a stop as `host.upgrade_all_stop`.
 
 #### Operating system
 
@@ -766,6 +768,12 @@ TainerHub doesn't check on its own; answers last until the next check or a hub r
 - **Containers keep running**, unless the updates include Docker or containerd. Then the dialog warns that every container restarts and asks you to tick "I understand…".
 - **TainerHub doesn't reboot.** A new kernel takes effect when you reboot the server yourself.
 - It needs systemd on the server. TainerHub installs only when you ask, so `unattended-upgrades` is still a good idea for routine security updates.
+
+##### Update all, one at a time
+
+With more than one server, **Update all, one at a time…** installs the updates on several servers in a row, like [Docker's](#update-all-one-at-a-time). The dialog lists the online servers with updates TainerHub can install, and ones not checked yet; servers that are up to date, can't install (no systemd), couldn't refresh their package lists or are installing already are left out. For each server in turn, TainerHub checks it again (one that's up to date is left alone), installs, waits for the install to finish, and, where the updates include Docker, waits for the containers that were running to run again.
+
+It stops, leaving the rest alone, if a server's install fails (the package manager exits with an error), hasn't finished within 45 minutes, or, when ticked, leaves containers that were running stopped. **Stop after this server** stops it once the server it's on has finished. Nothing reboots: servers that ask for a reboot are marked **reboot needed**. The hub's own server goes last. Each install is in the audit log as `host.os_upgrade`, and the run as `host.os_upgrade_all`.
 
 #### Container stats
 

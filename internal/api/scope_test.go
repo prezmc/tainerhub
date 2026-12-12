@@ -416,24 +416,24 @@ var filteredChecks = map[string]func(*testing.T, *autoRig){
 	"POST /api/stacks/takeover-check": func(t *testing.T, x *autoRig) {
 		wantCode(t, x, "POST", "/api/stacks/takeover-check", `{"hostId":"`+autoHostB+`","name":"hidden","compose":"services: {}"}`, http.StatusNotFound)
 	},
-	"POST /api/docker/rollout": func(t *testing.T, x *autoRig) {
-		wantCode(t, x, "POST", "/api/docker/rollout", `{"hosts":["`+autoHostB+`"],"confirm":1}`, http.StatusNotFound)
-		wantCode(t, x, "POST", "/api/docker/rollout", `{"hosts":["`+autoHostA+`","`+autoHostB+`"],"confirm":2}`, http.StatusNotFound)
-		if x.s.dockerRollRunning() {
+	"POST /api/rollout": func(t *testing.T, x *autoRig) {
+		wantCode(t, x, "POST", "/api/rollout", `{"kind":"os","hosts":["`+autoHostB+`"],"confirm":1}`, http.StatusNotFound)
+		wantCode(t, x, "POST", "/api/rollout", `{"kind":"docker","hosts":["`+autoHostA+`","`+autoHostB+`"],"confirm":2}`, http.StatusNotFound)
+		if x.s.rollRunning() {
 			t.Error("a run started")
 		}
 	},
-	"GET /api/docker/rollout": func(t *testing.T, x *autoRig) {
-		x.s.dockerRoll.run = &dockerRollRun{ID: "r1", Hosts: []dockerRollHost{{HostID: autoHostA, Name: "alpha"}, {HostID: autoHostB, Name: "beta"}}}
-		x.s.dockerRoll.loaded = true
-		run := getJSON[dockerRollRun](t, x, "/api/docker/rollout")
-		onlyHosts(t, "docker rollout", hostIDs(run.Hosts, func(h dockerRollHost) string { return h.HostID }), autoHostA)
+	"GET /api/rollout": func(t *testing.T, x *autoRig) {
+		x.s.roll.run = &rollRun{ID: "r1", Hosts: []rollHost{{HostID: autoHostA, Name: "alpha"}, {HostID: autoHostB, Name: "beta"}}}
+		x.s.roll.loaded = true
+		run := getJSON[rollRun](t, x, "/api/rollout")
+		onlyHosts(t, "docker rollout", hostIDs(run.Hosts, func(h rollHost) string { return h.HostID }), autoHostA)
 	},
-	"POST /api/docker/rollout/stop": func(t *testing.T, x *autoRig) {
-		x.s.dockerRoll.run = &dockerRollRun{ID: "r1", Running: true, Hosts: []dockerRollHost{{HostID: autoHostA}, {HostID: autoHostB}}}
-		x.s.dockerRoll.loaded = true
-		wantCode(t, x, "POST", "/api/docker/rollout/stop", "", http.StatusNotFound)
-		if x.s.dockerRoll.run.Stopping {
+	"POST /api/rollout/stop": func(t *testing.T, x *autoRig) {
+		x.s.roll.run = &rollRun{ID: "r1", Running: true, Hosts: []rollHost{{HostID: autoHostA}, {HostID: autoHostB}}}
+		x.s.roll.loaded = true
+		wantCode(t, x, "POST", "/api/rollout/stop", "", http.StatusNotFound)
+		if x.s.roll.run.Stopping {
 			t.Error("stopped a run with someone else's hosts")
 		}
 	},

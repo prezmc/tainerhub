@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { rollCandidates, rollSummary, showRoll, stateBadge } from '../src/dockerroll.ts'
+import { osRollCandidates, rollCandidates, rollSummary, showRoll, stateBadge } from '../src/rollout.ts'
 
 const h = (name, o = {}) => ({ id: name, name, online: true, docker: '29.10.1', dockerStatus: 'released', ...o })
 
@@ -39,6 +39,7 @@ test('badges', () => {
   assert.equal(stateBadge(rh('a', 'waiting'), false).label, 'not started')
   // The hub restarted with its own server: not "updating" any more.
   assert.equal(stateBadge(rh('a', 'updating'), false).label, 'restarting')
+  assert.equal(stateBadge(rh('a', 'updating'), true, 'os').label, 'installing')
 })
 
 test('shown while running, then until dismissed', () => {
@@ -47,4 +48,20 @@ test('shown while running, then until dismissed', () => {
   assert.equal(showRoll(run([]), null), true)
   assert.equal(showRoll(run([]), 'r1'), false)
   assert.equal(showRoll(run([]), 'older'), true)
+})
+
+test('which servers are offered for OS updates, hub last', () => {
+  const os = (o = {}) => ({ packages: [{}], can_install: true, manager: 'apt', systemd: true, ...o })
+  const { offer, left } = osRollCandidates([
+    { id: 'hub', name: 'hub', online: true, hubHost: true, os: os() },
+    { id: 'a', name: 'a', online: true, os: os() },
+    { id: 'b', name: 'b', online: true }, // not checked yet
+    { id: 'c', name: 'c', online: true, os: os({ packages: [] }) },
+    { id: 'd', name: 'd', online: true, os: os({ can_install: false, systemd: false }) },
+    { id: 'e', name: 'e', online: true, os: os({ refresh_failed: true }) },
+    { id: 'f', name: 'f', online: true, os: os({ upgrade_running: true }) },
+    { id: 'g', name: 'g', online: false, os: os() },
+  ])
+  assert.deepEqual(offer.map((x) => x.name), ['a', 'b', 'hub'])
+  assert.deepEqual(left.map((x) => `${x.host.name}: ${x.why}`), ['c: up to date', "d: doesn't use systemd", "e: couldn't refresh its package lists", 'f: installing now'])
 })

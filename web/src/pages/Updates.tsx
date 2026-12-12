@@ -7,8 +7,8 @@ import { AutoUpdatesSummary } from '../autoupdatesui'
 import { hubAdmin } from '../hostscope'
 import { useMe } from './AppLayout'
 import { NET_MOUNT_ON_UPDATE, netMountOnUpdateNote } from '../netmount'
-import { DockerRollDialog, DockerRollPanel, useDockerRoll } from './DockerRollout'
-import { rollCandidates } from '../dockerroll'
+import { RollDialog, RollPanel, useRoll } from './Rollout'
+import { osRollCandidates, rollCandidates } from '../rollout'
 
 type HostUpdate = {
   id: string
@@ -122,7 +122,8 @@ export function UpdatesCard() {
   const [lightening, setLightening] = useState<string | null>(null) // host id
   const [checking, setChecking] = useState(false)
   const [rollOpen, setRollOpen] = useState(false)
-  const rolling = !!useDockerRoll().data?.running
+  const [dockerChecking, setDockerChecking] = useState<Set<string>>(new Set())
+  const rolling = !!useRoll().data?.running
 
   if (!u.data) return null
   const d = u.data
@@ -184,6 +185,29 @@ export function UpdatesCard() {
       setBusy(null)
     }
   }
+
+  // Asks each server's repository what it offers (as Check… does), all at
+  // once; each answer updates that server's status.
+  const checkDocker = async (list: HostUpdate[]) => {
+    setDockerChecking((c) => new Set([...c, ...list.map((h) => h.id)]))
+    await Promise.all(
+      list.map(async (h) => {
+        try {
+          await api(`/api/hosts/${h.id}/docker/plan`, { method: 'POST' })
+        } catch (e) {
+          toast('bad', `${h.name}: ${errorText(e)}`)
+        } finally {
+          setDockerChecking((c) => {
+            const n = new Set(c)
+            n.delete(h.id)
+            return n
+          })
+          qc.invalidateQueries({ queryKey: ['updates'] })
+        }
+      }),
+    )
+  }
+  const dockerHosts = d.hosts.filter((h) => h.online && h.docker)
 
   if (restarting) {
     return (
@@ -330,24 +354,34 @@ export function UpdatesCard() {
         <div className="mb-2 flex flex-wrap items-baseline gap-2">
           <h3 className="font-semibold text-white">Docker Engine</h3>
           {d.dockerLatest && <span className="text-xs text-ink-100/50">latest release {d.dockerLatest}</span>}
-          {d.hosts.filter((h) => h.online && h.docker).length > 1 && rollCandidates(d.hosts).offer.length > 0 && (
+          <span className="ml-auto" />
+          {dockerHosts.length > 0 && (
             <Button
-              className="ml-auto"
+              variant="ghost"
+              icon={RefreshCw}
+              loading={dockerChecking.size > 0}
+              disabled={dockerChecking.size > 0 || rolling}
+              title="Ask each server's package repository what it offers now (installs nothing; can take a minute)"
+              onClick={() => checkDocker(dockerHosts)}
+            >
+              Check all
+            </Button>
+          )}
+          {dockerHosts.length > 1 && rollCandidates(d.hosts).offer.length > 0 && (
+            <Button
               icon={ArrowUpCircle}
               variant="secondary"
               disabled={rolling}
-              title={rolling ? 'Docker is being updated one server at a time' : 'Check each server and update Docker on it, one server at a time'}
+              title={rolling ? 'Servers are being updated one at a time' : 'Check each server and update Docker on it, one server at a time'}
               onClick={() => setRollOpen(true)}
             >
               Update all, one at a time…
             </Button>
           )}
         </div>
-        <DockerRollPanel />
+        <RollPanel kind="docker" />
         <ul className="divide-y divide-line rounded-[3px] ring-1 ring-line">
-          {d.hosts
-            .filter((h) => h.online && h.docker)
-            .map((h) => (
+          {dockerHosts.map((h) => (
               <li key={h.id} className="flex flex-wrap items-center gap-3 px-4 py-2.5 text-sm">
                 <span className="font-semibold text-white">{h.name}</span>
                 <span className="mono text-xs text-ink-100/60">Docker {h.docker}</span>
@@ -355,9 +389,10 @@ export function UpdatesCard() {
                 <span className="ml-auto" />
                 <Button
                   icon={ArrowUpCircle}
+                  loading={dockerChecking.has(h.id)}
                   variant={h.dockerStatus === 'available' || h.dockerStatus === 'no-repo' ? 'secondary' : 'ghost'}
                   title={h.dockerStatus === 'available' ? undefined : `Ask ${h.name}'s package repository what it offers now`}
-                  disabled={rolling}
+                  disabled={rolling || dockerChecking.has(h.id)}
                   onClick={() => setDockerFor(h)}
                 >
                   {h.dockerStatus === 'available' ? 'Update Docker…' : 'Check…'}
@@ -410,7 +445,8 @@ export function UpdatesCard() {
         </div>
       )}
       {rollOpen && (
-        <DockerRollDialog
+        <RollDialog
+          kind="docker"
           hosts={d.hosts}
           onClose={() => {
             setRollOpen(false)
@@ -441,6 +477,8 @@ function OSUpdates({ hosts }: { hosts: HostUpdate[] }) {
   const toast = useToast()
   const [checking, setChecking] = useState<Set<string>>(new Set())
   const [installFor, setInstallFor] = useState<HostUpdate | null>(null)
+  const [rollOpen, setRollOpen] = useState(false)
+  const rolling = !!useRoll().data?.running
 
   // While a host installs updates, ask it every 10 s how it's going (cheap:
   // the host doesn't refresh its package lists meanwhile). Docker may be
@@ -487,7 +525,18 @@ function OSUpdates({ hosts }: { hosts: HostUpdate[] }) {
         <Button variant="ghost" icon={RefreshCw} loading={checking.size > 0} disabled={checking.size > 0} onClick={() => check(hosts)}>
           Check all
         </Button>
+        {hosts.length > 1 && osRollCandidates(hosts).offer.length > 0 && (
+          <Button
+            icon={ArrowUpCircle}
+            disabled={rolling}
+            title={rolling ? 'Servers are being updated one at a time' : "Check each server and install its updates, one server at a time"}
+            onClick={() => setRollOpen(true)}
+          >
+            Update all, one at a time…
+          </Button>
+        )}
       </div>
+      <RollPanel kind="os" />
       <ul className="divide-y divide-line rounded-[3px] ring-1 ring-line">
         {hosts.map((h) => {
           const os = h.os
@@ -531,7 +580,7 @@ function OSUpdates({ hosts }: { hosts: HostUpdate[] }) {
                 )}
                 <span className="ml-auto" />
                 {os && n > 0 && os.can_install && !os.upgrade_running && !os.refresh_failed && (
-                  <Button icon={ArrowUpCircle} onClick={() => setInstallFor(h)}>
+                  <Button icon={ArrowUpCircle} disabled={rolling} onClick={() => setInstallFor(h)}>
                     Install updates…
                   </Button>
                 )}
@@ -581,6 +630,16 @@ function OSUpdates({ hosts }: { hosts: HostUpdate[] }) {
           )
         })}
       </ul>
+      {rollOpen && (
+        <RollDialog
+          kind="os"
+          hosts={hosts}
+          onClose={() => {
+            setRollOpen(false)
+            qc.invalidateQueries({ queryKey: ['updates'] })
+          }}
+        />
+      )}
       {installFor?.os && (
         <OSUpgradeDialog
           host={installFor}
