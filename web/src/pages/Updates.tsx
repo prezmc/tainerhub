@@ -544,7 +544,7 @@ function OSUpdates({ hosts }: { hosts: HostUpdate[] }) {
           </Button>
         )}
       </div>
-      <RollPanel kind="os" />
+      <RollPanel kind="os" live={hosts} />
       <ul className="divide-y divide-line rounded-[3px] ring-1 ring-line">
         {hosts.map((h) => {
           const os = h.os

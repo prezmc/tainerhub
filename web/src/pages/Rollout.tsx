@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowUpCircle, CircleStop, LoaderCircle, TriangleAlert, X } from 'lucide-react'
-import { api, errorText } from '../api'
+import { api, errorText, timeAgo } from '../api'
 import { Badge, Button, ErrorNote, Modal, cx, useToast } from '../ui'
 import { ACTIVE, osRollCandidates, rollCandidates, rollSummary, showRoll, stateBadge, type Roll, type RollKind } from '../rollout'
 
@@ -221,8 +221,16 @@ export function RollDialog({ kind, hosts, onClose }: { kind: RollKind; hosts: Ho
   )
 }
 
-/** Progress while it runs, and how it went until dismissed; only for runs of this kind. */
-export function RollPanel({ kind }: { kind: RollKind }) {
+/** A server as the Updates page last saw it: what the run's report is brought up to date with. */
+type LiveHost = { id: string; os?: { reboot_required: boolean; checkedAt: string } }
+
+/**
+ * Progress while it runs, and how it went until dismissed; only for runs of
+ * this kind. Once it's over, "reboot needed" follows each server's latest
+ * check (`live`) rather than how it was when the run got to it, so a server
+ * rebooted since doesn't still show it.
+ */
+export function RollPanel({ kind, live }: { kind: RollKind; live?: LiveHost[] }) {
   const qc = useQueryClient()
   const toast = useToast()
   const q = useRoll()
@@ -256,7 +264,10 @@ export function RollPanel({ kind }: { kind: RollKind }) {
         <span className="font-semibold text-white">
           {run.running ? (kind === 'os' ? 'Installing OS updates' : 'Updating Docker') : what(kind)}, one server at a time
         </span>
-        <span className="text-xs text-ink-100/60">{rollSummary(run)}</span>
+        <span className="text-xs text-ink-100/60">
+          {rollSummary(run)}
+          {!run.running && run.finishedAt && <span title={new Date(run.finishedAt).toLocaleString()}>, finished {timeAgo(run.finishedAt)}</span>}
+        </span>
         <span className="ml-auto" />
         {run.running ? (
           <Button
@@ -292,10 +303,17 @@ export function RollPanel({ kind }: { kind: RollKind }) {
         {run.hosts.map((h) => {
           const b = stateBadge(h, run.running, kind)
           const active = ACTIVE.includes(h.state) && run.running
+          // The server's own check, if it's newer than the run's look at it.
+          const now = live?.find((l) => l.id === h.hostId)?.os
+          const since = h.at ?? run.finishedAt
+          const fresh = !run.running && now && (!since || new Date(now.checkedAt) >= new Date(since)) ? now : undefined
+          const reboot = fresh ? fresh.reboot_required : h.reboot
           return (
             <li key={h.hostId} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm">
               <span className={cx('font-semibold', active ? 'text-lime-200' : 'text-white')}>{h.name}</span>
               <Badge tone={b.tone}>{b.label}</Badge>
+              {kind === 'os' && reboot && <Badge tone="warn">reboot needed</Badge>}
+              {kind === 'os' && h.reboot && fresh && !fresh.reboot_required && !h.rebooted && <span className="text-xs text-lime-200/80">rebooted since</span>}
               {kind === 'docker' && h.from && (
                 <span className="mono text-xs text-ink-100/60">
                   {h.from}
@@ -310,7 +328,6 @@ export function RollPanel({ kind }: { kind: RollKind }) {
                   {h.rebooted && ', rebooted'}
                 </span>
               )}
-              {kind === 'os' && h.reboot && <Badge tone="warn">reboot needed</Badge>}
               {h.reason && <span className={cx('text-xs', h.state === 'failed' ? 'text-rose-200' : 'text-ink-100/55')}>{h.reason}</span>}
               {h.stopped && h.stopped.length > 0 && <span className="text-xs text-amber-200">not running again: {h.stopped.join(', ')}</span>}
             </li>
