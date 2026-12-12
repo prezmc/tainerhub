@@ -8,12 +8,14 @@ import {
   useRef,
   useState,
   type ButtonHTMLAttributes,
+  type CSSProperties,
   type InputHTMLAttributes,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type RefObject,
 } from 'react'
 import { createPortal } from 'react-dom'
+import { menuPosition } from './menupos.ts'
 import { Check, CircleAlert, CircleCheck, Copy, Download, LoaderCircle, X, type LucideIcon } from 'lucide-react'
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ')
@@ -582,16 +584,31 @@ export type MenuTriggerProps = { 'aria-haspopup': 'menu'; 'aria-expanded': boole
 
 export function Menu({ trigger, items }: { trigger: (toggle: () => void, props: MenuTriggerProps) => ReactNode; items: MenuItem[] }) {
   const [open, setOpen] = useState(false)
-  // The menu hangs left from its button; one near the screen's left edge
-  // (a wrapped toolbar on a phone) would run off it, so it hangs right instead.
-  const [leftAligned, setLeftAligned] = useState(false)
+  // The menu is drawn on top of the page (not inside the card or table it was
+  // opened from, which could cut it off) and placed by its button.
+  const [pos, setPos] = useState<CSSProperties | null>(null)
   const ref = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const id = useId()
+  const place = useCallback(() => {
+    const button = ref.current?.getBoundingClientRect()
+    const menu = list.current
+    if (!button || !menu) return
+    setPos(menuPosition(button, { width: menu.offsetWidth, height: menu.scrollHeight }, { width: window.innerWidth, height: window.innerHeight }))
+  }, [])
   useLayoutEffect(() => {
-    if (!open) return setLeftAligned(false)
-    if (!leftAligned && (list.current?.getBoundingClientRect().left ?? 0) < 8) setLeftAligned(true)
-  }, [open, leftAligned])
+    if (!open) return setPos(null)
+    place()
+    // Keep it by its button when the page scrolls or the screen turns; scrolling
+    // the menu itself doesn't move the button.
+    const onMove = (e: Event) => !list.current?.contains(e.target as Node) && place()
+    window.addEventListener('resize', onMove)
+    window.addEventListener('scroll', onMove, true)
+    return () => {
+      window.removeEventListener('resize', onMove)
+      window.removeEventListener('scroll', onMove, true)
+    }
+  }, [open, place])
   const triggerEl = () => ref.current?.querySelector<HTMLElement>('[aria-haspopup]') ?? null
   const close = useCallback((refocus: boolean) => {
     setOpen(false)
@@ -601,7 +618,7 @@ export function Menu({ trigger, items }: { trigger: (toggle: () => void, props: 
   useEffect(() => {
     if (!open) return
     list.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus()
-    const onDown = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false)
+    const onDown = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && !list.current?.contains(e.target as Node) && setOpen(false)
     document.addEventListener('mousedown', onDown)
     return () => document.removeEventListener('mousedown', onDown)
   }, [open])
@@ -621,16 +638,16 @@ export function Menu({ trigger, items }: { trigger: (toggle: () => void, props: 
   return (
     <div ref={ref} className="relative">
       {trigger(() => setOpen((o) => !o), { 'aria-haspopup': 'menu', 'aria-expanded': open, 'aria-controls': open ? id : undefined })}
-      {open && (
+      {open && createPortal(
         <div
           ref={list}
           id={id}
           role="menu"
           onKeyDown={onKey}
+          style={pos ?? { top: 0, left: 0, visibility: 'hidden' }}
           className={cx(
-            'absolute top-9 z-40 max-h-[70vh] overflow-y-auto rounded-[3px] bg-panel p-1 shadow-2xl shadow-black/50 ring-1 ring-line animate-[pop_120ms_ease-out]',
+            'fixed z-[55] overflow-y-auto overscroll-contain rounded-[3px] bg-panel p-1 shadow-2xl shadow-black/50 ring-1 ring-line animate-[pop_120ms_ease-out]',
             items.some((i) => i.description) ? 'w-80 max-w-[calc(100vw-2rem)]' : 'min-w-44',
-            leftAligned ? 'left-0' : 'right-0',
           )}
         >
           {items
@@ -669,7 +686,8 @@ export function Menu({ trigger, items }: { trigger: (toggle: () => void, props: 
                 )}
               </button>,
             ])}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   )
