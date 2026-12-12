@@ -7,6 +7,8 @@ import { AutoUpdatesSummary } from '../autoupdatesui'
 import { hubAdmin } from '../hostscope'
 import { useMe } from './AppLayout'
 import { NET_MOUNT_ON_UPDATE, netMountOnUpdateNote } from '../netmount'
+import { DockerRollDialog, DockerRollPanel, useDockerRoll } from './DockerRollout'
+import { rollCandidates } from '../dockerroll'
 
 type HostUpdate = {
   id: string
@@ -119,6 +121,8 @@ export function UpdatesCard() {
   const [dockerFor, setDockerFor] = useState<HostUpdate | null>(null)
   const [lightening, setLightening] = useState<string | null>(null) // host id
   const [checking, setChecking] = useState(false)
+  const [rollOpen, setRollOpen] = useState(false)
+  const rolling = !!useDockerRoll().data?.running
 
   if (!u.data) return null
   const d = u.data
@@ -326,7 +330,20 @@ export function UpdatesCard() {
         <div className="mb-2 flex flex-wrap items-baseline gap-2">
           <h3 className="font-semibold text-white">Docker Engine</h3>
           {d.dockerLatest && <span className="text-xs text-ink-100/50">latest release {d.dockerLatest}</span>}
+          {d.hosts.filter((h) => h.online && h.docker).length > 1 && rollCandidates(d.hosts).offer.length > 0 && (
+            <Button
+              className="ml-auto"
+              icon={ArrowUpCircle}
+              variant="secondary"
+              disabled={rolling}
+              title={rolling ? 'Docker is being updated one server at a time' : 'Check each server and update Docker on it, one server at a time'}
+              onClick={() => setRollOpen(true)}
+            >
+              Update all, one at a time…
+            </Button>
+          )}
         </div>
+        <DockerRollPanel />
         <ul className="divide-y divide-line rounded-[3px] ring-1 ring-line">
           {d.hosts
             .filter((h) => h.online && h.docker)
@@ -340,6 +357,7 @@ export function UpdatesCard() {
                   icon={ArrowUpCircle}
                   variant={h.dockerStatus === 'available' || h.dockerStatus === 'no-repo' ? 'secondary' : 'ghost'}
                   title={h.dockerStatus === 'available' ? undefined : `Ask ${h.name}'s package repository what it offers now`}
+                  disabled={rolling}
                   onClick={() => setDockerFor(h)}
                 >
                   {h.dockerStatus === 'available' ? 'Update Docker…' : 'Check…'}
@@ -390,6 +408,15 @@ export function UpdatesCard() {
             ))}
           </ul>
         </div>
+      )}
+      {rollOpen && (
+        <DockerRollDialog
+          hosts={d.hosts}
+          onClose={() => {
+            setRollOpen(false)
+            qc.invalidateQueries({ queryKey: ['updates'] })
+          }}
+        />
       )}
       {dockerFor && (
         <DockerUpgradeDialog

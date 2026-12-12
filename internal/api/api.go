@@ -70,8 +70,9 @@ type Server struct {
 	audited  func(store.AuditEntry)
 	autoDB   autoUpdateStore // automatic updates and stack jobs (see autoupdate.go)
 
-	autoUp autoUpdater // automatic updates: window schedule and runs
-	pruner autoPruner  // automatic prune: schedule and runs (see autoprune.go)
+	autoUp     autoUpdater  // automatic updates: window schedule and runs
+	pruner     autoPruner   // automatic prune: schedule and runs (see autoprune.go)
+	dockerRoll dockerRoller // Docker Engine updates on several servers, one at a time (see dockerroll.go)
 
 	// Mon keeps trends and raises alerts (see alerts.go); nil in tests
 	// that don't need it.
@@ -290,6 +291,9 @@ func (s *Server) routes() []route {
 		rt("POST /api/hosts/{id}/os/check", "admin", scopeHost, s.checkOS),
 		rt("POST /api/hosts/{id}/os/upgrade", "admin", scopeHost, s.upgradeOS),
 		rt("POST /api/hosts/{id}/docker/upgrade", "admin", scopeHost, s.dockerUpgrade),
+		rt("GET /api/docker/rollout", "admin", scopeFiltered, s.getDockerRoll),
+		rt("POST /api/docker/rollout", "admin", scopeFiltered, s.startDockerRollout),
+		rt("POST /api/docker/rollout/stop", "admin", scopeFiltered, s.stopDockerRollout),
 	}
 	return out
 }

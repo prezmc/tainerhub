@@ -736,6 +736,20 @@ Each host's Docker version next to the latest Docker Engine release. Hosts can o
 
 The upgrade runs outside Docker and logs to `/var/log/tainerhub-docker-upgrade.log` on the server. TainerHub remembers each repository's answer for 12 hours.
 
+##### Update all, one at a time
+
+With more than one server, **Update all, one at a time…** updates Docker on several servers in a row. The dialog lists the online servers that may have an update, ticked, in the order they'll go; servers known to be up to date, or whose Docker repository is off, are left out. It asks for the same "I understand…" as one server.
+
+For each server in turn, TainerHub:
+
+1. Asks the server's repository what it offers. A server with nothing newer is marked **up to date** and left alone; one TainerHub can't upgrade (or that's offline) is **skipped**, with the reason.
+2. Updates Docker there. Every container on that server restarts; the other servers keep running.
+3. Waits for the server's Docker to come back on the new version, then for the containers that were running to run again. It moves on once they all have, or once nothing more has come back for 30 seconds (3 minutes at most). Containers that didn't come back, such as ones with `restart: no`, are listed as **not running again**.
+
+It stops, and leaves the remaining servers alone, if a server's update fails or its Docker isn't back on the new version within 10 minutes. **Stop after this server** does the same once the current server is done.
+
+The hub runs it, so it carries on if you close the page or your phone locks; the Docker Engine section shows its progress, and how it went until you dismiss it. The hub's own server always goes last: TainerHub restarts with it, and the result for that server appears once it's back and reports its new Docker version. While it runs, the single-server **Update Docker…** buttons are off. Each server's update is in the audit log as `host.docker_upgrade`, and the run as `host.docker_upgrade_all`.
+
 #### Operating system
 
 The OS package updates each host's package manager (`apt`, `dnf` or `yum`) would install. Click **Check** on a host, or **Check all**: the host refreshes its package lists and simulates an upgrade, without installing anything. Each host then shows:

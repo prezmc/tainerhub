@@ -326,7 +326,10 @@ Prune returns `{"deleted", "reclaimed" (bytes), "kept": [{"name", "reason"}]}`. 
 | POST | `/api/updates/check` | admin | yes | Ask GitHub now instead of using the cached answer; same response. |
 | POST | `/api/hosts/{id}/update` | admin | yes | Update the host's agent (on the hub's server, the hub too). `202 {"result": {"project", "dir", "helper"}, "hubHost"}` |
 | POST | `/api/hosts/{id}/docker/plan` | admin | yes | What a Docker Engine upgrade would do (below). |
-| POST | `/api/hosts/{id}/docker/upgrade` | admin | yes | Upgrade Docker Engine. Restarts every container on the host. |
+| POST | `/api/hosts/{id}/docker/upgrade` | admin | yes | Upgrade Docker Engine. Restarts every container on the host. `409` while a run below is going. |
+| GET | `/api/docker/rollout` | admin | yes | The running or last run of Docker updates one server at a time, or `null`: `{"id", "startedBy", "startedAt", "finishedAt", "running", "stopping", "stoppedBy", "hosts": [{"hostId", "name", "hubHost", "state", "from", "to", "version", "reason", "stopped", "at"}]}`. `state` is `waiting`, `checking`, `updating`, `settling`, `done`, `current` (nothing newer), `skipped`, `failed` or `not started`; `stopped` lists containers that were running before and weren't again. Admins limited to some hosts see only theirs. |
+| POST | `/api/docker/rollout` | admin | yes | Update Docker on several servers, one at a time. Body: `{"hosts": [ids], "confirm": <how many>}`; `confirm` must equal the number of hosts. The hub's own server goes last. `202` with the run; `409` while one runs. |
+| POST | `/api/docker/rollout/stop` | admin | yes | Stop after the server being updated now. `409` when nothing runs. |
 | POST | `/api/hosts/{id}/os/check` | admin | yes | Refresh the host's package lists and list pending OS package updates (below). Installs nothing. |
 | POST | `/api/hosts/{id}/os/upgrade` | admin | yes | Install every pending OS package update. Body: `{"confirm": "<the host's exact name>", "restartAll": true\|false}`. Returns `202` with the OS check result (`upgrade_running: true`). |
 

@@ -692,6 +692,10 @@ func (s *Server) dockerUpgrade(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusBadRequest, "confirm by giving the host's exact name: upgrading Docker restarts every container on it")
 		return
 	}
+	if s.dockerRollRunning() {
+		jsonErr(w, http.StatusConflict, errRollBusy.Error())
+		return
+	}
 	var before string
 	if h := a.Status().Hello; h != nil {
 		before = h.DockerVersion
