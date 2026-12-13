@@ -244,18 +244,7 @@ export function DetailsPanel({ container, onClose }: { container: Container; onC
 
                 {d.state.health && (
                   <Section icon={HeartPulse} title="Health check" right={<Badge tone={d.state.health.status === 'healthy' ? 'good' : d.state.health.status === 'starting' ? 'warn' : 'bad'}>{d.state.health.status}</Badge>}>
-                    {d.state.health.failingStreak > 0 && <p className="mb-2 text-sm text-rose-300">Failed {d.state.health.failingStreak} times in a row.</p>}
-                    <ul className="space-y-2">
-                      {[...(d.state.health.log ?? [])].reverse().map((p, i) => (
-                        <li key={i} className="rounded-[3px] bg-black/30 p-3 ring-1 ring-white/[0.07]">
-                          <div className="flex items-center justify-between text-xs">
-                            <span className={p.exitCode === 0 ? 'text-emerald-300' : 'text-rose-300'}>{p.exitCode === 0 ? 'passed' : `failed (exit ${p.exitCode})`}</span>
-                            <span className="text-ink-100/50">{timeAgo(p.start)}</span>
-                          </div>
-                          {p.output.trim() && <pre className="mono mt-1.5 max-h-24 overflow-auto whitespace-pre-wrap break-all text-[11px] text-ink-100/70">{p.output.trim()}</pre>}
-                        </li>
-                      ))}
-                    </ul>
+                    <HealthLog health={d.state.health} />
                   </Section>
                 )}
 
@@ -521,5 +510,64 @@ function BindSize({ c, path }: { c: Container; path: string }) {
     <span className="mono shrink-0 text-ink-100/80" title={[f.at ? `Measured ${agoUnix(f.at)}` : '', ...folderNotes(f)].filter(Boolean).join(' ')}>
       {f.network ? 'not counted' : folderText(f)}
     </span>
+  )
+}
+
+type Health = NonNullable<ContainerDetail['state']['health']>
+
+/** "every 30s": the usual gap between the checks Docker kept, or nothing with fewer than two. */
+function checkEvery(log: Health['log']): string | null {
+  const t = log.map((p) => new Date(p.start).getTime()).filter((n) => !Number.isNaN(n)).sort((a, b) => a - b)
+  const gaps = t.slice(1).map((n, i) => n - t[i]).sort((a, b) => a - b)
+  if (gaps.length === 0) return null
+  const s = Math.round(gaps[Math.floor(gaps.length / 2)] / 1000)
+  if (s <= 0) return null
+  return s < 120 ? `every ${s}s` : `every ${Math.round(s / 60)} min`
+}
+
+/**
+ * Docker keeps a container's last five checks. While they all pass, one line
+ * says so (tap to see them); when any failed, failures come first, with
+ * their output, since that's what tells you why.
+ */
+function HealthLog({ health }: { health: Health }) {
+  const [open, setOpen] = useState(false)
+  const log = [...(health.log ?? [])].reverse()
+  const failed = log.filter((p) => p.exitCode !== 0)
+  const every = checkEvery(log)
+  const shown = failed.length > 0 ? [...failed, ...(open ? log.filter((p) => p.exitCode === 0) : [])] : open ? log : []
+
+  return (
+    <div className="space-y-2">
+      {health.failingStreak > 0 && <p className="text-sm text-rose-300">Failed {health.failingStreak} times in a row.</p>}
+      {log.length === 0 ? (
+        <p className="text-sm text-ink-100/50">No checks yet.</p>
+      ) : (
+        <button type="button" onClick={() => setOpen((o) => !o)} className="flex w-full flex-wrap items-center gap-x-2 gap-y-0.5 text-left text-sm" aria-expanded={open}>
+          <span className={failed.length === 0 ? 'text-emerald-300' : 'text-rose-300'}>
+            {failed.length === 0 ? `✓ Last ${log.length === 1 ? 'check' : `${log.length} checks`} passed` : `${failed.length} of last ${log.length} failed`}
+          </span>
+          <span className="text-xs text-ink-100/50">
+            {[every, `last ${timeAgo(log[0].start)}`].filter(Boolean).join(' · ')}
+          </span>
+          {(failed.length === 0 || failed.length < log.length) && (
+            <span className="ml-auto text-xs text-ink-100/50">{open ? 'Hide' : failed.length === 0 ? 'Show' : 'Show passed'}</span>
+          )}
+        </button>
+      )}
+      {shown.length > 0 && (
+        <ul className="space-y-2">
+          {shown.map((p) => (
+            <li key={p.start} className="rounded-[3px] bg-black/30 p-3 ring-1 ring-white/[0.07]">
+              <div className="flex items-center justify-between text-xs">
+                <span className={p.exitCode === 0 ? 'text-emerald-300' : 'text-rose-300'}>{p.exitCode === 0 ? 'passed' : `failed (exit ${p.exitCode})`}</span>
+                <span className="text-ink-100/50">{timeAgo(p.start)}</span>
+              </div>
+              {p.output.trim() && <pre className="mono mt-1.5 max-h-24 overflow-auto whitespace-pre-wrap break-all text-[11px] text-ink-100/70">{p.output.trim()}</pre>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   )
 }
