@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/prezmc/tainerhub/internal/wire"
 )
@@ -23,11 +25,12 @@ import (
 // files with it.
 
 type hwPaths struct {
-	proc       string // the agent's /proc: the kernel's own cpuinfo
-	hostProc   string // the server's /proc mounted in (optional): lxcfs's view in an LXC container
-	sys        string // /sys
-	mountinfo  string // the agent's /proc/self/mountinfo
-	deviceTree string // /proc/device-tree (or /sys/firmware/devicetree/base)
+	proc       string   // the agent's /proc: the kernel's own cpuinfo
+	hostProc   string   // the server's /proc mounted in (optional): lxcfs's view in an LXC container
+	sys        string   // /sys
+	mountinfo  string   // the agent's /proc/self/mountinfo
+	deviceTree string   // /proc/device-tree (or /sys/firmware/devicetree/base)
+	dmiTables  []string // the SMBIOS tables, where they may be readable (see hardware_memory.go)
 }
 
 func defaultHWPaths() hwPaths {
@@ -37,10 +40,38 @@ func defaultHWPaths() hwPaths {
 		sys:        "/sys",
 		mountinfo:  "/proc/self/mountinfo",
 		deviceTree: "/sys/firmware/devicetree/base",
+		dmiTables:  dmiTables,
 	}
 }
 
 func readHardware() *wire.Hardware { return readHardwareAt(defaultHWPaths()) }
+
+var (
+	hwOnce   sync.Once
+	hwDone   = make(chan struct{})
+	hwResult *wire.Hardware
+)
+
+// hardwareInfo reads the hardware once per agent process, off the
+// connection's path: a panic leaves it out, and a read that doesn't finish
+// within a few seconds (a wedged driver) leaves it out of this connection
+// without holding the agent up. It's only ever passive reads of /proc and
+// /sys, but describing the machine must never cost the agent its job.
+func hardwareInfo() *wire.Hardware {
+	hwOnce.Do(func() {
+		go func() {
+			defer close(hwDone)
+			defer func() { _ = recover() }()
+			hwResult = readHardware()
+		}()
+	})
+	select {
+	case <-hwDone:
+		return hwResult
+	case <-time.After(3 * time.Second):
+		return nil
+	}
+}
 
 func readHardwareAt(p hwPaths) *wire.Hardware {
 	hw := &wire.Hardware{}
@@ -62,7 +93,12 @@ func readHardwareAt(p hwPaths) *wire.Hardware {
 	}
 
 	hw.Kind, hw.Platform = classify(hw.Vendor, hw.Product, ci.hypervisor, readText(p.mountinfo), pathExists(p.proc+"/vz") && !pathExists(p.proc+"/bc"))
-	if hw.CPUModel == "" && hw.Kind == "" && hw.Product == "" {
+	hw.GPUs = readGPUs(p.sys, p.proc)
+	// A VM's or container's tables describe made-up or someone else's memory.
+	if hw.Kind != "vm" && hw.Kind != "container" {
+		hw.Memory = readMemory(p.dmiTables)
+	}
+	if hw.CPUModel == "" && hw.Kind == "" && hw.Product == "" && len(hw.GPUs) == 0 {
 		return nil
 	}
 	return hw

@@ -1,8 +1,10 @@
 package agent
 
 import (
+	"encoding/binary"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/prezmc/tainerhub/internal/wire"
@@ -161,7 +163,7 @@ func TestReadHardware(t *testing.T) {
 			if got == nil {
 				t.Fatal("got nil")
 			}
-			if *got != tc.want {
+			if !reflect.DeepEqual(*got, tc.want) {
 				t.Errorf("got  %+v\nwant %+v", *got, tc.want)
 			}
 		})
@@ -171,5 +173,104 @@ func TestReadHardware(t *testing.T) {
 func TestReadHardwareNothing(t *testing.T) {
 	if got := (hwFixture{}).read(t); got != nil {
 		t.Errorf("got %+v, want nil", *got)
+	}
+}
+
+func TestReadGPUs(t *testing.T) {
+	root := t.TempDir()
+	sys, proc := filepath.Join(root, "sys"), filepath.Join(root, "proc")
+	dev := func(addr, class, vendor, driver string, extra map[string]string) {
+		d := filepath.Join(sys, "bus/pci/devices", addr)
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		files := map[string]string{"class": class + "\n", "vendor": vendor + "\n"}
+		for k, v := range extra {
+			files[k] = v
+		}
+		for k, v := range files {
+			if err := os.WriteFile(filepath.Join(d, k), []byte(v), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if driver != "" {
+			if err := os.Symlink("../../../bus/pci/drivers/"+driver, filepath.Join(d, "driver")); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	dev("0000:00:02.0", "0x030000", "0x8086", "i915", nil)
+	dev("0000:01:00.0", "0x030000", "0x10de", "nvidia", nil)
+	dev("0000:02:00.0", "0x030000", "0x1002", "amdgpu", map[string]string{"product_name": "AMD Radeon RX 6600\n", "mem_info_vram_total": "8573157376\n"})
+	dev("0000:03:00.0", "0x030000", "0x1a03", "ast", nil)
+	dev("0000:00:01.0", "0x030000", "0x1234", "bochs-drm", nil) // a VM's display: left out
+	dev("0000:00:1f.0", "0x060100", "0x8086", "", nil)          // not a display
+	info := filepath.Join(proc, "driver/nvidia/gpus/0000:01:00.0/information")
+	if err := os.MkdirAll(filepath.Dir(info), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(info, []byte("Model: \t\t NVIDIA GeForce RTX 3060\nIRQ:   140\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := readGPUs(sys, proc)
+	want := []wire.GPU{
+		{Vendor: "Intel", Driver: "i915"},
+		{Vendor: "NVIDIA", Model: "NVIDIA GeForce RTX 3060", Driver: "nvidia"},
+		{Vendor: "AMD", Model: "AMD Radeon RX 6600", Driver: "amdgpu", VRAM: 8573157376},
+		{Vendor: "ASPEED", Driver: "ast", Management: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got  %+v\nwant %+v", got, want)
+	}
+}
+
+// smbios builds a structure: its formatted bytes (header included) and its strings.
+func smbios(typ byte, length int, set func(f []byte), strs ...string) []byte {
+	f := make([]byte, length)
+	f[0], f[1] = typ, byte(length)
+	set(f)
+	b := append([]byte{}, f...)
+	for _, s := range strs {
+		b = append(append(b, s...), 0)
+	}
+	if len(strs) == 0 {
+		b = append(b, 0)
+	}
+	return append(b, 0)
+}
+
+func TestParseSMBIOSMemory(t *testing.T) {
+	array := smbios(16, 0x17, func(f []byte) {
+		f[5], f[6] = 0x03, 0x06 // system memory, multi-bit ECC
+		binary.LittleEndian.PutUint16(f[0x0D:], 4)
+	})
+	module := func(sizeMB uint16, speed uint16) []byte {
+		return smbios(17, 0x28, func(f []byte) {
+			binary.LittleEndian.PutUint16(f[0x0C:], sizeMB)
+			f[0x0E], f[0x12] = 0x09, 0x1A // DIMM, DDR4
+			binary.LittleEndian.PutUint16(f[0x15:], 3200)
+			binary.LittleEndian.PutUint16(f[0x20:], speed)
+			f[0x17], f[0x1A] = 1, 2
+		}, "Samsung", "M393A2K43DB3-CWE   ")
+	}
+	empty := smbios(17, 0x28, func(f []byte) { f[0x12] = 0x02 })
+	end := smbios(127, 4, func([]byte) {})
+	var b []byte
+	for _, s := range [][]byte{array, module(16384, 2933), empty, module(16384, 2933), empty, end} {
+		b = append(b, s...)
+	}
+	got := parseSMBIOSMemory(b)
+	want := &wire.Memory{Type: "DDR4", Speed: 2933, Modules: 2, Slots: 4, Total: 32 << 30, Form: "DIMM", ECC: true, Manufacturer: "Samsung", Part: "M393A2K43DB3-CWE"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got  %+v\nwant %+v", got, want)
+	}
+
+	// A VM's tables: "RAM" of unknown type.
+	vm := smbios(17, 0x28, func(f []byte) {
+		binary.LittleEndian.PutUint16(f[0x0C:], 8192)
+		f[0x12] = 0x07
+	})
+	if got := parseSMBIOSMemory(append(vm, end...)); got != nil {
+		t.Errorf("VM: got %+v, want nil", *got)
 	}
 }

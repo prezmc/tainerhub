@@ -159,6 +159,42 @@ type Hardware struct {
 	Sockets  int    `json:"sockets,omitempty"`
 	Cores    int    `json:"cores,omitempty"`
 	Threads  int    `json:"threads,omitempty"`
+	// GPUs are the server's display controllers, emulated VM displays left
+	// out. Nil from older agents and where there are none.
+	GPUs []GPU `json:"gpus,omitempty"`
+	// Memory is the installed RAM as the firmware lists it. Nil on VMs and
+	// containers, and where the tables can't be read (they need the
+	// /sys/firmware:/host/sys/firmware:ro mount, which
+	// TainerHub never adds itself: see docs/features.md).
+	Memory *Memory `json:"memory,omitempty"`
+}
+
+// GPU is one display controller.
+type GPU struct {
+	Vendor string `json:"vendor"`
+	// Model is the card's name where its driver gives one (NVIDIA's
+	// proprietary driver, some AMD cards).
+	Model  string `json:"model,omitempty"`
+	Driver string `json:"driver,omitempty"`
+	// VRAM in bytes, where the driver says (AMD).
+	VRAM int64 `json:"vram,omitempty"`
+	// Management is a server management controller's display (ASPEED,
+	// Matrox): it draws the console, it's no GPU to compute on.
+	Management bool `json:"management,omitempty"`
+}
+
+// Memory sums up the installed memory modules.
+type Memory struct {
+	Type string `json:"type"` // "DDR4", "DDR5", "LPDDR5"…
+	// Speed in MT/s, as configured (the modules' own if the firmware doesn't say).
+	Speed        int    `json:"speed,omitempty"`
+	Modules      int    `json:"modules"`
+	Slots        int    `json:"slots,omitempty"`
+	Total        int64  `json:"total"`
+	Form         string `json:"form,omitempty"` // "DIMM", "SO-DIMM"
+	ECC          bool   `json:"ecc,omitempty"`
+	Manufacturer string `json:"manufacturer,omitempty"`
+	Part         string `json:"part,omitempty"`
 }
 
 // StackSupport reports the agent's compose setup. Error is set (and stacks
