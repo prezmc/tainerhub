@@ -406,6 +406,26 @@ Every deploy checks the file with `docker compose config` first, so an invalid f
 
 Other users can't see the stack's files: only admins and whoever created the stack can. They often hold passwords, and a compose file can mount the host's disks or run privileged containers, so writing one amounts to root on the host. That's why only admins can edit any stack freely; power users and operators edit the stacks they created, and their deploys are [checked](#what-a-power-users-stack-may-do).
 
+### Renaming a stack
+
+Admins, and the user who created the stack: click **Rename…** at the top of the stack's page, or in its **⋯** menu on the Stacks page. Type the new name; TainerHub checks the host and shows what will happen, or what's in the way. Tick that you understand the containers stop and start again, then **Rename**.
+
+A stack's name is its compose project name on the host. Docker names the stack's containers (`<name>-web-1`), its network (`<name>_default`) and its named volumes (`<name>_data`) after it, and its folder is `/opt/tainerhub/stacks/<name>/`. Starting the same file under a new name would give it new, empty volumes, so a rename runs a job:
+
+1. Stops the stack. **It's down from here** until step 5, longer the more data its volumes hold.
+2. Copies each volume named after the stack to the new name (`shop_data` to `store_data`), on the same host, keeping owners and permissions.
+3. Removes the old containers and network. **The old volumes stay on the host** as a backup: delete them on the Resources page once you're happy. A new stack given the old name would use them again.
+4. Renames the stack's folder, with any data kept there (such as `./data`).
+5. Starts the stack under the new name.
+
+If a step fails, TainerHub undoes the ones before it and starts the stack under its old name again; the job's output says what happened. Renames are written to the audit log as `stack.rename`.
+
+- **Volumes not named after the stack** (external ones, or ones with a fixed `name:`) are used as they are. **Volumes on NFS, CIFS or a bind** are created again under the new name with the same settings, so their data stays where it is.
+- **What stays with the stack:** automatic updates, rollback points (its images kept for rollback are retagged), its owner and its move history. Its page keeps the same address.
+- **What changes:** the containers' names, so anything outside the stack that reaches them by name needs changing, and their history charts start again. Services that build their image are built again under the new name.
+
+A rename can't start when the host already has a stack, project, folder with files or volume of the new name, the stack hasn't been deployed or is rolled back (return it to the latest images first), its compose file names its folder by its full path (use `./…`), or there isn't the disk space for the copies. The host's agent must be up to date.
+
 ### Rolling back a stack
 
 Right before every deploy, Pull & redeploy, automatic update and rollback, TainerHub records which image each service runs. That's a rollback point; each stack keeps its last 5. Nothing is recorded while the stack isn't running.
@@ -423,7 +443,7 @@ The stack then shows **rolled back** and a banner saying which images it runs. *
 
 - **Old images are kept** for the newest rollback point, tagged `tainerhub-rollback/<stack>:<service>`. TainerHub's prunes leave them alone, and Resources shows them as **kept for rollback of** *stack*. A `docker image prune -a` run outside TainerHub can still remove them; the rollback then fails and changes nothing.
 - **Only images go back.** If the compose file changed since the point, the rest of the new file stays (the preview warns you). Data the new version changed, such as a database migration, isn't rolled back.
-- Moving a stack to another host clears its rollback points.
+- Moving a stack to another host clears its rollback points. Renaming keeps them.
 
 ### Deleting a stack
 
@@ -960,7 +980,7 @@ The owner is the account created at setup. There is one owner, and nobody else c
 A power user runs their own apps without being able to touch anyone else's. They can:
 
 - create containers (**New container**) and stacks (**New stack**);
-- start, stop, restart, update, roll back, edit, read the logs of and delete the stacks they created, and those stacks' containers;
+- start, stop, restart, update, roll back, edit, rename, read the logs of and delete the stacks they created, and those stacks' containers;
 - see everything else on their hosts read-only, like a viewer.
 
 TainerHub records who created each stack (every stack created from now on, by anyone). A container belongs to a user when it's part of a stack they created, on that host. So:

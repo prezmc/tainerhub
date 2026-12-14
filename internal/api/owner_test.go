@@ -34,6 +34,8 @@ var ownedRoutes = map[string]ownRule{
 	"POST /api/stacks/{sid}/rollback":                mineStack,
 	"PUT /api/stacks/{sid}":                          mineStack,
 	"DELETE /api/stacks/{sid}":                       mineStack,
+	"GET /api/stacks/{sid}/rename":                   mineStack,
+	"POST /api/stacks/{sid}/rename":                  mineStack,
 	"POST /api/stacks":                               mineCreate,
 	"POST /api/stacks/preflight":                     mineCreate,
 	"GET /api/dockerhub/search":                      mineCreate,

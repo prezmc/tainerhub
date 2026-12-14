@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { getRouteApi, Link, useBlocker, useNavigate } from '@tanstack/react-router'
 import { useUnsavedWork } from '../newversionui'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowDownToLine, ArrowLeft, Download, FileCode, FilePlus, FileText, Hammer, Lock, Pencil, Play, RefreshCw, RotateCw, Save, ScrollText, ShieldCheck, Square, Terminal, Trash2, Undo2 } from 'lucide-react'
+import { ArrowDownToLine, ArrowLeft, Download, FileCode, FilePlus, FileText, Hammer, Lock, Pencil, Play, RefreshCw, RotateCw, Save, ScrollText, ShieldCheck, Square, Terminal, TextCursorInput, Trash2, Undo2 } from 'lucide-react'
 import { api, ApiError, can, errorText, stackProblem, timeAgo, type StackAction, type StackDetail, type StackFile, type StackSaveResult, type StackSummary } from '../api'
 import { Badge, Button, Card, ErrorNote, IconButton, Input, Modal, PageHeader, StateBadge, cx, useConfirm, useToast } from '../ui'
 import { useFleet, useOpenDetails, useOpenLogs } from '../fleet'
@@ -10,6 +10,7 @@ import { CodeEditor, StackStatusBadge, useOpenJob, useStackAction, useStacks, wi
 import { useMe } from './AppLayout'
 import { HostSelect, useDefaultHost } from '../placement'
 import { MoveSection } from './MoveStack'
+import { RenameStackDialog } from './RenameStack'
 import { conditionText, startSteps } from '../startorder'
 import { AutoUpdateToggle } from '../autoupdatesui'
 import { CheckUpdatesButton, UpdateTag } from '../checkupdatesui'
@@ -279,6 +280,7 @@ export function StackPage() {
   const { containers, hosts } = useFleet()
   const live = stacks.data?.find((s) => s.id === stackId) ?? (detail.data && withLive(detail.data.summary, containers, hosts))
   const stackHost = hosts.find((h) => h.id === detail.data?.stack.hostId)
+  const [renaming, setRenaming] = useState(false)
 
   if (detail.isPending) return <p className="text-sm text-ink-100/60">Loading…</p>
   if (detail.isError)
@@ -320,8 +322,14 @@ export function StackPage() {
         }
       >
         {can(me.user, 'operator') && stackHost && s.containers > 0 && <CheckUpdatesButton hosts={[stackHost]} summarize={(results) => summarizeStack(s, containers, results)} />}
+        {editor && s.managed && !s.job && d.stack.deployedAt && (
+          <Button variant="ghost" icon={TextCursorInput} disabled={!s.online} title={!s.online ? `${s.hostName} is offline` : 'Its containers stop and start again'} onClick={() => setRenaming(true)}>
+            Rename…
+          </Button>
+        )}
         {operator && <LifecycleButtons d={d} s={s} takeover={takeover} />}
       </PageHeader>
+      {renaming && <RenameStackDialog s={s} onClose={() => setRenaming(false)} />}
 
       <div className="space-y-6">
         <RolledBackBanner d={d} s={s} operator={operator} />

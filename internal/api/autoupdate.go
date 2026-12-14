@@ -65,6 +65,7 @@ type autoUpdateStore interface {
 	GetHost(ctx context.Context, id string) (store.Host, error)
 	MarkStackDeployed(ctx context.Context, id, hash string) error
 	DeleteStack(ctx context.Context, id string) error
+	RenameStack(ctx context.Context, id, name string) error
 	SetStackAutoRollback(ctx context.Context, stackID string, on bool) (bool, error)
 	// Rollback points (see rollback.go).
 	AddRollbackPoint(ctx context.Context, p store.RollbackPoint) (store.RollbackPoint, error)

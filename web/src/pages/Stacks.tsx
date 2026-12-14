@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
-import { Ellipsis, Layers, Play, Plus, RefreshCw, RotateCw, Search, Square, Download, ArrowDownToLine, ExternalLink, PencilLine } from 'lucide-react'
+import { Ellipsis, Layers, Play, Plus, RefreshCw, RotateCw, Search, Square, Download, ArrowDownToLine, ExternalLink, PencilLine, TextCursorInput } from 'lucide-react'
 import { can, timeAgo, type StackAction, type StackSummary } from '../api'
 import { Badge, Button, Card, EmptyState, IconButton, Menu, PageHeader, StatusDot, cx, type MenuItem } from '../ui'
 import { ACTION_LABELS, StackStatusBadge, stackTone, useStackAction, useStacks } from '../stacks'
@@ -9,7 +9,8 @@ import { useFleet } from '../fleet'
 import { CheckUpdatesButton } from '../checkupdatesui'
 import { summarizeStacks } from '../checkupdates'
 import { loadPref, savePref } from '../fleet'
-import { canCreate, canRunStack, narrow, ownOnly, ownedProjects } from '../ownership'
+import { canCreate, canEditStack, canRunStack, narrow, ownOnly, ownedProjects } from '../ownership'
+import { RenameStackDialog } from './RenameStack'
 import { HostPicker, MineToggle } from '../ownershipui'
 
 const actionIcons: Record<StackAction, typeof Play> = {
@@ -29,6 +30,7 @@ export function StacksPage() {
   const { run } = useStackAction()
   const search = getRouteApi('/app/stacks').useSearch()
   const [filter, setFilter] = useState(search.q ?? '')
+  const [renaming, setRenaming] = useState<StackSummary | null>(null)
   const navigate = useNavigate()
   const { containers, hosts } = useFleet()
   // Check the hosts that run a stack; the check covers every container there.
@@ -96,7 +98,11 @@ export function StacksPage() {
               <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-ink-100/50">Managed by TainerHub</h2>
               <Card className="divide-y divide-white/[0.06]">
                 {managed.map((s) => (
-                  <StackRow key={s.id} s={s} actions={canRunStack(me.user, s) ? managedActions(s, run) : []} />
+                  <StackRow
+                    key={s.id}
+                    s={s}
+                    actions={[...(canRunStack(me.user, s) ? managedActions(s, run) : []), ...(canEditStack(me.user, s) && s.online && !s.job && s.deployedAt ? [renameItem(s, setRenaming)] : [])]}
+                  />
                 ))}
               </Card>
             </section>
@@ -122,8 +128,13 @@ export function StacksPage() {
           )}
         </div>
       )}
+      {renaming && <RenameStackDialog s={renaming} onClose={() => setRenaming(null)} />}
     </div>
   )
+}
+
+function renameItem(s: StackSummary, open: (s: StackSummary) => void): MenuItem {
+  return { label: 'Rename…', icon: TextCursorInput, onClick: () => open(s), description: 'Its containers stop and start again' }
 }
 
 function managedActions(s: StackSummary, run: (s: StackSummary, a: StackAction) => void): MenuItem[] {

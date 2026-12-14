@@ -834,6 +834,19 @@ func (s *Store) DeleteStack(ctx context.Context, id string) error {
 	return err
 }
 
+// RenameStack changes a stack's name (its compose project name on the
+// host). ErrConflict if the host has a stack of that name already.
+func (s *Store) RenameStack(ctx context.Context, id, name string) error {
+	tag, err := s.db.Exec(ctx, `UPDATE stacks SET name = $2 WHERE id = $1::uuid`, id, name)
+	if isUniqueViolation(err) {
+		return ErrConflict
+	}
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return err
+}
+
 // RenameHost changes a host's display name. ErrConflict if it's taken.
 func (s *Store) RenameHost(ctx context.Context, id, name string) error {
 	tag, err := s.db.Exec(ctx, `UPDATE hosts SET name = $2 WHERE id = $1::uuid`, id, name)

@@ -30,6 +30,7 @@ var activityVerbs = map[string]struct{ rule, verb string }{
 	"stack.remove":       {"stackActivity", "removed stack"},
 	"stack.rolled_back":  {"stackActivity", "rolled back stack"},
 	"stack.remove_dir":   {"stackActivity", "deleted the folder of stack"},
+	"stack.rename":       {"stackActivity", "renamed stack"},
 	"container.start":    {"containerActivity", "started"},
 	"container.stop":     {"containerActivity", "stopped"},
 	"container.restart":  {"containerActivity", "restarted"},
@@ -194,7 +195,7 @@ func (s *Server) alertActivity(ctx context.Context, e store.AuditEntry) {
 		to, _ := d["to"].(string)
 		from, _ := d["from"].(string)
 		title = strings.TrimSpace(e.Actor + " " + a.verb + " " + name + " from " + from + " to " + to)
-	case "stack.move_started", "container.move_started":
+	case "stack.move_started", "container.move_started", "stack.rename":
 		if to, _ := d["to"].(string); to != "" {
 			title += " to " + to
 		}

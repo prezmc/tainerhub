@@ -10,9 +10,9 @@ import (
 
 // Power users sit between viewers and operators. They see what viewers see
 // (every container and stack on the hosts they reach, read-only), and they
-// can create stacks (New container, New stack) and then run, update, edit
-// and remove the stacks they created and those stacks' containers, and
-// nothing else.
+// can create stacks (New container, New stack) and then run, update, edit,
+// rename and remove the stacks they created and those stacks' containers,
+// and nothing else.
 //
 // Ownership: stacks.owner_id is the user who created the stack (every
 // creator is recorded, admins too). A container is a user's when it belongs

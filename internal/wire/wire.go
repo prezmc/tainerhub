@@ -221,6 +221,9 @@ type StackSupport struct {
 	// user's new stack of the same name. The hub refuses power users'
 	// deploys to agents without it.
 	Owners bool `json:"owners,omitempty"`
+	// Rename: the agent runs StackRename (copying the stack's volumes to
+	// the new name). Older agents would refuse the command.
+	Rename bool `json:"rename,omitempty"`
 }
 
 type Container struct {
@@ -657,6 +660,13 @@ const (
 	// StackRollback puts the services in Rollback back on their older
 	// images (see rollback.go), without changing the stack's files.
 	StackRollback = "rollback"
+	// StackRename gives deployed stack Name the compose project name
+	// NewName on the same host: it stops the stack, copies each volume
+	// named after the project (<Name>_<key>) to <NewName>_<key>, takes the
+	// old project down (its volumes stay, as a backup), renames the stack's
+	// folder and starts it under the new name. A failure on the way undoes
+	// what was done and starts the stack under its old name again.
+	StackRename = "rename"
 )
 
 // Size limits for a stack's files.
@@ -690,6 +700,8 @@ type StackCommand struct {
 	// Moved (deploy): the hub moved this stack's folder and volumes here,
 	// so what the name already holds on this host is the stack's own.
 	Moved bool `json:"moved,omitempty"`
+	// NewName is the name a StackRename gives the stack.
+	NewName string `json:"new_name,omitempty"`
 }
 
 // validStackID accepts the hub's stack IDs (UUIDs), or none.
@@ -724,9 +736,19 @@ func ValidStackName(s string) bool {
 
 func ValidStackCommand(c StackCommand) error {
 	switch c.Action {
-	case StackDeploy, StackStart, StackStop, StackRestart, StackDown, StackRemove, StackRollback:
+	case StackDeploy, StackStart, StackStop, StackRestart, StackDown, StackRemove, StackRollback, StackRename:
 	default:
 		return errors.New("unknown stack action")
+	}
+	if c.Action == StackRename {
+		if !ValidStackName(c.NewName) {
+			return errors.New("invalid new stack name: use lowercase letters, digits, '-' and '_' (max 63)")
+		}
+		if c.NewName == c.Name {
+			return errors.New("the new name is the stack's name already")
+		}
+	} else if c.NewName != "" {
+		return errors.New("only a rename takes a new name")
 	}
 	if c.Action == StackRollback {
 		if err := ValidRollback(c.Rollback); err != nil {

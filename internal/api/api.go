@@ -228,6 +228,9 @@ func (s *Server) routes() []route {
 		owned(mineCreate, rt("GET /api/dockerhub/tags", "admin", scopeAny, s.hubTags)),
 		owned(mineStack, rt("PUT /api/stacks/{sid}", "admin", scopeStack, s.updateStack)),
 		owned(mineStack, rt("DELETE /api/stacks/{sid}", "admin", scopeStack, s.deleteStack)),
+		// renaming changes the compose project name on the host (see rename.go)
+		owned(mineStack, rt("GET /api/stacks/{sid}/rename", "admin", scopeStack, s.renameCheck)),
+		owned(mineStack, rt("POST /api/stacks/{sid}/rename", "admin", scopeStack, s.startRename)),
 
 		// admins
 		rt("POST /api/hosts", "admin", scopeHub, s.createHost),

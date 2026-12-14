@@ -403,6 +403,7 @@ const userVerbs: Record<string, string> = {
   'stack.restart': 'restarted stack',
   'stack.down': 'took down stack',
   'stack.remove': 'deleted stack',
+  'stack.renamed': 'renamed a stack to',
   'update.auto_applied': 'updated',
   'update.auto_failed': 'failed to update',
 }

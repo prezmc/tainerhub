@@ -22,7 +22,10 @@ import (
 type regEnv struct{ s *Server }
 
 func (e regEnv) host(id string) (string, *wire.Hello, bool) {
-	name := e.s.hostName(context.Background(), id)
+	name := id
+	if h, err := e.s.aus().GetHost(context.Background(), id); err == nil {
+		name = h.Name
+	}
 	a := e.s.Reg.Get(id)
 	if a == nil {
 		return name, nil, false

@@ -88,6 +88,8 @@ func main() {
 			Resources:      docker.ResourceProject,
 			Writable:       docker.WritableBinds,
 			ProjectVolumes: docker.ProjectVolumes,
+			Transfer:       docker,
+			Containers:     docker.List,
 		},
 		Log: log,
 	}

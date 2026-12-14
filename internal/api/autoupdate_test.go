@@ -397,6 +397,24 @@ func (f *fakeAutoStore) MarkStackDeployed(_ context.Context, id, hash string) er
 
 func (f *fakeAutoStore) DeleteStack(context.Context, string) error { return nil }
 
+// RenameStack is the SQL's: the name must be free on the stack's host.
+func (f *fakeAutoStore) RenameStack(_ context.Context, id, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	st, ok := f.stacks[id]
+	if !ok {
+		return store.ErrNotFound
+	}
+	for oid, o := range f.stacks {
+		if oid != id && o.HostID == st.HostID && o.Name == name {
+			return store.ErrConflict
+		}
+	}
+	st.Name = name
+	f.stacks[id] = st
+	return nil
+}
+
 func (f *fakeAutoStore) target(name string) store.AutoUpdateTarget {
 	ts, _ := f.ListAutoUpdateTargets(context.Background())
 	for _, t := range ts {
@@ -452,6 +470,9 @@ type fakeHost struct {
 	opErrors  map[string]string
 	// onOp runs (in the agent's goroutine) before an operation is answered.
 	onOp func(wire.Operation)
+	// answer, if set, answers an operation (result, error) before
+	// opResults; ok false leaves it to them.
+	answer func(wire.Operation) (res any, errText string, ok bool)
 	// See owner_test.go: container actions and stack commands received;
 	// anyStack accepts stack commands other than a deploy with pull.
 	actions   []wire.ContainerAction
@@ -598,10 +619,15 @@ func (h *fakeHost) serve() {
 			case cmd.Op != nil: // anything else: noted and answered OK
 				h.mu.Lock()
 				h.ops = append(h.ops, "op "+cmd.Op.Kind+" "+cmd.Op.Arg)
-				res, fail, hook := h.opResults[cmd.Op.Kind], h.opErrors[cmd.Op.Kind], h.onOp
+				res, fail, hook, answer := h.opResults[cmd.Op.Kind], h.opErrors[cmd.Op.Kind], h.onOp, h.answer
 				h.mu.Unlock()
 				if hook != nil {
 					hook(*cmd.Op)
+				}
+				if answer != nil {
+					if r, e, ok := answer(*cmd.Op); ok {
+						res, fail = r, e
+					}
 				}
 				go h.reply(cmd.ID, res, fail)
 			case cmd.Stack != nil:

@@ -61,6 +61,10 @@ type StackRunner struct {
 	// project, for the check that a power user's new stack doesn't take
 	// over a removed one's (see stackowner.go).
 	ProjectVolumes func(ctx context.Context, project string) ([]string, error)
+	// Transfer, if set, copies volumes, and Containers lists the host's
+	// containers: renaming a stack needs both (see stackrename.go).
+	Transfer   Transferer
+	Containers func(ctx context.Context) ([]wire.Container, error)
 
 	mu    sync.Mutex
 	busy  map[string]bool
@@ -70,7 +74,8 @@ type StackRunner struct {
 // Probe checks the compose binary and the stacks folder. The result is sent
 // to the hub in Hello so the UI can explain what is missing.
 func (r *StackRunner) Probe(ctx context.Context) wire.StackSupport {
-	sup := wire.StackSupport{Dir: r.Dir, Files: true, Rollback: r.Images != nil, Preflight: true, Restricted: r.Resources != nil && r.Writable != nil, Owners: r.ProjectVolumes != nil}
+	sup := wire.StackSupport{Dir: r.Dir, Files: true, Rollback: r.Images != nil, Preflight: true, Restricted: r.Resources != nil && r.Writable != nil, Owners: r.ProjectVolumes != nil,
+		Rename: r.Transfer != nil && r.Containers != nil && r.ProjectVolumes != nil}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	var out bytes.Buffer
@@ -163,6 +168,8 @@ func (r *StackRunner) Run(ctx context.Context, c wire.StackCommand, out io.Write
 	if r.OwnProject != nil {
 		if p := r.OwnProject(ctx); p != "" && strings.EqualFold(p, c.Name) {
 			return errOwnProject(c.Name)
+		} else if p != "" && c.Action == wire.StackRename && strings.EqualFold(p, c.NewName) {
+			return errOwnProject(c.NewName)
 		}
 	}
 	if sup := r.Supported(ctx); sup.Error != "" {
@@ -172,6 +179,12 @@ func (r *StackRunner) Run(ctx context.Context, c wire.StackCommand, out io.Write
 		return errors.New("another operation on this stack is still running")
 	}
 	defer r.unlock(c.Name)
+	if c.Action == wire.StackRename {
+		if !r.lock(c.NewName) {
+			return errors.New("another operation on a stack called " + c.NewName + " is still running")
+		}
+		defer r.unlock(c.NewName)
+	}
 	for _, d := range []string{filepath.Join(r.WorkDir, "tmp"), filepath.Join(r.WorkDir, "docker")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return err
@@ -215,6 +228,8 @@ func (r *StackRunner) Run(ctx context.Context, c wire.StackCommand, out io.Write
 		// Only after the deploy worked: until then the stack stays pinned.
 		r.unpin(ctx, c.Name, dir, out)
 		return nil
+	case wire.StackRename:
+		return run.rename(ctx, c, dir, out)
 	case wire.StackRollback:
 		if !deployed {
 			return errors.New("this stack has not been deployed on this host yet" + nothingChanged)
