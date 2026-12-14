@@ -2,7 +2,7 @@ import { lazy, Suspense, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChartLine, Clock, Cpu, Ellipsis, KeyRound, Layers, MemoryStick, Pencil, Plus, Server, ShieldCheck, Trash2 } from 'lucide-react'
-import { api, bytes, can, errorText, hostAddress, stackProblem, timeAgo, type Host, type JoinTokenResponse } from '../api'
+import { api, bytes, can, errorText, hostAddress, stackProblem, timeAgo, type Hardware, type Host, type JoinTokenResponse } from '../api'
 import { Badge, Button, Card, CopyButton, EmptyState, ErrorNote, IconButton, Input, Menu, Modal, PageHeader, StatusDot, cx, useConfirm, useToast } from '../ui'
 import { useMe } from './AppLayout'
 import { hubAdmin } from '../hostscope'
@@ -243,6 +243,7 @@ function HostCard({ h, trend, admin, onToken, onRemove, onRename }: { h: Host; t
               <h2 className="truncate text-base font-semibold text-white hover:text-lime-200">{h.name}</h2>
             </Link>
             <StatusDot tone={h.online ? 'good' : 'idle'} pulse={h.online} />
+            <KindBadge hw={h.hello?.hardware} />
           </div>
           <p className="truncate text-xs text-ink-100/50">
             {h.hello ? [hostAddress(h), h.hello.os, h.hello.arch].filter(Boolean).join(' · ') : h.enrolledAt ? `Last seen ${timeAgo(h.lastSeenAt)}` : 'Waiting for its agent to connect'}
@@ -292,6 +293,7 @@ function HostCard({ h, trend, admin, onToken, onRemove, onRename }: { h: Host; t
             <Fact icon={MemoryStick} tint="text-cyan-400" label="Memory" value={bytes(h.hello.mem_total)} />
             <Fact icon={ShieldCheck} tint="text-emerald-400" label="Docker" value={h.hello.docker_version} />
           </dl>
+          <HardwareLines hw={h.hello.hardware} />
           {h.load && (
             <LoadBars
               load={h.load}
@@ -411,6 +413,81 @@ function HostSparks({ h, trend, onOpen }: { h: Host; trend?: TrendSeries; onOpen
         ))}
       </div>
     </div>
+  )
+}
+
+const KIND: Record<NonNullable<Hardware['kind']>, string> = { physical: 'Physical', vm: 'VM', container: 'Container' }
+
+/** Physical, VM or container, at a glance beside the name. */
+function KindBadge({ hw }: { hw?: Hardware }) {
+  if (!hw?.kind) return null
+  const label = hw.kind === 'container' && hw.platform ? hw.platform : KIND[hw.kind]
+  const title =
+    hw.kind === 'physical'
+      ? 'Runs directly on its own hardware'
+      : hw.kind === 'vm'
+        ? `A virtual machine${hw.platform ? ` on ${hw.platform}` : ''}`
+        : `A ${hw.platform ?? 'system'} container sharing its host's kernel`
+  return (
+    <span className="shrink-0" title={title}>
+      <Badge tone={hw.kind === 'physical' ? 'accent' : 'idle'}>{label}</Badge>
+    </span>
+  )
+}
+
+/** "Intel(R) Core(TM) i5-8500T CPU @ 2.10GHz" → "Intel Core i5-8500T @ 2.10GHz". */
+export const cpuName = (s: string) =>
+  s
+    .replace(/\((R|TM|tm)\)/g, '')
+    .replace(/\s+\d+-Core Processor$/, '')
+    .replace(/\s+(CPU|Processor)(?=\s+@|$)/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
+
+/** The machine and its CPU, under the figures. */
+function HardwareLines({ hw }: { hw?: Hardware }) {
+  if (!hw) return null
+  const model = [hw.vendor, hw.product].filter(Boolean).join(' ')
+  const machine =
+    hw.kind === 'vm'
+      ? ['Virtual machine', hw.platform].filter(Boolean).join(' · ')
+      : hw.kind === 'container'
+        ? [`${hw.platform ?? 'System'} container`, model && `on ${model}`].filter(Boolean).join(' · ')
+        : [hw.kind === 'physical' ? 'Physical' : '', model].filter(Boolean).join(' · ')
+  const counts = [
+    hw.sockets && hw.sockets > 1 ? plural(hw.sockets, 'socket') : '',
+    hw.cores ? plural(hw.cores, 'core') : '',
+    hw.threads && hw.threads !== hw.cores ? plural(hw.threads, hw.cores ? 'thread' : 'CPU') : '',
+  ].filter(Boolean)
+  const cpu = [hw.cpu_model && cpuName(hw.cpu_model), counts.join(', ')].filter(Boolean).join(' · ')
+  if (!machine && !cpu) return null
+  return (
+    <dl className="mt-3 space-y-1 text-xs">
+      {machine && (
+        <div className="flex min-w-0 gap-2">
+          <dt className="flex w-16 shrink-0 items-center gap-1 text-ink-100/50">
+            <Server className="size-3 text-sky-400" />
+            Machine
+          </dt>
+          <dd className="min-w-0 text-ink-50">
+            {machine}
+          </dd>
+        </div>
+      )}
+      {cpu && (
+        <div className="flex min-w-0 gap-2">
+          <dt className="flex w-16 shrink-0 items-center gap-1 text-ink-100/50">
+            <Cpu className="size-3 text-lime-400" />
+            Processor
+          </dt>
+          <dd className="min-w-0 text-ink-50" title={hw.cpu_model}>
+            {cpu}
+          </dd>
+        </div>
+      )}
+    </dl>
   )
 }
 
