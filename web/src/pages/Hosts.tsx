@@ -1,8 +1,8 @@
 import { lazy, Suspense, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChartLine, Clock, Cpu, Ellipsis, KeyRound, Layers, MemoryStick, Pencil, Plus, Server, ShieldCheck, Trash2 } from 'lucide-react'
-import { api, bytes, can, errorText, hostAddress, stackProblem, timeAgo, type Hardware, type Host, type JoinTokenResponse } from '../api'
+import { ChartLine, Clock, Cpu, Ellipsis, KeyRound, Layers, MemoryStick, MonitorCog, Pencil, Plus, Server, ShieldCheck, Trash2 } from 'lucide-react'
+import { api, bytes, can, errorText, hostAddress, stackProblem, timeAgo, type GPU, type Hardware, type Host, type MemoryModules, type JoinTokenResponse } from '../api'
 import { Badge, Button, Card, CopyButton, EmptyState, ErrorNote, IconButton, Input, Menu, Modal, PageHeader, StatusDot, cx, useConfirm, useToast } from '../ui'
 import { useMe } from './AppLayout'
 import { hubAdmin } from '../hostscope'
@@ -444,6 +444,29 @@ export const cpuName = (s: string) =>
     .replace(/\s+/g, ' ')
     .trim()
 
+const FIRMWARE_MOUNT = '/sys/firmware:/host/sys/firmware:ro'
+
+/** "DDR4-3200 · 2 × 16 GB SO-DIMM · 2 of 2 slots · ECC". */
+export function memoryText(m: MemoryModules): string {
+  const each = m.total / m.modules
+  const even = Number.isInteger(each) && m.modules > 1
+  return [
+    m.speed ? `${m.type}-${m.speed}` : m.type,
+    [even ? `${m.modules} × ${bytes(each)}` : `${plural(m.modules, 'module')}, ${bytes(m.total)}`, m.form].filter(Boolean).join(' '),
+    m.slots ? `${m.modules} of ${plural(m.slots, 'slot')}` : '',
+    m.ecc ? 'ECC' : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+/** "NVIDIA GeForce RTX 3060", "Intel graphics (i915)", "ASPEED (management console)". */
+export function gpuText(g: GPU): string {
+  if (g.management) return `${g.vendor} (management console)`
+  const name = g.model || `${g.vendor} graphics`
+  return [name, g.driver && !g.model ? `(${g.driver})` : '', g.vram ? `· ${bytes(g.vram)}` : ''].filter(Boolean).join(' ')
+}
+
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
 /** The machine and its CPU, under the figures. */
@@ -462,7 +485,9 @@ function HardwareLines({ hw }: { hw?: Hardware }) {
     hw.threads && hw.threads !== hw.cores ? plural(hw.threads, hw.cores ? 'thread' : 'CPU') : '',
   ].filter(Boolean)
   const cpu = [hw.cpu_model && cpuName(hw.cpu_model), counts.join(', ')].filter(Boolean).join(' · ')
-  if (!machine && !cpu) return null
+  const memory = hw.memory ? memoryText(hw.memory) : ''
+  const gpus = (hw.gpus ?? []).map(gpuText)
+  if (!machine && !cpu && !memory && gpus.length === 0) return null
   return (
     <dl className="mt-3 space-y-1 text-xs">
       {machine && (
@@ -484,6 +509,36 @@ function HardwareLines({ hw }: { hw?: Hardware }) {
           </dt>
           <dd className="min-w-0 text-ink-50" title={hw.cpu_model}>
             {cpu}
+          </dd>
+        </div>
+      )}
+      {(memory || hw.kind === 'physical') && (
+        <div className="flex min-w-0 gap-2">
+          <dt className="flex w-16 shrink-0 items-center gap-1 text-ink-100/50">
+            <MemoryStick className="size-3 text-cyan-400" />
+            Memory
+          </dt>
+          {memory ? (
+            <dd className="min-w-0 text-ink-50" title={[hw.memory?.manufacturer, hw.memory?.part].filter(Boolean).join(' ') || undefined}>
+              {memory}
+            </dd>
+          ) : (
+            <dd className="min-w-0 text-ink-100/50" title={`Docker hides the firmware's tables from containers. Add ${FIRMWARE_MOUNT} under the agent's volumes: to see the memory's type and speed.`}>
+              type unknown: needs the read-only /sys/firmware mount
+            </dd>
+          )}
+        </div>
+      )}
+      {gpus.length > 0 && (
+        <div className="flex min-w-0 gap-2">
+          <dt className="flex w-16 shrink-0 items-center gap-1 text-ink-100/50">
+            <MonitorCog className="size-3 text-violet-400" />
+            Graphics
+          </dt>
+          <dd className="min-w-0 text-ink-50">
+            {gpus.map((g, i) => (
+              <div key={i}>{g}</div>
+            ))}
           </dd>
         </div>
       )}

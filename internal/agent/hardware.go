@@ -23,11 +23,12 @@ import (
 // files with it.
 
 type hwPaths struct {
-	proc       string // the agent's /proc: the kernel's own cpuinfo
-	hostProc   string // the server's /proc mounted in (optional): lxcfs's view in an LXC container
-	sys        string // /sys
-	mountinfo  string // the agent's /proc/self/mountinfo
-	deviceTree string // /proc/device-tree (or /sys/firmware/devicetree/base)
+	proc       string   // the agent's /proc: the kernel's own cpuinfo
+	hostProc   string   // the server's /proc mounted in (optional): lxcfs's view in an LXC container
+	sys        string   // /sys
+	mountinfo  string   // the agent's /proc/self/mountinfo
+	deviceTree string   // /proc/device-tree (or /sys/firmware/devicetree/base)
+	dmiTables  []string // the SMBIOS tables, where they may be readable (see hardware_memory.go)
 }
 
 func defaultHWPaths() hwPaths {
@@ -37,6 +38,7 @@ func defaultHWPaths() hwPaths {
 		sys:        "/sys",
 		mountinfo:  "/proc/self/mountinfo",
 		deviceTree: "/sys/firmware/devicetree/base",
+		dmiTables:  dmiTables,
 	}
 }
 
@@ -62,7 +64,12 @@ func readHardwareAt(p hwPaths) *wire.Hardware {
 	}
 
 	hw.Kind, hw.Platform = classify(hw.Vendor, hw.Product, ci.hypervisor, readText(p.mountinfo), pathExists(p.proc+"/vz") && !pathExists(p.proc+"/bc"))
-	if hw.CPUModel == "" && hw.Kind == "" && hw.Product == "" {
+	hw.GPUs = readGPUs(p.sys, p.proc)
+	// A VM's or container's tables describe made-up or someone else's memory.
+	if hw.Kind != "vm" && hw.Kind != "container" {
+		hw.Memory = readMemory(p.dmiTables)
+	}
+	if hw.CPUModel == "" && hw.Kind == "" && hw.Product == "" && len(hw.GPUs) == 0 {
 		return nil
 	}
 	return hw

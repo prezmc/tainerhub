@@ -115,6 +115,34 @@ export interface Hardware {
   sockets?: number
   cores?: number
   threads?: number
+  /** Display controllers; VMs' emulated displays left out. */
+  gpus?: GPU[]
+  /** Installed RAM per the firmware: physical servers only, with the read-only /sys/firmware mount. */
+  memory?: MemoryModules
+}
+
+export interface GPU {
+  vendor: string
+  /** Where the driver names it (NVIDIA's driver, some AMD cards). */
+  model?: string
+  driver?: string
+  /** Bytes, where the driver says. */
+  vram?: number
+  /** A server management controller's console display, not a GPU to compute on. */
+  management?: boolean
+}
+
+export interface MemoryModules {
+  type: string
+  /** MT/s. */
+  speed?: number
+  modules: number
+  slots?: number
+  total: number
+  form?: string
+  ecc?: boolean
+  manufacturer?: string
+  part?: string
 }
 
 export interface Host {
