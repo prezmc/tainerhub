@@ -97,6 +97,24 @@ export interface Hello {
   stacks?: { dir: string; compose_version?: string; error?: string }
   /** The compose project the agent itself runs in (on the hub's server, also the hub's and its database's). */
   own_project?: string
+  /** What the server runs on. Missing from older agents. */
+  hardware?: Hardware
+}
+
+/** A server's machine as its agent reads it (internal/agent/hardware.go). */
+export interface Hardware {
+  /** Empty when nothing tells. */
+  kind?: 'physical' | 'vm' | 'container'
+  /** Hypervisor, cloud or container system, when known: "KVM / QEMU", "VMware", "LXC"… */
+  platform?: string
+  /** The machine's maker and model; a VM's describe the virtual machine, an LXC container's its host. */
+  vendor?: string
+  product?: string
+  cpu_model?: string
+  /** 0 or missing where the CPU doesn't say (ARM). */
+  sockets?: number
+  cores?: number
+  threads?: number
 }
 
 export interface Host {

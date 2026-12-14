@@ -213,6 +213,7 @@ func (d *SocketDocker) Info(ctx context.Context) (wire.Hello, error) {
 		NetMountOnUpdate: true,
 		Started:          agentStarted,
 		Reboot:           true,
+		Hardware:         readHardware(),
 		OwnProject:       d.OwnProject(ctx),
 		Hostname:         info.Name,
 		DockerVersion:    info.ServerVersion,

@@ -135,6 +135,30 @@ type Hello struct {
 	// Reboot says the agent can reboot its server (OpHostReboot). False from
 	// older agents.
 	Reboot bool `json:"reboot,omitempty"`
+	// Hardware describes the machine the server runs on. Nil from older
+	// agents, and when nothing about it could be read.
+	Hardware *Hardware `json:"hardware,omitempty"`
+}
+
+// Hardware is what a server is made of, as far as it can tell from inside.
+type Hardware struct {
+	// Kind is "physical", "vm" or "container" (LXC, OpenVZ), or "" when
+	// nothing tells.
+	Kind string `json:"kind,omitempty"`
+	// Platform names the hypervisor, cloud or container system when known
+	// ("KVM / QEMU", "VMware", "Hyper-V", "Amazon EC2", "LXC").
+	Platform string `json:"platform,omitempty"`
+	// Vendor and Product are the machine's maker and model as its firmware
+	// gives them ("Dell Inc.", "OptiPlex 7070"); a VM's describe the
+	// virtual machine, and an LXC container's its host.
+	Vendor  string `json:"vendor,omitempty"`
+	Product string `json:"product,omitempty"`
+	// CPUModel is the processor's name; Sockets and Cores are 0 where the
+	// CPU doesn't say (ARM). Threads is how many logical CPUs it lists.
+	CPUModel string `json:"cpu_model,omitempty"`
+	Sockets  int    `json:"sockets,omitempty"`
+	Cores    int    `json:"cores,omitempty"`
+	Threads  int    `json:"threads,omitempty"`
 }
 
 // StackSupport reports the agent's compose setup. Error is set (and stacks
