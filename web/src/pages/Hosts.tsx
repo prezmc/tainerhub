@@ -444,8 +444,6 @@ export const cpuName = (s: string) =>
     .replace(/\s+/g, ' ')
     .trim()
 
-const FIRMWARE_MOUNT = '/sys/firmware:/host/sys/firmware:ro'
-
 /** "DDR4-3200 · 2 × 16 GB SO-DIMM · 2 of 2 slots · ECC". */
 export function memoryText(m: MemoryModules): string {
   const each = m.total / m.modules
@@ -512,21 +510,15 @@ function HardwareLines({ hw }: { hw?: Hardware }) {
           </dd>
         </div>
       )}
-      {(memory || hw.kind === 'physical') && (
+      {memory && (
         <div className="flex min-w-0 gap-2">
           <dt className="flex w-16 shrink-0 items-center gap-1 text-ink-100/50">
             <MemoryStick className="size-3 text-cyan-400" />
             Memory
           </dt>
-          {memory ? (
-            <dd className="min-w-0 text-ink-50" title={[hw.memory?.manufacturer, hw.memory?.part].filter(Boolean).join(' ') || undefined}>
-              {memory}
-            </dd>
-          ) : (
-            <dd className="min-w-0 text-ink-100/50" title={`Docker hides the firmware's tables from containers. Add ${FIRMWARE_MOUNT} under the agent's volumes: to see the memory's type and speed.`}>
-              type unknown: needs the read-only /sys/firmware mount
-            </dd>
-          )}
+          <dd className="min-w-0 text-ink-50" title={[hw.memory?.manufacturer, hw.memory?.part].filter(Boolean).join(' ') || undefined}>
+            {memory}
+          </dd>
         </div>
       )}
       {gpus.length > 0 && (

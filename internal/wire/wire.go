@@ -164,7 +164,8 @@ type Hardware struct {
 	GPUs []GPU `json:"gpus,omitempty"`
 	// Memory is the installed RAM as the firmware lists it. Nil on VMs and
 	// containers, and where the tables can't be read (they need the
-	// optional /sys/firmware:/host/sys/firmware:ro mount).
+	// /sys/firmware:/host/sys/firmware:ro mount, which
+	// TainerHub never adds itself: see docs/features.md).
 	Memory *Memory `json:"memory,omitempty"`
 }
 

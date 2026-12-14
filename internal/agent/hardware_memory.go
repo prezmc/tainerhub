@@ -12,12 +12,11 @@ import (
 // Memory: the firmware's SMBIOS tables list each memory slot and what's in
 // it (type 17) and the memory array (type 16: slots, ECC). The kernel shows
 // them at /sys/firmware/dmi/tables/DMI, readable by root only, and Docker
-// hides /sys/firmware from containers. So the agent reads them where the
-// optional mount puts them (/sys/firmware:/host/sys/firmware:ro: all of
-// /sys/firmware, which every Linux server has, where the tables folder alone
-// would stop the agent starting on servers without one), and
-// from /sys/firmware where nothing hides it. Root's read of its own file
-// needs no capability.
+// hides /sys/firmware from containers. So the agent reads them only where
+// someone chose to mount them (/sys/firmware:/host/sys/firmware:ro, see
+// docs/features.md), or where nothing hides them. TainerHub never adds that
+// mount: on a server without the folder, Docker would refuse to start the
+// agent. Root's read of its own file needs no capability.
 
 var dmiTables = []string{"/host/sys/firmware/dmi/tables/DMI", "/sys/firmware/dmi/tables/DMI"}
 

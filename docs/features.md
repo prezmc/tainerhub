@@ -687,6 +687,20 @@ TainerHub used to mount only that one file (`/proc/1/net/dev:/host/proc/net/dev:
 
 Agents from before this version show no network row at all until they're updated. An agent that uses `network_mode: host`, or runs outside a container, needs no mount.
 
+### Host hardware
+
+Each host's card says whether it's a physical machine, a virtual machine (naming the hypervisor or cloud where the firmware says) or an LXC/OpenVZ container, and lists its machine, processor and graphics. The agent reads this once when it starts, from files any program on the server can read (`/proc/cpuinfo`, `/sys/class/dmi/id`, the PCI devices in `/sys/bus/pci`). It changes nothing and needs no new mount. Telling LXC apart uses the `/proc` mount above; without it an LXC container shows as physical.
+
+Graphics cards are named where their driver names them (NVIDIA's own driver, some AMD cards), and otherwise by maker and driver. A VM's emulated display isn't listed.
+
+**Memory type and speed (opt-in).** These come from the firmware's memory tables, which Docker hides from containers. TainerHub never adds the mount they need, because Docker refuses to start a container whose mount source is missing, and some servers don't have the folder (some LXC containers, rootless Docker, WSL). On a physical server where `ls /sys/firmware/dmi/tables` lists `DMI`, you can add this under the agent's `volumes:` and run `docker compose up -d`:
+
+```yaml
+      - /sys/firmware:/host/sys/firmware:ro
+```
+
+If the agent doesn't come back, remove the line and run `docker compose up -d` again. VMs and containers don't show memory type even with the mount, since their tables describe no real modules.
+
 ### Container network figures
 
 Each container's **Network** in its [details panel](#details-panel) and [history](#history-charts) is what it received (↓) and sent (↑) per second over its own network interfaces, counted the same way as the host's: loopback and tunnels are left out, so a VPN container such as gluetun counts the encrypted traffic on its `eth0` once.

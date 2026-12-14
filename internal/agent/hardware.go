@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/prezmc/tainerhub/internal/wire"
 )
@@ -43,6 +45,33 @@ func defaultHWPaths() hwPaths {
 }
 
 func readHardware() *wire.Hardware { return readHardwareAt(defaultHWPaths()) }
+
+var (
+	hwOnce   sync.Once
+	hwDone   = make(chan struct{})
+	hwResult *wire.Hardware
+)
+
+// hardwareInfo reads the hardware once per agent process, off the
+// connection's path: a panic leaves it out, and a read that doesn't finish
+// within a few seconds (a wedged driver) leaves it out of this connection
+// without holding the agent up. It's only ever passive reads of /proc and
+// /sys, but describing the machine must never cost the agent its job.
+func hardwareInfo() *wire.Hardware {
+	hwOnce.Do(func() {
+		go func() {
+			defer close(hwDone)
+			defer func() { _ = recover() }()
+			hwResult = readHardware()
+		}()
+	})
+	select {
+	case <-hwDone:
+		return hwResult
+	case <-time.After(3 * time.Second):
+		return nil
+	}
+}
 
 func readHardwareAt(p hwPaths) *wire.Hardware {
 	hw := &wire.Hardware{}
