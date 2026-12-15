@@ -148,6 +148,17 @@ export function ContainersPage() {
     <div className="animate-[rise_300ms_ease-out]">
       <div className="mb-5 flex flex-wrap items-center gap-2.5">
         <h1 className="mr-3 font-display text-3xl font-bold tracking-tight text-white">Containers</h1>
+        {/* Narrow (a phone, a folded screen, one side of a split): New container
+            sits by the title and the views scroll in one row, so the list
+            starts higher up. Wide: everything in one band, as before. */}
+        {canCreate(me.user) && (
+          <span className="ml-auto @3xl:hidden">
+            <Button variant="primary" icon={Plus} onClick={() => navigate({ to: '/containers/new' })}>
+              New
+            </Button>
+          </span>
+        )}
+        <div className="flex w-full gap-2.5 overflow-x-auto @3xl:contents">
         {(
           [
             ['all', 'All', ''],
@@ -163,7 +174,7 @@ export function ContainersPage() {
             key={k}
             onClick={() => setView(k)}
             className={cx(
-              'flex items-center gap-1.5 rounded-[2px] px-3 py-1.5 font-display text-[12px] font-semibold uppercase tracking-[0.08em] transition',
+              'flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[2px] px-3 py-1.5 font-display text-[12px] font-semibold uppercase tracking-[0.08em] transition',
               view === k ? 'bg-lime-400 text-ink-950' : 'text-ink-100/75 ring-1 ring-inset ring-line hover:text-white hover:ring-lime-400/40',
             )}
           >
@@ -172,6 +183,7 @@ export function ContainersPage() {
             <span className="tabular-nums opacity-80">{counts[k]}</span>
           </button>
         ))}
+        </div>
         {hosts.length > 1 ? (
           <HostPicker hosts={hosts} value={onlyHost?.id ?? ''} onChange={(id) => navigate({ to: '/containers', search: { ...search, host: id || undefined } })} />
         ) : (
@@ -196,19 +208,19 @@ export function ContainersPage() {
           />
         )}
         {onlyHost && <HostPortsButton h={onlyHost} className="text-xs text-ink-100/70" />}
-        <div className="ml-auto flex flex-wrap items-center gap-2.5">
-          <div className="relative">
+        <div className="flex w-full flex-wrap items-center gap-2.5 @3xl:ml-auto @3xl:w-auto">
+          <div className="relative min-w-[8rem] flex-1 @xl:flex-none">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-100/50" />
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder="Filter"
               aria-label="Filter containers"
-              className="w-44 rounded-[2px] bg-ink-950/70 py-1.5 pl-9 pr-3 text-sm text-white ring-1 ring-inset ring-white/12 outline-none placeholder:text-ink-100/35 focus:ring-lime-400/60"
+              className="w-full rounded-[2px] bg-ink-950/70 py-1.5 pl-9 pr-3 text-sm @xl:w-44 text-white ring-1 ring-inset ring-white/12 outline-none placeholder:text-ink-100/35 focus:ring-lime-400/60"
             />
           </div>
-          <div className="flex items-center gap-1 rounded-[3px] bg-ink-950/60 p-0.5 text-xs ring-1 ring-line">
-            <span className="px-2 text-ink-100/60">Group by</span>
+          <div role="group" aria-label="Group by" className="flex items-center gap-1 rounded-[3px] bg-ink-950/60 p-0.5 text-xs ring-1 ring-line">
+            <span className="hidden px-2 text-ink-100/60 @xl:inline">Group by</span>
             {(['host', 'stack', 'state'] as const).map((g) => (
               <button
                 key={g}
@@ -224,9 +236,11 @@ export function ContainersPage() {
           </div>
           {operator && <CheckUpdatesButton hosts={hosts} />}
           {canCreate(me.user) && (
-            <Button variant="primary" icon={Plus} onClick={() => navigate({ to: '/containers/new' })}>
-              New container
-            </Button>
+            <span className="hidden @3xl:inline-flex">
+              <Button variant="primary" icon={Plus} onClick={() => navigate({ to: '/containers/new' })}>
+                New container
+              </Button>
+            </span>
           )}
         </div>
       </div>

@@ -39,30 +39,32 @@ export function AuditPage() {
         <table className="w-full text-sm">
           <thead className="border-b border-white/[0.06] text-left text-xs font-medium uppercase tracking-wider text-ink-100/50">
             <tr>
-              <th className="px-5 py-3">When</th>
-              <th className="px-5 py-3">Who</th>
-              <th className="px-5 py-3">Action</th>
-              <th className="px-5 py-3">Target</th>
+              <th className="px-3 py-3 @xl:px-5">When</th>
+              <th className="hidden px-5 py-3 @xl:table-cell">Who</th>
+              <th className="px-3 py-3 @xl:px-5">Action</th>
+              <th className="px-3 py-3 @xl:px-5">Target</th>
               <th className="hidden px-5 py-3 md:table-cell">IP</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-white/[0.04]">
             {rows.map((e) => (
               <tr key={e.id} className="transition hover:bg-white/[0.02]">
-                <td className="whitespace-nowrap px-5 py-3 text-ink-100/60" title={new Date(e.at).toLocaleString()}>
+                <td className="whitespace-nowrap px-3 py-3 align-top text-ink-100/60 @xl:px-5 @xl:align-middle" title={new Date(e.at).toLocaleString()}>
                   {timeAgo(e.at)}
+                  {/* Narrow: Who goes under When, leaving room for the target. */}
+                  <div className="text-ink-50 @xl:hidden">{e.actor}</div>
                 </td>
-                <td className="px-5 py-3 text-ink-50">
+                <td className="hidden px-5 py-3 text-ink-50 @xl:table-cell">
                   {e.actor}
                   {/* Actions taken with an API token name the token. */}
                   {e.detail?.token && <div className="text-xs text-ink-100/50">via token <span className="text-violet-300">{e.detail.token}</span></div>}
                 </td>
-                <td className="px-5 py-3">
+                <td className="px-3 py-3 align-top @xl:px-5 @xl:align-middle">
                   <Badge tone={toneFor(e)} className="mono">
                     {e.action}
                   </Badge>
                 </td>
-                <td className="px-5 py-3 text-ink-100/80">
+                <td className="break-words px-3 py-3 align-top text-ink-100/80 [overflow-wrap:anywhere] @xl:px-5 @xl:align-middle">
                   {e.target}
                   {e.detail?.error && <div className="text-xs text-rose-300">{e.detail.error}</div>}
                 </td>

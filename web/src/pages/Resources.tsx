@@ -179,15 +179,24 @@ function KeptBadge({ stacks }: { stacks: string[] }) {
   )
 }
 
-function Table({ head, children, empty, loading }: { head: string[]; children: React.ReactNode; empty: boolean; loading: boolean }) {
+// Where the page is narrow (a phone, a folded screen, one side of a split),
+// the columns in `hide` give way: their details go on a line under the
+// name (NarrowMeta) instead of off the side of the table.
+const WIDE = 'hidden @2xl:table-cell'
+
+function NarrowMeta({ children }: { children: React.ReactNode }) {
+  return <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-ink-100/55 @2xl:hidden">{children}</div>
+}
+
+function Table({ head, hide = [], children, empty, loading }: { head: string[]; hide?: number[]; children: React.ReactNode; empty: boolean; loading: boolean }) {
   return (
     <Card className="overflow-hidden">
       <div className="overflow-x-auto">
-        <table className="w-full text-sm">
+        <table className="w-full text-sm [&_td]:px-3 [&_th]:px-3 @2xl:[&_td]:px-5 @2xl:[&_th]:px-5">
           <thead className="border-b border-white/[0.08] text-left text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-100/50">
             <tr>
               {head.map((h, i) => (
-                <th key={i} className={cx('px-5 py-3', i === head.length - 1 && 'text-right')}>
+                <th key={i} className={cx('px-5 py-3', i === head.length - 1 && 'text-right', hide.includes(i) && WIDE)}>
                   {h}
                 </th>
               ))}
@@ -217,7 +226,7 @@ function ImagesTable({ rows, q, loading }: { rows: Row<ImageRes>[]; q: string; l
   return (
     <>
       <Summary items={[`${list.length} images`, `${size(total)} on disk`, `${size(unused)} unused`]} />
-      <Table head={['Image', 'Host', 'Size', 'Created', 'Used by', '']} empty={list.length === 0} loading={loading}>
+      <Table head={['Image', 'Host', 'Size', 'Created', 'Used by', '']} hide={[1, 3, 4]} empty={list.length === 0} loading={loading}>
         {list.map((r) => {
           const tag = displayTag(r.tags)
           const kept = r.keptFor ?? []
@@ -229,11 +238,17 @@ function ImagesTable({ rows, q, loading }: { rows: Row<ImageRes>[]; q: string; l
                   {r.id.replace('sha256:', '').slice(0, 12)}
                   {r.tags.length > 1 && ` · +${r.tags.length - 1} tags`}
                 </div>
+                <NarrowMeta>
+                  <span>{r.host.name}</span>
+                  <span>· {timeAgo(new Date(r.created * 1000).toISOString())}</span>
+                  <UsedBy names={r.usedBy} />
+                  {kept.length > 0 && <KeptBadge stacks={kept} />}
+                </NarrowMeta>
               </td>
-              <td className="px-5 py-3 text-ink-100/80">{r.host.name}</td>
-              <td className="mono px-5 py-3 text-ink-100/80">{size(r.size)}</td>
-              <td className="px-5 py-3 text-ink-100/60">{timeAgo(new Date(r.created * 1000).toISOString())}</td>
-              <td className="px-5 py-3">
+              <td className={cx('whitespace-nowrap px-5 py-3 text-ink-100/80', WIDE)}>{r.host.name}</td>
+              <td className="mono whitespace-nowrap px-5 py-3 align-top text-ink-100/80 @2xl:align-middle">{size(r.size)}</td>
+              <td className={cx('whitespace-nowrap px-5 py-3 text-ink-100/60', WIDE)}>{timeAgo(new Date(r.created * 1000).toISOString())}</td>
+              <td className={cx('px-5 py-3', WIDE)}>
                 <span className="flex flex-wrap items-center gap-1">
                   <UsedBy names={r.usedBy} />
                   {kept.length > 0 && <KeptBadge stacks={kept} />}
@@ -308,19 +323,30 @@ function VolumesTable({ rows, q, loading }: { rows: Row<VolumeRes>[]; q: string;
   return (
     <>
       <Summary items={[`${list.length} volumes`, `${list.filter((v) => v.usedBy.length === 0).length} unused`]} />
-      <Table head={['Volume', 'Host', 'Stack', 'Driver', 'Used by', '']} empty={list.length === 0} loading={loading}>
+      <Table head={['Volume', 'Host', 'Stack', 'Driver', 'Used by', '']} hide={[1, 2, 3, 4]} empty={list.length === 0} loading={loading}>
         {list.map((r) => (
           <tr key={r.host.id + r.name} className="transition hover:bg-white/[0.03]">
             <td className="px-5 py-3">
-              <div className="mono max-w-xs truncate text-[13px] text-white" title={r.name}>
+              <div className="mono max-w-[13rem] truncate text-[13px] text-white @2xl:max-w-xs" title={r.name}>
                 {r.name}
               </div>
-              <div className="mono max-w-xs truncate text-[11px] text-ink-100/40" title={r.mountpoint}>
+              <div className="mono max-w-[13rem] truncate text-[11px] text-ink-100/40 @2xl:max-w-xs" title={r.mountpoint}>
                 {r.mountpoint}
               </div>
+              <NarrowMeta>
+                <span>{r.host.name}</span>
+                {r.project && (
+                  <span className="inline-flex items-center gap-1 text-cyan-300">
+                    <Boxes className="size-3" />
+                    {r.project}
+                  </span>
+                )}
+                {r.share && <ShareBadge share={r.share} />}
+                <UsedBy names={r.usedBy} />
+              </NarrowMeta>
             </td>
-            <td className="px-5 py-3 text-ink-100/80">{r.host.name}</td>
-            <td className="px-5 py-3">
+            <td className={cx('whitespace-nowrap px-5 py-3 text-ink-100/80', WIDE)}>{r.host.name}</td>
+            <td className={cx('px-5 py-3', WIDE)}>
               {r.project ? (
                 <span className="inline-flex items-center gap-1 text-cyan-300">
                   <Boxes className="size-3.5" />
@@ -330,8 +356,8 @@ function VolumesTable({ rows, q, loading }: { rows: Row<VolumeRes>[]; q: string;
                 <span className="text-ink-100/40">–</span>
               )}
             </td>
-            <td className="px-5 py-3 text-ink-100/60">{r.share ? <ShareBadge share={r.share} /> : r.driver}</td>
-            <td className="px-5 py-3">
+            <td className={cx('px-5 py-3 text-ink-100/60', WIDE)}>{r.share ? <ShareBadge share={r.share} /> : r.driver}</td>
+            <td className={cx('px-5 py-3', WIDE)}>
               <UsedBy names={r.usedBy} />
             </td>
             <td className="px-5 py-3 text-right">
@@ -379,7 +405,7 @@ function NetworksTable({ rows, q, loading }: { rows: Row<NetworkRes>[]; q: strin
   return (
     <>
       <Summary items={[`${list.length} networks`, `${list.filter((n) => !n.builtin && n.usedBy.length === 0).length} unused`]} />
-      <Table head={['Network', 'Host', 'Driver', 'Scope', 'Used by', '']} empty={list.length === 0} loading={loading}>
+      <Table head={['Network', 'Host', 'Driver', 'Scope', 'Used by', '']} hide={[1, 2, 3, 4]} empty={list.length === 0} loading={loading}>
         {list.map((r) => (
           <tr key={r.host.id + r.id} className="transition hover:bg-white/[0.03]">
             <td className="px-5 py-3">
@@ -389,11 +415,17 @@ function NetworksTable({ rows, q, loading }: { rows: Row<NetworkRes>[]; q: strin
                 {r.internal && <span className="rounded-[2px] bg-amber-400/10 px-1.5 py-[3px] font-mono text-[10.5px] font-medium uppercase leading-none tracking-wider text-amber-300">internal</span>}
               </div>
               {r.project && <div className="text-[11px] text-cyan-300">stack: {r.project}</div>}
+              <NarrowMeta>
+                <span>
+                  {r.host.name} · {r.driver}
+                </span>
+                {!r.builtin && <UsedBy names={r.usedBy} />}
+              </NarrowMeta>
             </td>
-            <td className="px-5 py-3 text-ink-100/80">{r.host.name}</td>
-            <td className="px-5 py-3 text-ink-100/60">{r.driver}</td>
-            <td className="px-5 py-3 text-ink-100/60">{r.scope}</td>
-            <td className="px-5 py-3">{r.builtin ? <span className="text-xs text-ink-100/40">–</span> : <UsedBy names={r.usedBy} />}</td>
+            <td className={cx('whitespace-nowrap px-5 py-3 text-ink-100/80', WIDE)}>{r.host.name}</td>
+            <td className={cx('px-5 py-3 text-ink-100/60', WIDE)}>{r.driver}</td>
+            <td className={cx('px-5 py-3 text-ink-100/60', WIDE)}>{r.scope}</td>
+            <td className={cx('px-5 py-3', WIDE)}>{r.builtin ? <span className="text-xs text-ink-100/40">–</span> : <UsedBy names={r.usedBy} />}</td>
             <td className="px-5 py-3 text-right">
               {operator && !r.builtin && (
                 <IconButton

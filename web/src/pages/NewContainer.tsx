@@ -466,10 +466,10 @@ export function NewContainerPage() {
             error={basicErr('ports')}
             render={(p, set) => (
               <>
-                <input aria-label="Host port" placeholder="host" value={p.host} onChange={(e) => set({ ...p, host: e.target.value.trim() })} className={field + ' w-24'} />
+                <input aria-label="Host port" placeholder="host" value={p.host} onChange={(e) => set({ ...p, host: e.target.value.trim() })} className={field + ' w-24 min-w-0 flex-1 sm:flex-none'} />
                 <span className="text-ink-100/40">→</span>
-                <input aria-label="Container port" placeholder="container" value={p.container} onChange={(e) => set({ ...p, container: e.target.value.trim() })} className={field + ' w-24'} />
-                <select aria-label="Protocol" value={p.proto} onChange={(e) => set({ ...p, proto: e.target.value as Port['proto'] })} className={field + ' w-20'}>
+                <input aria-label="Container port" placeholder="container" value={p.container} onChange={(e) => set({ ...p, container: e.target.value.trim() })} className={field + ' w-24 min-w-0 flex-1 sm:flex-none'} />
+                <select aria-label="Protocol" value={p.proto} onChange={(e) => set({ ...p, proto: e.target.value as Port['proto'] })} className={field + ' w-20 shrink-0'}>
                   <option className="bg-panel">tcp</option>
                   <option className="bg-panel">udp</option>
                 </select>
