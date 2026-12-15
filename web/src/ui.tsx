@@ -36,7 +36,7 @@ const plain: Partial<Record<Variant, string>> = {
   ghost: 'text-ink-100/75 hover:bg-white/[0.06] hover:text-lime-200',
   dangerGhost: 'text-rose-300 hover:bg-rose-500/10 hover:text-rose-200',
 }
-const label = 'font-display text-[12.5px] font-semibold uppercase tracking-[0.08em]'
+const label = 'whitespace-nowrap font-display text-[12.5px] font-semibold uppercase tracking-[0.08em]'
 
 export function Button({
   variant = 'secondary',
@@ -153,11 +153,13 @@ export function Card({ children, className }: { children: ReactNode; className?:
 export function PageHeader({ title, subtitle, children }: { title: string; subtitle?: ReactNode; children?: ReactNode }) {
   return (
     <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-      <div>
+      <div className="min-w-0">
         <h1 className="font-display text-3xl font-bold tracking-tight text-white">{title}</h1>
         {subtitle && <p className="mt-1 text-sm text-ink-100/70">{subtitle}</p>}
       </div>
-      <div className="flex items-center gap-2">{children}</div>
+      {/* Actions wrap onto more lines on a narrow screen rather than squeezing
+          each button (and its label) or running off the edge. */}
+      {children && <div className="flex min-w-0 flex-wrap items-center gap-2">{children}</div>}
     </div>
   )
 }
@@ -582,7 +584,7 @@ export type MenuItem = {
 /** Spread onto the menu's trigger button. */
 export type MenuTriggerProps = { 'aria-haspopup': 'menu'; 'aria-expanded': boolean; 'aria-controls'?: string }
 
-export function Menu({ trigger, items }: { trigger: (toggle: () => void, props: MenuTriggerProps) => ReactNode; items: MenuItem[] }) {
+export function Menu({ trigger, items, className }: { trigger: (toggle: () => void, props: MenuTriggerProps) => ReactNode; items: MenuItem[]; className?: string }) {
   const [open, setOpen] = useState(false)
   // The menu is drawn on top of the page (not inside the card or table it was
   // opened from, which could cut it off) and placed by its button.
@@ -641,7 +643,7 @@ export function Menu({ trigger, items }: { trigger: (toggle: () => void, props: 
     else if (e.key === 'Tab') setOpen(false)
   }
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className={cx('relative', className)}>
       {trigger(() => setOpen((o) => !o), { 'aria-haspopup': 'menu', 'aria-expanded': open, 'aria-controls': open ? id : undefined })}
       {open && createPortal(
         <div

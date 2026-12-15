@@ -42,7 +42,7 @@ export function MineToggle({ on, onChange }: { on: boolean; onChange: (on: boole
       aria-pressed={on}
       title={on ? 'Showing only what you created: show everything' : 'Show only what you created'}
       className={cx(
-        'flex items-center gap-1.5 rounded-[2px] px-3 py-1.5 font-display text-[12px] font-semibold uppercase tracking-[0.08em] transition',
+        'flex items-center gap-1.5 whitespace-nowrap rounded-[2px] px-3 py-1.5 font-display text-[12px] font-semibold uppercase tracking-[0.08em] transition',
         on ? 'bg-lime-400 text-ink-950' : 'text-ink-100/75 ring-1 ring-inset ring-line hover:text-white hover:ring-lime-400/40',
       )}
     >

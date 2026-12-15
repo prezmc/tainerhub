@@ -94,6 +94,10 @@ body {
 
 * { scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / 0.18) transparent; }
 
+/* A fieldset is as wide as its widest row by default, which pushes forms
+   past the edge of a phone screen; let it shrink like any block. */
+fieldset { min-width: 0; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }

@@ -297,7 +297,8 @@ export function UpdatesCard() {
     <Card className={cx('mb-6 p-5', !upToDate && d.latest && 'ring-lime-400/40')}>
       <div className="flex flex-wrap items-center gap-3">
         {upToDate ? <CircleCheck className="size-5 text-emerald-400" /> : <ArrowUpCircle className="size-5 text-lime-300" />}
-        <div className="min-w-0 flex-1">
+        {/* basis: on a phone the buttons go below rather than squeezing the text */}
+        <div className="min-w-0 flex-1 basis-56">
           <div className="font-semibold text-white">
             {!d.latest ? 'Updates' : upToDate ? 'Everything is up to date' : 'An update is available'}
           </div>
@@ -389,11 +390,13 @@ export function UpdatesCard() {
         <RollPanel kind="docker" />
         <ul className="divide-y divide-line rounded-[3px] ring-1 ring-line">
           {dockerHosts.map((h) => (
-              <li key={h.id} className="flex flex-wrap items-center gap-3 px-4 py-2.5 text-sm">
-                <span className="font-semibold text-white">{h.name}</span>
-                <span className="mono text-xs text-ink-100/60">Docker {h.docker}</span>
-                <DockerStatus h={h} latest={d.dockerLatest} />
-                <span className="ml-auto" />
+              <li key={h.id} className="flex items-center gap-3 px-4 py-2.5 text-sm">
+                {/* The details wrap among themselves, so the button stays on the right of every row. */}
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="font-semibold text-white">{h.name}</span>
+                  <span className="mono text-xs text-ink-100/60">Docker {h.docker}</span>
+                  <DockerStatus h={h} latest={d.dockerLatest} />
+                </div>
                 <Button
                   icon={ArrowUpCircle}
                   loading={dockerChecking.has(h.id)}

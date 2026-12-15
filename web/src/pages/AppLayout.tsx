@@ -1,7 +1,7 @@
 import { Link, Navigate, Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { createContext, useCallback, useContext, useEffect, useState } from 'react'
-import { Bell, Boxes, Database, Fingerprint, Layers, LayoutDashboard, LogOut, PanelRight, ScrollText, Search, Server, Settings, TriangleAlert, Users, type LucideIcon } from 'lucide-react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Bell, Boxes, ChevronDown, Database, Ellipsis, Fingerprint, Layers, LayoutDashboard, LogOut, PanelRight, ScrollText, Search, Server, Settings, TriangleAlert, Users, type LucideIcon } from 'lucide-react'
 import { ScreenContext, useScreenLayout } from '../screenui'
 import type { Incident } from '../alerts'
 import { useOpenAlerts } from '../fleet'
@@ -9,6 +9,7 @@ import { api, ApiError, can, errorText, type Activity, type Container, type Host
 import { hubAdmin } from '../hostscope'
 import { DetailsContext, LiveContext, LogsContext, PaletteContext, TerminalContext } from '../fleet'
 import { Kbd, Menu, cx, useToast } from '../ui'
+import { fitCount, inSection } from '../navfit'
 import { ReauthPrompt } from '../reauth'
 import { NewVersionBanner } from '../newversionui'
 import { CommandPalette } from './CommandPalette'
@@ -97,6 +98,57 @@ function TabLink({ to, label, icon: Icon, exact }: { to: NavTo; label: string; i
       <Icon className="size-5" />
       {label}
     </Link>
+  )
+}
+
+type NavItem = { to: NavTo; label: string; icon: LucideIcon; exact?: boolean }
+
+/**
+ * A row of nav items that shows as many as fit and puts the rest under More,
+ * instead of scrolling them out of sight. An invisible copy of every item
+ * (and More) at its natural width is measured whenever the row resizes:
+ * turning the phone, folding or unfolding it, a split screen.
+ */
+function FitNav({ items, item, more, className }: { items: NavItem[]; item: (n: NavItem) => ReactNode; more: (hidden: NavItem[], active: boolean) => ReactNode; className?: string }) {
+  const row = useRef<HTMLDivElement>(null)
+  const probe = useRef<HTMLDivElement>(null)
+  const [fit, setFit] = useState(items.length)
+  const path = useRouterState({ select: (s) => s.location.pathname })
+  useLayoutEffect(() => {
+    const el = row.current
+    const p = probe.current
+    if (!el || !p) return
+    const measure = () => {
+      const widths = [...p.children].map((c) => c.getBoundingClientRect().width)
+      const moreW = widths.pop() ?? 0
+      setFit(fitCount(widths, el.clientWidth, moreW))
+    }
+    measure()
+    // The row resizes when the screen turns or folds; the copy when the web font loads.
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    ro.observe(p)
+    let live = true
+    document.fonts?.ready.then(() => live && measure())
+    return () => {
+      live = false
+      ro.disconnect()
+    }
+  }, [items.length])
+  const shown = items.slice(0, fit)
+  const hidden = items.slice(fit)
+  return (
+    <div ref={row} className={cx('relative flex min-w-0', className)}>
+      {shown.map(item)}
+      {hidden.length > 0 && more(hidden, hidden.some((n) => inSection(path, n.to, n.exact)))}
+      {/* Clipped, so the copy never widens the page. */}
+      <div aria-hidden inert className="pointer-events-none invisible absolute inset-0 overflow-hidden">
+        <div ref={probe} className="flex w-max">
+          {items.map(item)}
+          {more(items, false)}
+        </div>
+      </div>
+    </div>
   )
 }
 
@@ -246,10 +298,31 @@ export function AppLayout() {
                   <Logo />
                 </Link>
                 {!screen.compact && (
-                  <nav className={cx('order-3 flex w-full gap-0.5 overflow-x-auto', !sidePane && 'lg:order-none lg:ml-4 lg:w-auto')}>
-                    {nav.map((n) => (
-                      <NavPill key={n.to} to={n.to} label={n.label} exact={n.exact} />
-                    ))}
+                  <nav aria-label="Main" className={cx('order-3 w-full', !sidePane && 'lg:order-none lg:ml-4 lg:w-auto lg:flex-1')}>
+                    <FitNav
+                      items={nav}
+                      className="gap-0.5"
+                      item={(n) => <NavPill key={n.to} to={n.to} label={n.label} exact={n.exact} />}
+                      more={(hidden, active) => (
+                        <Menu
+                          key="more"
+                          trigger={(toggle, menu) => (
+                            <button
+                              {...menu}
+                              onClick={toggle}
+                              className={cx(
+                                'relative flex items-center gap-1 whitespace-nowrap px-3 py-2 font-display text-[12.5px] font-medium uppercase tracking-[0.1em] text-ink-100/55 transition hover:text-white',
+                                active && '!text-lime-300 after:absolute after:inset-x-3 after:bottom-0 after:h-[2px] after:bg-lime-400',
+                              )}
+                            >
+                              More
+                              <ChevronDown className="size-3.5" />
+                            </button>
+                          )}
+                          items={hidden.map((n) => ({ label: n.label, icon: n.icon, onClick: () => navigate({ to: n.to }) }))}
+                        />
+                      )}
+                    />
                   </nav>
                 )}
                 <button
@@ -316,10 +389,32 @@ export function AppLayout() {
           </div>
           {screen.compact && (
             <nav aria-label="Main" className="tabbar safe-x safe-bottom fixed inset-x-0 z-30 border-t border-line bg-canvas/90 backdrop-blur-md">
-              <div className="flex overflow-x-auto" style={{ height: TABBAR_H }}>
-                {nav.map((n) => (
-                  <TabLink key={n.to} to={n.to} label={n.label} icon={n.icon} exact={n.exact} />
-                ))}
+              <div style={{ height: TABBAR_H }}>
+                <FitNav
+                  items={nav}
+                  className="h-full"
+                  item={(n) => <TabLink key={n.to} to={n.to} label={n.label} icon={n.icon} exact={n.exact} />}
+                  more={(hidden, active) => (
+                    <Menu
+                      key="more"
+                      className="flex min-w-[68px] flex-1"
+                      trigger={(toggle, menu) => (
+                        <button
+                          {...menu}
+                          onClick={toggle}
+                          className={cx(
+                            'flex w-full flex-col items-center gap-1 px-1 pb-1.5 pt-2 font-display text-[10.5px] font-medium uppercase tracking-[0.08em] text-ink-100/55',
+                            active && '!text-lime-300',
+                          )}
+                        >
+                          <Ellipsis className="size-5" />
+                          More
+                        </button>
+                      )}
+                      items={hidden.map((n) => ({ label: n.label, icon: n.icon, onClick: () => navigate({ to: n.to }) }))}
+                    />
+                  )}
+                />
               </div>
             </nav>
           )}

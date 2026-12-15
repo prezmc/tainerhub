@@ -179,7 +179,9 @@ function StackRow({ s, actions, adopt }: { s: StackSummary; actions: MenuItem[];
           {s.managed && s.updatedBy && ` · edited by ${s.updatedBy} ${timeAgo(s.updatedAt)}`}
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
+      {/* Where the list is narrow (a phone, or the side of a split screen) the
+          badges go on their own line under the name, so the name isn't squeezed. */}
+      <div className="order-last flex w-full flex-wrap items-center gap-2 pl-[18px] @xl:order-none @xl:w-auto @xl:pl-0">
         {s.pending && s.deployedAt && (
           <Badge tone="warn" className="gap-1">
             <PencilLine className="size-3" />
