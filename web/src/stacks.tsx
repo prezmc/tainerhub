@@ -1,11 +1,11 @@
-import { Link } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDownToLine, Boxes, CircleCheck, CircleX, Download, LoaderCircle, X } from 'lucide-react'
 import { useFleet, useLive } from './fleet'
 import { autoUpdatesAlone, updatesViaStack } from './autoupdates'
 import { api, ApiError, errorText, isRegistryAuthError, registryHint, type Container, type Host, type StackAction, type StackStatus, type StackSummary } from './api'
-import { Badge, IconButton, cx, download, useConfirm, useLayer, useToast, type Tone } from './ui'
+import { Badge, Button, IconButton, cx, download, useConfirm, useLayer, useToast, type Tone } from './ui'
 import { RegistryAuthHint } from './registries'
 
 // ---- live stack list (managed stacks + compose projects found on hosts) ----
@@ -350,5 +350,32 @@ export function StackLink({ c, onNavigate, className }: { c: Container; onNaviga
     >
       {inner}
     </Link>
+  )
+}
+
+/**
+ * An "Open stack" button for a container that belongs to a compose project,
+ * for the details panel's action row: the stack's page when TainerHub
+ * manages it, else the Stacks list filtered to it.
+ */
+export function StackButton({ c, onNavigate }: { c: Container; onNavigate?: () => void }) {
+  const stacks = useStacks()
+  const navigate = useNavigate()
+  if (!c.project) return null
+  const s = stacks.data?.find((x) => x.hostId === c.hostId && x.name === c.project)
+  const stackId = s?.managed ? s.id : undefined
+  const project = c.project
+  return (
+    <Button
+      icon={Boxes}
+      title={stackId ? `Open the ${c.project} stack` : `${c.project} was started outside TainerHub; see it under Stacks`}
+      onClick={() => {
+        onNavigate?.()
+        if (stackId) void navigate({ to: '/stacks/$stackId', params: { stackId } })
+        else void navigate({ to: '/stacks', search: { q: project } })
+      }}
+    >
+      Open stack
+    </Button>
   )
 }

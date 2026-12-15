@@ -6,7 +6,7 @@ import { api, can, errorText, isStoppable, mem, timeAgo, type Container, type Co
 import { addressText, loopback, portMappings } from '../ports'
 import { PublishedLink } from './HostPorts'
 import { useContainerAction, useContainerDetail, useOpenLogs, useOpenTerminal } from '../fleet'
-import { StackLink, useStacks } from '../stacks'
+import { StackButton, StackLink, useStacks } from '../stacks'
 import { canManageContainer, ownedProjects } from '../ownership'
 import { useFleet } from '../fleet'
 import { networkOwner, networkUsers } from '../sharednet'
@@ -95,6 +95,7 @@ export function DetailsPanel({ container, onClose }: { container: Container; onC
                   Terminal
                 </Button>
               )}
+              <StackButton c={container} onNavigate={onClose} />
               {operator &&
                 (isStoppable(container) ? (
                   <Button icon={Square} loading={pendingId === container.id} onClick={() => run(container, 'stop')}>
