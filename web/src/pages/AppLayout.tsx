@@ -118,6 +118,7 @@ function FitNav({
   more,
   className,
   vertical,
+  natural,
 }: {
   items: NavItem[]
   item: (n: NavItem) => ReactNode
@@ -125,10 +126,17 @@ function FitNav({
   className?: string
   /** A rail down the side: fit by height. */
   vertical?: boolean
+  /**
+   * Size the row to all its items, shrinking only when its parent does (the
+   * desktop header): its width then doesn't depend on how many show, so
+   * moving items into More can't make it shrink again.
+   */
+  natural?: boolean
 }) {
   const row = useRef<HTMLDivElement>(null)
   const probe = useRef<HTMLDivElement>(null)
   const [fit, setFit] = useState(items.length)
+  const [full, setFull] = useState<number>()
   const path = useRouterState({ select: (s) => s.location.pathname })
   useLayoutEffect(() => {
     const el = row.current
@@ -137,6 +145,7 @@ function FitNav({
     const measure = () => {
       const sizes = [...p.children].map((c) => (vertical ? c.getBoundingClientRect().height : c.getBoundingClientRect().width))
       const moreSize = sizes.pop() ?? 0
+      setFull(Math.ceil(sizes.reduce((a, n) => a + n, 0)))
       setFit(fitCount(sizes, vertical ? el.clientHeight : el.clientWidth, moreSize))
     }
     measure()
@@ -154,7 +163,7 @@ function FitNav({
   const shown = items.slice(0, fit)
   const hidden = items.slice(fit)
   return (
-    <div ref={row} className={cx('relative flex min-w-0', vertical && 'min-h-0 flex-col', className)}>
+    <div ref={row} className={cx('relative flex min-w-0', vertical && 'min-h-0 flex-col', natural && 'max-w-full', className)} style={natural && full ? { width: full } : undefined}>
       {shown.map(item)}
       {hidden.length > 0 && more(hidden, hidden.some((n) => inSection(path, n.to, n.exact)))}
       {/* Clipped, so the copy never widens the page. */}
@@ -323,13 +332,15 @@ export function AppLayout() {
           >
             {/* With the rail the header scrolls away, giving a short screen its height back. */}
             <header className={cx('safe-top z-30 border-b border-line bg-canvas/85 backdrop-blur-md', screen.rail ? 'relative' : 'sticky top-0')}>
-              <div className={cx('mx-auto flex max-w-[1500px] flex-wrap items-center gap-3 py-3', screen.compact ? 'px-4' : 'px-4 sm:px-8')}>
-                <Link to="/" aria-label="TainerHub home">
+              {/* One line on a desktop: the nav gives way (into More) before the bell and account drop to a second line. */}
+              <div className={cx('mx-auto flex max-w-[1500px] flex-wrap items-center gap-3 py-3', !sidePane && 'lg:flex-nowrap', screen.compact ? 'px-4' : 'px-4 sm:px-8')}>
+                <Link to="/" aria-label="TainerHub home" className="shrink-0">
                   <Logo />
                 </Link>
                 {!screen.compact && (
-                  <nav aria-label="Main" className={cx('order-3 w-full', !sidePane && 'lg:order-none lg:ml-4 lg:w-auto lg:flex-1')}>
+                  <nav aria-label="Main" className={cx('order-3 w-full', !sidePane && 'lg:order-none lg:ml-4 lg:w-auto lg:min-w-0')}>
                     <FitNav
+                      natural
                       items={nav}
                       className="gap-0.5"
                       item={(n) => <NavPill key={n.to} to={n.to} label={n.label} exact={n.exact} />}
@@ -357,7 +368,7 @@ export function AppLayout() {
                 )}
                 <button
                   onClick={openPalette}
-                  className="group ml-auto flex min-w-0 flex-1 items-center gap-2 rounded-[2px] bg-ink-950/70 px-3.5 py-2 text-left text-sm text-ink-100/55 ring-1 ring-line transition hover:ring-lime-400/40 lg:ml-0 lg:max-w-xl"
+                  className="group ml-auto flex min-w-0 flex-1 items-center gap-2 rounded-[2px] bg-ink-950/70 px-3.5 py-2 text-left text-sm text-ink-100/55 ring-1 ring-line transition hover:ring-lime-400/40 lg:ml-0 lg:min-w-[11rem] lg:max-w-xl"
                 >
                   <Search className="size-4 shrink-0" />
                   <span className="truncate">
@@ -374,11 +385,12 @@ export function AppLayout() {
                   </span>
                 </button>
                 <span
-                  className={cx('hidden size-2 rounded-full lg:block', live ? 'bg-emerald-400' : 'animate-pulse bg-amber-400')}
+                  className={cx('hidden size-2 shrink-0 rounded-full lg:block', live ? 'bg-emerald-400' : 'animate-pulse bg-amber-400')}
                   title={live ? 'Live: receiving updates from the hub' : 'Reconnecting to the live update stream'}
                 />
                 <AlertBell />
                 <Menu
+                  className="shrink-0"
                   trigger={(toggle, menu) => (
                     <button
                       {...menu}
@@ -529,7 +541,7 @@ function AlertBell() {
       to="/alerts"
       aria-label={label}
       title={label}
-      className={cx('relative flex size-9 items-center justify-center rounded-[2px] ring-1 transition', n ? 'bg-amber-400/10 text-amber-200 ring-amber-400/40 hover:bg-amber-400/20' : 'text-ink-100/60 ring-line hover:text-white')}
+      className={cx('relative flex size-9 shrink-0 items-center justify-center rounded-[2px] ring-1 transition', n ? 'bg-amber-400/10 text-amber-200 ring-amber-400/40 hover:bg-amber-400/20' : 'text-ink-100/60 ring-line hover:text-white')}
       activeProps={{ className: 'ring-lime-400/60' }}
     >
       <Bell className="size-4" />
