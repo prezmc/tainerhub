@@ -36,7 +36,10 @@ export function DetailsPanel({ container, onClose }: { container: Container; onC
   // Opened up (a foldable's inner screen, a tablet), the panel docks in the
   // right pane beside the page instead of covering it.
   const screen = useScreen()
-  const docked = screen.twoPane
+  // Half open like a laptop (a fold across the screen): it docks below the
+  // fold, with the page above it.
+  const below = screen.stacked
+  const docked = screen.twoPane || below
   const layer = useRef<HTMLDivElement>(null)
   useLayer(true, layer, onClose, { modal: !docked })
 
@@ -50,7 +53,11 @@ export function DetailsPanel({ container, onClose }: { container: Container; onC
   const [moving, setMoving] = useState(false)
 
   return createPortal(
-    <div ref={layer} className={cx('fixed inset-y-0 right-0 z-40', !docked && 'left-0')} style={docked ? { left: screen.paneStart } : undefined}>
+    <div
+      ref={layer}
+      className={cx('fixed z-40', below ? 'inset-x-0 bottom-0' : 'inset-y-0 right-0', !docked && 'left-0')}
+      style={below ? { top: screen.paneTop } : docked ? { left: screen.paneStart } : undefined}
+    >
       {!docked && <div className="absolute inset-0 bg-black/50" onClick={onClose} />}
       <aside
         role={docked ? 'complementary' : 'dialog'}
@@ -58,8 +65,9 @@ export function DetailsPanel({ container, onClose }: { container: Container; onC
         tabIndex={-1}
         aria-label={`${container.name} details`}
         className={cx(
-          'safe-top absolute inset-y-0 right-0 flex w-full flex-col bg-panel outline-none',
-          docked ? 'border-l border-line' : 'max-w-xl shadow-2xl shadow-black/70 ring-1 ring-white/15 animate-[slide_180ms_ease-out]',
+          'absolute inset-y-0 right-0 flex w-full flex-col bg-panel outline-none',
+          below ? 'safe-bottom border-t border-line' : 'safe-top',
+          below ? '' : docked ? 'border-l border-line' : 'max-w-xl shadow-2xl shadow-black/70 ring-1 ring-white/15 animate-[slide_180ms_ease-out]',
         )}
         style={{ paddingRight: 'var(--safe-right)' }}
       >

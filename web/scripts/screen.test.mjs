@@ -3,22 +3,81 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { screenLayout } from '../src/screen.ts'
 
-test('a phone, or a foldable folded shut, is compact with one pane', () => {
-  for (const width of [375, 466]) {
-    const l = screenLayout({ width, coarse: true })
-    assert.equal(l.compact, true, String(width))
-    assert.equal(l.twoPane, false, String(width))
+// iPhone Duo sizes in Safari 27.1, as WebKit published them (width × small
+// viewport height, CSS px): https://webkit.org/blog/18486/webkit-features-for-safari-27-1/
+const DUO = {
+  outerPortrait: { width: 382, height: 580 },
+  outerLandscape: { width: 594, height: 368 },
+  innerPortrait: { width: 669, height: 867 },
+  innerLandscape: { width: 951, height: 585 },
+  splitView: { width: 385, height: 571 },
+}
+
+test('a phone, or iPhone Duo folded shut, is compact with one pane and a tab bar', () => {
+  for (const s of [{ width: 402, height: 874 }, DUO.outerPortrait, DUO.splitView]) {
+    const l = screenLayout({ ...s, coarse: true })
+    assert.equal(l.compact, true, JSON.stringify(s))
+    assert.equal(l.twoPane, false, JSON.stringify(s))
+    assert.equal(l.rail, false, JSON.stringify(s))
   }
 })
 
-test('a foldable opened up splits down the middle', () => {
-  const l = screenLayout({ width: 951, height: 669, coarse: true })
-  assert.deepEqual(l, { width: 951, compact: false, twoPane: true, pageEnd: 476, paneStart: 476, keepPane: true })
+test('iPhone Duo folded, on its side, puts navigation in a side rail', () => {
+  const l = screenLayout({ ...DUO.outerLandscape, coarse: true })
+  assert.equal(l.compact, true)
+  assert.equal(l.rail, true)
+  assert.equal(l.twoPane, false)
 })
 
-test('a fold reported as two segments lines the panes up with the hinge', () => {
-  const l = screenLayout({ width: 960, coarse: true, segments: [{ x: 0, width: 470 }, { x: 490, width: 470 }] })
-  assert.deepEqual(l, { width: 960, compact: false, twoPane: true, pageEnd: 470, paneStart: 490, keepPane: true })
+test('a tall or wide-enough screen gets no rail', () => {
+  assert.equal(screenLayout({ width: 594, height: 0, coarse: true }).rail, false) // height unknown
+  assert.equal(screenLayout({ width: 560, height: 600, coarse: true }).rail, false) // taller than wide
+  assert.equal(screenLayout({ width: 932, height: 430, coarse: true }).rail, false) // a phone on its side: not compact
+})
+
+test('iPhone Duo opened up, upright, is one pane: too narrow to split', () => {
+  const l = screenLayout({ ...DUO.innerPortrait, coarse: true })
+  assert.equal(l.compact, false)
+  assert.equal(l.twoPane, false)
+})
+
+test('iPhone Duo opened up, on its side, splits down the middle, on the hinge', () => {
+  const l = screenLayout({ ...DUO.innerLandscape, coarse: true })
+  assert.deepEqual(l, {
+    width: 951,
+    height: 0,
+    compact: false,
+    twoPane: true,
+    pageEnd: 476,
+    paneStart: 476,
+    keepPane: true,
+    rail: false,
+    stacked: false,
+    pageBottom: 0,
+    paneTop: 0,
+  })
+})
+
+test('a fold reported as two side-by-side segments (book pose) lines the panes up with the hinge', () => {
+  const l = screenLayout({ ...DUO.innerLandscape, coarse: true, segments: [{ x: 0, y: 0, width: 465, height: 585 }, { x: 486, y: 0, width: 465, height: 585 }] })
+  assert.equal(l.twoPane, true)
+  assert.equal(l.pageEnd, 465)
+  assert.equal(l.paneStart, 486)
+  assert.equal(l.stacked, false)
+  // Older test shape: segments without y or height.
+  const old = screenLayout({ width: 960, coarse: true, segments: [{ x: 0, width: 470 }, { x: 490, width: 470 }] })
+  assert.equal(old.pageEnd, 470)
+  assert.equal(old.paneStart, 490)
+})
+
+test('a fold across the screen (laptop pose) puts details below it', () => {
+  const l = screenLayout({ ...DUO.innerPortrait, coarse: true, segments: [{ x: 0, y: 0, width: 669, height: 423 }, { x: 0, y: 444, width: 669, height: 423 }] })
+  assert.equal(l.stacked, true)
+  assert.equal(l.twoPane, false)
+  assert.equal(l.pageBottom, 423)
+  assert.equal(l.paneTop, 444)
+  assert.equal(l.height, 867)
+  assert.equal(l.rail, false)
 })
 
 test('one segment (a seamless fold, or no fold) falls back to width', () => {
