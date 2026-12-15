@@ -551,7 +551,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     <ToastCtx.Provider value={push}>
       {children}
       {createPortal(
-        <div data-layer-keep className="pointer-events-none fixed above-tabbar right-4 z-[60] flex w-80 flex-col gap-2" aria-live="polite">
+        <div data-layer-keep className="toasts-x pointer-events-none fixed above-tabbar right-4 z-[60] flex w-80 flex-col gap-2" aria-live="polite">
           {toasts.map((t) => (
             <div
               key={t.id}

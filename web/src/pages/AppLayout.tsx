@@ -86,13 +86,16 @@ function NavPill({ to, label, exact }: { to: NavTo; label: string; exact?: boole
   )
 }
 
-/** One tab in the bottom tab bar (phone width, or a foldable folded shut). */
-function TabLink({ to, label, icon: Icon, exact }: { to: NavTo; label: string; icon: LucideIcon; exact?: boolean }) {
+/** One tab in the bottom tab bar (phone width, or a foldable folded shut), or in the side rail. */
+function TabLink({ to, label, icon: Icon, exact, rail }: { to: NavTo; label: string; icon: LucideIcon; exact?: boolean; rail?: boolean }) {
   return (
     <Link
       to={to}
       activeOptions={{ exact }}
-      className="flex min-w-[68px] flex-1 flex-col items-center gap-1 px-1 pb-1.5 pt-2 font-display text-[10.5px] font-medium uppercase tracking-[0.08em] text-ink-100/55"
+      className={cx(
+        'flex flex-col items-center gap-1 px-1 font-display text-[10.5px] font-medium uppercase tracking-[0.08em] text-ink-100/55',
+        rail ? 'w-full shrink-0 py-2 text-[9.5px]' : 'min-w-[68px] flex-1 pb-1.5 pt-2',
+      )}
       activeProps={{ className: '!text-lime-300' }}
     >
       <Icon className="size-5" />
@@ -109,7 +112,20 @@ type NavItem = { to: NavTo; label: string; icon: LucideIcon; exact?: boolean }
  * (and More) at its natural width is measured whenever the row resizes:
  * turning the phone, folding or unfolding it, a split screen.
  */
-function FitNav({ items, item, more, className }: { items: NavItem[]; item: (n: NavItem) => ReactNode; more: (hidden: NavItem[], active: boolean) => ReactNode; className?: string }) {
+function FitNav({
+  items,
+  item,
+  more,
+  className,
+  vertical,
+}: {
+  items: NavItem[]
+  item: (n: NavItem) => ReactNode
+  more: (hidden: NavItem[], active: boolean) => ReactNode
+  className?: string
+  /** A rail down the side: fit by height. */
+  vertical?: boolean
+}) {
   const row = useRef<HTMLDivElement>(null)
   const probe = useRef<HTMLDivElement>(null)
   const [fit, setFit] = useState(items.length)
@@ -119,9 +135,9 @@ function FitNav({ items, item, more, className }: { items: NavItem[]; item: (n: 
     const p = probe.current
     if (!el || !p) return
     const measure = () => {
-      const widths = [...p.children].map((c) => c.getBoundingClientRect().width)
-      const moreW = widths.pop() ?? 0
-      setFit(fitCount(widths, el.clientWidth, moreW))
+      const sizes = [...p.children].map((c) => (vertical ? c.getBoundingClientRect().height : c.getBoundingClientRect().width))
+      const moreSize = sizes.pop() ?? 0
+      setFit(fitCount(sizes, vertical ? el.clientHeight : el.clientWidth, moreSize))
     }
     measure()
     // The row resizes when the screen turns or folds; the copy when the web font loads.
@@ -134,16 +150,16 @@ function FitNav({ items, item, more, className }: { items: NavItem[]; item: (n: 
       live = false
       ro.disconnect()
     }
-  }, [items.length])
+  }, [items.length, vertical])
   const shown = items.slice(0, fit)
   const hidden = items.slice(fit)
   return (
-    <div ref={row} className={cx('relative flex min-w-0', className)}>
+    <div ref={row} className={cx('relative flex min-w-0', vertical && 'min-h-0 flex-col', className)}>
       {shown.map(item)}
       {hidden.length > 0 && more(hidden, hidden.some((n) => inSection(path, n.to, n.exact)))}
       {/* Clipped, so the copy never widens the page. */}
       <div aria-hidden inert className="pointer-events-none invisible absolute inset-0 overflow-hidden">
-        <div ref={probe} className="flex w-max">
+        <div ref={probe} className={vertical ? 'flex h-max w-full flex-col' : 'flex w-max'}>
           {items.map(item)}
           {more(items, false)}
         </div>
@@ -154,6 +170,8 @@ function FitNav({ items, item, more, className }: { items: NavItem[]; item: (n: 
 
 /** Tab bar height without the home indicator's inset (matches TabLink). */
 const TABBAR_H = 58
+/** Side rail width without the screen edge's inset (short, wide phone screens). */
+const RAIL_W = 76
 
 export function AppLayout() {
   const qc = useQueryClient()
@@ -201,12 +219,17 @@ export function AppLayout() {
   }, [])
 
   // Toasts and other things pinned to the bottom sit above the tab bar.
+  // With the side rail, drawers and toasts keep clear of it instead.
+  const tabbar = screen.compact && !screen.rail
   useEffect(() => {
-    document.documentElement.style.setProperty('--tabbar-h', screen.compact ? `${TABBAR_H}px` : '0px')
+    const root = document.documentElement.style
+    root.setProperty('--tabbar-h', tabbar ? `${TABBAR_H}px` : '0px')
+    root.setProperty('--rail-w', screen.rail ? `calc(${RAIL_W}px + var(--safe-right))` : '0px')
     return () => {
-      document.documentElement.style.removeProperty('--tabbar-h')
+      root.removeProperty('--tabbar-h')
+      root.removeProperty('--rail-w')
     }
-  }, [screen.compact])
+  }, [tabbar, screen.rail])
   // iOS 26 can leave the viewport stuck short after the keyboard closes or the
   // app returns from the background. Scrolling by nothing makes it measure
   // the screen again, so the bars snap back into place.
@@ -265,6 +288,7 @@ export function AppLayout() {
   // in the right pane, and on a wide screen the Containers page keeps that
   // pane ready.
   const sidePane = screen.twoPane && (detailsFor || (screen.keepPane && path === '/containers'))
+  const belowPane = screen.stacked && !!detailsFor
   const nav = [
     { to: '/' as const, label: 'Overview', icon: LayoutDashboard, exact: true, show: true },
     { to: '/containers' as const, label: 'Containers', icon: Boxes, show: true },
@@ -288,11 +312,17 @@ export function AppLayout() {
           <div
             className={cx('safe-x min-h-screen', (logsFor || jobId) && 'pb-[48vh]', termFor && 'pb-[54vh]')}
             style={{
-              paddingRight: sidePane ? screen.width - screen.pageEnd : undefined,
-              paddingBottom: screen.compact && !(logsFor || jobId || termFor) ? `calc(${TABBAR_H}px + var(--safe-bottom))` : undefined,
+              paddingRight: sidePane ? screen.width - screen.pageEnd : screen.rail ? `calc(${RAIL_W}px + var(--safe-right))` : undefined,
+              // Laptop pose with details open: the page can scroll clear of the bottom half.
+              paddingBottom: belowPane
+                ? Math.max(0, screen.height - screen.pageBottom)
+                : tabbar && !(logsFor || jobId || termFor)
+                  ? `calc(${TABBAR_H}px + var(--safe-bottom))`
+                  : undefined,
             }}
           >
-            <header className="safe-top sticky top-0 z-30 border-b border-line bg-canvas/85 backdrop-blur-md">
+            {/* With the rail the header scrolls away, giving a short screen its height back. */}
+            <header className={cx('safe-top z-30 border-b border-line bg-canvas/85 backdrop-blur-md', screen.rail ? 'relative' : 'sticky top-0')}>
               <div className={cx('mx-auto flex max-w-[1500px] flex-wrap items-center gap-3 py-3', screen.compact ? 'px-4' : 'px-4 sm:px-8')}>
                 <Link to="/" aria-label="TainerHub home">
                   <Logo />
@@ -387,7 +417,38 @@ export function AppLayout() {
               <Outlet />
             </main>
           </div>
-          {screen.compact && (
+          {screen.rail && (
+            <nav
+              aria-label="Main"
+              className="safe-top safe-bottom fixed inset-y-0 right-0 z-30 flex flex-col border-l border-line bg-canvas/90 backdrop-blur-md"
+              style={{ width: `calc(${RAIL_W}px + var(--safe-right))`, paddingRight: 'var(--safe-right)' }}
+            >
+              <FitNav
+                vertical
+                items={nav}
+                className="h-full justify-center py-1"
+                item={(n) => <TabLink key={n.to} to={n.to} label={n.label} icon={n.icon} exact={n.exact} rail />}
+                more={(hidden, active) => (
+                  <Menu
+                    key="more"
+                    className="w-full shrink-0"
+                    trigger={(toggle, menu) => (
+                      <button
+                        {...menu}
+                        onClick={toggle}
+                        className={cx('flex w-full flex-col items-center gap-1 px-1 py-2 font-display text-[9.5px] font-medium uppercase tracking-[0.08em] text-ink-100/55', active && '!text-lime-300')}
+                      >
+                        <Ellipsis className="size-5" />
+                        More
+                      </button>
+                    )}
+                    items={hidden.map((n) => ({ label: n.label, icon: n.icon, onClick: () => navigate({ to: n.to }) }))}
+                  />
+                )}
+              />
+            </nav>
+          )}
+          {tabbar && (
             <nav aria-label="Main" className="tabbar safe-x safe-bottom fixed inset-x-0 z-30 border-t border-line bg-canvas/90 backdrop-blur-md">
               <div style={{ height: TABBAR_H }}>
                 <FitNav
