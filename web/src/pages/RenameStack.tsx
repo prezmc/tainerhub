@@ -62,7 +62,7 @@ export function RenameStackDialog({ s, onClose }: { s: StackSummary; onClose: ()
           spellCheck={false}
           autoCapitalize="off"
           onChange={(e) => {
-            setName(e.target.value)
+            setName(e.target.value.toLowerCase()) // compose allows no capitals
             setError(null)
           }}
           hint={problem && typed !== s.name ? problem : 'Lowercase letters, digits, - and _. It becomes the compose project name on ' + s.hostName + '.'}
