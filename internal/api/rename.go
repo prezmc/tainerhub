@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/prezmc/tainerhub/internal/registry"
 	"github.com/prezmc/tainerhub/internal/store"
 	"github.com/prezmc/tainerhub/internal/wire"
@@ -49,33 +51,30 @@ type renameReport struct {
 	DiskFree    int64      `json:"diskFree,omitempty"`
 }
 
-// checkRename inspects the host and lists what blocks renaming st to name.
-func checkRename(ctx context.Context, env moveEnv, st store.Stack, name string, stacks []store.Stack) renameReport {
-	rep := renameReport{Name: st.Name, NewName: name, Blockers: []string{}, Warnings: []string{}, Copy: []moveItem{}, Kept: []string{}, Remade: []string{}}
-	block := func(f string, a ...any) { rep.Blockers = append(rep.Blockers, fmt.Sprintf(f, a...)) }
-	warn := func(f string, a ...any) { rep.Warnings = append(rep.Warnings, fmt.Sprintf(f, a...)) }
-
+// nameBlockers lists why st can't be called name on its host, from what
+// TainerHub knows without asking the host.
+func nameBlockers(env moveEnv, st store.Stack, name string, stacks []store.Stack) (out []string) {
+	block := func(f string, a ...any) { out = append(out, fmt.Sprintf(f, a...)) }
 	hostName, hello, online := env.host(st.HostID)
-	rep.Host = hostName
 	switch {
 	case !wire.ValidStackName(name):
 		block("Stack names use lowercase letters, digits, '-' and '_', start with a letter or digit, and are at most 63 characters.")
-		return rep
+		return out
 	case name == st.Name:
 		block("The stack is called %s already.", name)
-		return rep
+		return out
 	case !online:
 		block("%s is offline.", hostName)
-		return rep
+		return out
 	case hello.Stacks == nil || hello.Stacks.Error != "":
 		block("Stacks aren't set up on %s.", hostName)
-		return rep
+		return out
 	case !hello.Stacks.Rename:
 		block("The agent on %s is too old to rename stacks. Update it to the latest tainerhub-agent image.", hostName)
-		return rep
+		return out
 	case hello.OwnProject != "" && strings.EqualFold(hello.OwnProject, name):
 		block("%s is TainerHub's own compose project on %s; choose another name.", name, hostName)
-		return rep
+		return out
 	}
 	for _, o := range stacks {
 		if o.HostID == st.HostID && o.Name == name && o.ID != st.ID {
@@ -88,17 +87,32 @@ func checkRename(ctx context.Context, env moveEnv, st store.Stack, name string, 
 			break
 		}
 	}
-	if st.RolledBackTo != nil {
-		block("The stack is rolled back to older images. Return it to the latest ones first (Deploy), then rename it.")
-	}
-	if st.DeployedAt == nil {
-		block("The stack hasn't been deployed yet. Deploy it first.")
-	}
 	if dir := hello.Stacks.Dir; dir != "" {
 		full := path.Join(dir, st.Name)
 		if mentionsPath(st.Compose, full) || mentionsPath(st.Env, full) {
 			block("The compose file names the stack's folder by its full path (%s). Change it to a relative path (./…) first: that path won't exist after the rename.", full)
 		}
+	}
+	return out
+}
+
+// checkRename inspects the host and lists what blocks renaming st to name.
+func checkRename(ctx context.Context, env moveEnv, st store.Stack, name string, stacks []store.Stack) renameReport {
+	rep := renameReport{Name: st.Name, NewName: name, Blockers: []string{}, Warnings: []string{}, Copy: []moveItem{}, Kept: []string{}, Remade: []string{}}
+	block := func(f string, a ...any) { rep.Blockers = append(rep.Blockers, fmt.Sprintf(f, a...)) }
+	warn := func(f string, a ...any) { rep.Warnings = append(rep.Warnings, fmt.Sprintf(f, a...)) }
+
+	hostName, hello, online := env.host(st.HostID)
+	rep.Host = hostName
+	rep.Blockers = append(rep.Blockers, nameBlockers(env, st, name, stacks)...)
+	if !wire.ValidStackName(name) || name == st.Name || !online || hello == nil || hello.Stacks == nil {
+		return rep
+	}
+	if st.RolledBackTo != nil {
+		block("The stack is rolled back to older images. Return it to the latest ones first (Deploy), then rename it.")
+	}
+	if st.DeployedAt == nil {
+		block("The stack hasn't been deployed yet. Deploy it first.")
 	}
 	if len(rep.Blockers) > 0 {
 		return rep
@@ -134,9 +148,10 @@ func checkRename(ctx context.Context, env moveEnv, st store.Stack, name string, 
 	}
 
 	prefix := st.Name + "_"
+	fixed := fixedVolumes(st.Compose)
 	for _, v := range src.Volumes {
 		switch {
-		case v.External || !strings.HasPrefix(v.Name, prefix):
+		case v.External || fixed[v.Key] || !strings.HasPrefix(v.Name, prefix):
 			rep.Kept = append(rep.Kept, v.Name)
 		case v.Options || (v.Driver != "" && v.Driver != "local"):
 			rep.Remade = append(rep.Remade, name+"_"+strings.TrimPrefix(v.Name, prefix))
@@ -177,6 +192,29 @@ func checkRename(ctx context.Context, env moveEnv, st store.Stack, name string, 
 			renamed[0], name+"-"+strings.TrimPrefix(renamed[0], st.Name+"-"))
 	}
 	return rep
+}
+
+// fixedVolumes are the keys of the volumes compose gives a name of their
+// own, which stays the same under any project name. A file read from a
+// project taken over names all of its volumes (root_data), so they look
+// named after the project but aren't. Names with variables are left out:
+// they may hold ${COMPOSE_PROJECT_NAME}.
+func fixedVolumes(compose string) map[string]bool {
+	var f struct {
+		Volumes map[string]*struct {
+			Name string `yaml:"name"`
+		} `yaml:"volumes"`
+	}
+	out := map[string]bool{}
+	if yaml.Unmarshal([]byte(compose), &f) != nil {
+		return out
+	}
+	for k, v := range f.Volumes {
+		if v != nil && v.Name != "" && !strings.Contains(v.Name, "$") {
+			out[k] = true
+		}
+	}
+	return out
 }
 
 // mentionsPath reports whether s contains path p followed by anything but
@@ -258,40 +296,47 @@ func (s *Server) startRename(w http.ResponseWriter, r *http.Request) {
 	}
 	actor := s.requestActor(r)
 	go func() {
-		// The rename outlives the request; the agent has its own limits.
-		ctx := context.Background()
-		out := jobWriter{j}
-		say := func(f string, a ...any) { _, _ = fmt.Fprintf(out, f+"\n", a...) }
-		err := env.stack(ctx, st.HostID, wire.StackCommand{Action: wire.StackRename, Name: st.Name, NewName: name, StackID: st.ID, Restricted: st.Restricted}, out)
-		final := ""
-		if err != nil {
-			final = err.Error()
-			if errors.Is(err, registry.ErrOffline) {
-				final = "the host is offline"
-			}
-			if s.settleRename(ctx, env, st, name, say) == st.Name && !strings.Contains(final, "its old name") {
-				final += "; the stack keeps its old name " + st.Name
-			}
-		} else {
-			s.Reg.AddActivity(registry.Activity{Kind: "user", Action: "stack.renamed", HostID: st.HostID, Host: rep.Host, Container: name, Actor: actor.Name})
-		}
-		copied := make([]string, 0, len(rep.Copy))
-		for _, it := range rep.Copy {
-			copied = append(copied, it.Name)
-		}
-		detail := map[string]any{"host": rep.Host, "to": name, "volumes": copied}
-		if final != "" {
-			detail["error"] = final
-		}
-		e := store.AuditEntry{Actor: actor.Audit, UserID: actor.UserID, Action: "stack.rename", Target: rep.Host + "/" + st.Name, IP: actor.IP, HostIDs: []string{st.HostID}}
-		e.Detail, _ = json.Marshal(detail)
-		actx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		s.writeAudit(actx, e)
-		cancel()
-		s.HostsChanged()
-		j.finish(final)
+		j.finish(s.runRename(env, st, name, rep, j, actor))
 	}()
 	writeJSON(w, http.StatusAccepted, map[string]string{"jobId": j.ID})
+}
+
+// runRename has the agent rename st to name, which the database already
+// calls it, with the output going to j. It returns the error to show (""
+// for none), after putting the old name back if the stack kept it.
+func (s *Server) runRename(env moveEnv, st store.Stack, name string, rep renameReport, j *job, actor jobActor) string {
+	// The rename outlives the request; the agent has its own limits.
+	ctx := context.Background()
+	out := jobWriter{j}
+	say := func(f string, a ...any) { _, _ = fmt.Fprintf(out, f+"\n", a...) }
+	err := env.stack(ctx, st.HostID, wire.StackCommand{Action: wire.StackRename, Name: st.Name, NewName: name, StackID: st.ID, Restricted: st.Restricted}, out)
+	final := ""
+	if err != nil {
+		final = err.Error()
+		if errors.Is(err, registry.ErrOffline) {
+			final = "the host is offline"
+		}
+		if s.settleRename(ctx, env, st, name, say) == st.Name && !strings.Contains(final, "its old name") {
+			final += "; the stack keeps its old name " + st.Name
+		}
+	} else {
+		s.Reg.AddActivity(registry.Activity{Kind: "user", Action: "stack.renamed", HostID: st.HostID, Host: rep.Host, Container: name, Actor: actor.Name})
+	}
+	copied := make([]string, 0, len(rep.Copy))
+	for _, it := range rep.Copy {
+		copied = append(copied, it.Name)
+	}
+	detail := map[string]any{"host": rep.Host, "to": name, "volumes": copied}
+	if final != "" {
+		detail["error"] = final
+	}
+	e := store.AuditEntry{Actor: actor.Audit, UserID: actor.UserID, Action: "stack.rename", Target: rep.Host + "/" + st.Name, IP: actor.IP, HostIDs: []string{st.HostID}}
+	e.Detail, _ = json.Marshal(detail)
+	actx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	s.writeAudit(actx, e)
+	cancel()
+	s.HostsChanged()
+	return final
 }
 
 // settleRename works out, after a rename that failed or lost touch with

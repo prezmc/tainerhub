@@ -28,6 +28,15 @@ export function stackNameProblem(name: string, current: string): string {
   return ''
 }
 
+/**
+ * Whether compose got a project's name from the folder it was started in
+ * (/root gives root), as it does when nothing else names it.
+ */
+export function namedAfterFolder(name: string, dir: string | undefined): boolean {
+  const base = (dir ?? '').replace(/\/+$/, '').split('/').pop() ?? ''
+  return base !== '' && base.toLowerCase().replace(/[^a-z0-9_-]/g, '').replace(/^[_-]+/, '') === name
+}
+
 /** The volume a copy goes to: <new>_<key> for <old>_<key>. */
 export function renamedVolume(volume: string, from: string, to: string): string {
   return volume.startsWith(from + '_') ? to + volume.slice(from.length) : volume

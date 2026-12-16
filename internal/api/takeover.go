@@ -12,8 +12,10 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/prezmc/tainerhub/internal/registry"
+	"github.com/prezmc/tainerhub/internal/store"
 	"github.com/prezmc/tainerhub/internal/wire"
 )
 
@@ -322,6 +324,74 @@ func firstBlock(rep takeoverReport) string {
 		if i.Level == levelBlock {
 			return i.Title
 		}
+	}
+	return ""
+}
+
+// Compose names a project after the folder its file is in unless told
+// otherwise, so one started from /root is called root. TainerHub has to
+// take it over under that name: its containers, networks and volumes
+// (root_data) carry it, and deploying under another would start new, empty
+// ones. To give it a better name, the first deploy can take a new one: the
+// same job renames the stack (see rename.go) once it's taken over.
+
+// takeoverName checks newName for the first deploy of st, before anything
+// changes. It returns "" when the project keeps its name, and false after
+// answering the request with what's in the way.
+func (s *Server) takeoverName(w http.ResponseWriter, r *http.Request, st store.Stack, newName string) (string, bool) {
+	newName = strings.TrimSpace(newName)
+	if newName == "" || newName == st.Name {
+		return "", true
+	}
+	stacks, err := s.aus().ListStacks(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return "", false
+	}
+	env := regEnv{s}
+	blockers := nameBlockers(env, st, newName, stacks)
+	if len(blockers) == 0 {
+		if dst, err := inspectOn(r.Context(), env, st.HostID, newName); err != nil {
+			blockers = []string{"Couldn't check " + newName + " on the host: " + err.Error()}
+		} else if dst.Deployed || dst.DirFiles > 0 {
+			blockers = []string{fmt.Sprintf("The host already has a folder for %s with files in it (%s). Remove it first, or choose another name.", newName, dst.Dir)}
+		}
+	}
+	if len(blockers) > 0 {
+		jsonErr(w, http.StatusConflict, blockers[0])
+		return "", false
+	}
+	return newName, true
+}
+
+// renameTakenOver renames st within j, the job that just took it over. It
+// returns the error to show: the takeover itself went through.
+func (s *Server) renameTakenOver(st store.Stack, name string, j *job, actor jobActor) string {
+	fail := func(why string) string {
+		return fmt.Sprintf("taken over as %s, but not renamed to %s: %s. Try again with Rename… on the stack's page", st.Name, name, strings.TrimSuffix(why, "."))
+	}
+	now := time.Now()
+	st.DeployedAt, st.RolledBackTo = &now, nil
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	stacks, err := s.aus().ListStacks(ctx)
+	if err != nil {
+		return fail(err.Error())
+	}
+	env := regEnv{s}
+	rep := checkRename(ctx, env, st, name, stacks)
+	if len(rep.Blockers) > 0 {
+		return fail(rep.Blockers[0])
+	}
+	if err := s.aus().RenameStack(ctx, st.ID, name); err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			return fail("the host already has a stack called " + name)
+		}
+		return fail(err.Error())
+	}
+	j.append([]byte("\n"))
+	if final := s.runRename(env, st, name, rep, j, actor); final != "" {
+		return fail(final)
 	}
 	return ""
 }

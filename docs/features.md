@@ -421,6 +421,7 @@ A stack's name is its compose project name on the host. Docker names the stack's
 If a step fails, TainerHub undoes the ones before it and starts the stack under its old name again; the job's output says what happened. Renames are written to the audit log as `stack.rename`.
 
 - **Volumes not named after the stack** (external ones, or ones with a fixed `name:`) are used as they are. **Volumes on NFS, CIFS or a bind** are created again under the new name with the same settings, so their data stays where it is.
+- **A project you took over** names its volumes and networks in its file (`name: root_data`), so a rename keeps using them under those names and copies nothing. Compose notes in the output that such a volume "was created for project" the old name; that's harmless. So is an old `name:` at the top of the file: TainerHub always runs the stack under the name it shows.
 - **What stays with the stack:** automatic updates, rollback points (its images kept for rollback are retagged), its owner and its move history. Its page keeps the same address.
 - **What changes:** the containers' names, so anything outside the stack that reaches them by name needs changing, and their history charts start again. Services that build their image are built again under the new name.
 
@@ -480,6 +481,8 @@ To bring a project from **Started outside TainerHub** under TainerHub's control,
 - Files named by `env_file:` are copied into the stack's folder.
 
 Then click **Save & deploy**. When the file matches what runs, the containers keep running as they are.
+
+**Its name** is the project name Docker already uses, so its containers, networks and volumes (`<name>_data`) stay its own. Unless a project is given a name (`name:` in its file, or `-p`), compose names it after the folder its file is in: one started from `/root/compose.yml` is called `root`. To give it a better one, change **Name** before you deploy. TainerHub takes the project over under its own name, then [renames it](#renaming-a-stack) in the same job, with its data: its containers stop and start again under the new name. If the rename fails, the stack is taken over under its own name, and you can try again with **Rename…**.
 
 The file is compose's own tidied-up version, without comments. You can edit it, click **Read again**, or paste your own. If you paste your own, relative paths such as `./data` point into `/opt/tainerhub/stacks/<name>/`, so **move that data there first**.
 

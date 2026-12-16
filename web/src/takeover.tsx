@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, Ban, CircleCheck, FolderOpen, Info, LoaderCircle, RefreshCw } from 'lucide-react'
 import { api, errorText } from './api'
-import { Button, CopyButton, cx } from './ui'
+import { Button, CopyButton, cx, Input } from './ui'
+import { namedAfterFolder, stackNameProblem } from './rename'
 
 export interface TakeoverIssue {
   key: string
@@ -54,6 +55,48 @@ export function useTakeoverCheck(input: { hostId: string; name: string; compose:
 export function takeoverReady(rep: TakeoverReport | undefined, acked: string) {
   if (!rep || rep.blocked) return false
   return rep.ack === '' || rep.ack === acked
+}
+
+/**
+ * The name a project is taken over under: its own, or a new one it's renamed
+ * to in the same job. Its own is what Docker calls it, often just the folder
+ * it was started in.
+ */
+export function TakeoverName({ project, workingDir, value, onChange, taken }: { project: string; workingDir?: string; value: string; onChange: (name: string) => void; taken: boolean }) {
+  const name = value.trim()
+  const renaming = name !== project
+  const problem = renaming ? stackNameProblem(name, project) : ''
+  return (
+    <div className="space-y-2">
+      <Input
+        label="Name"
+        value={value}
+        onChange={(e) => onChange(e.target.value.toLowerCase())}
+        required
+        maxLength={63}
+        spellCheck={false}
+        autoCapitalize="off"
+        hint={
+          problem ||
+          (namedAfterFolder(project, workingDir)
+            ? `Docker calls it ${project} after the folder it was started in, ${workingDir}. Keep that, or type a better name.`
+            : `Docker calls it ${project}. Keep that, or type another name.`)
+        }
+      />
+      {taken && <p className="text-xs text-rose-300">This host already has a stack or project called {name}.</p>}
+      {renaming && !problem && !taken && (
+        <p className="text-xs leading-relaxed text-ink-100/60">
+          It's taken over as {project} first, so it keeps its data, then renamed to {name}: its containers stop and start again under the new name.
+        </p>
+      )}
+    </div>
+  )
+}
+
+/** Whether value can be used: the project's own name, or a valid one that's free. */
+export function takeoverNameReady(project: string, value: string, taken: boolean) {
+  const name = value.trim()
+  return name === project || (!taken && stackNameProblem(name, project) === '')
 }
 
 /**

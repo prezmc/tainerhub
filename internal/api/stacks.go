@@ -239,6 +239,7 @@ type stackInput struct {
 	Deploy    bool      `json:"deploy"`    // deploy right after saving
 	Adopt     bool      `json:"adopt"`     // take over a compose project already running on the host
 	Ack       string    `json:"ack"`       // confirms the takeover check's findings (first deploy of a taken-over project)
+	NewName   string    `json:"newName"`   // with adopt and deploy: rename the project to this once it's taken over
 	// Files are the stack's other files. Left out (null) on an update, the
 	// saved ones stay as they are.
 	Files *[]store.StackFile `json:"files"`
@@ -325,6 +326,17 @@ func (s *Server) createStack(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	newName := ""
+	if in.NewName != "" {
+		if !in.Adopt || !in.Deploy {
+			jsonErr(w, http.StatusBadRequest, "newName goes with adopt and deploy")
+			return
+		}
+		var ok bool
+		if newName, ok = s.takeoverName(w, r, store.Stack{HostID: h.ID, Name: in.Name, Compose: in.Compose, Env: in.Env}, in.NewName); !ok {
+			return
+		}
+	}
 	if in.Deploy && s.isTakeover(h.ID, in.Name, false) && !s.takeoverAllowed(w, r, h.ID, in.Name, in.Compose, in.Env, in.Ack) {
 		return
 	}
@@ -352,7 +364,7 @@ func (s *Server) createStack(w http.ResponseWriter, r *http.Request) {
 	s.record(r, &u, "stack.created", h.Name+"/"+st.Name, details)
 	res := map[string]any{"stack": st}
 	if in.Deploy {
-		if j, err := s.startStackJob(r, st, wire.StackDeploy, false, false); err != nil {
+		if j, err := s.launchStackJob(st, wire.StackDeploy, stackJobOpts{newName: newName}, s.requestActor(r)); err != nil {
 			res["deployError"] = err.Error()
 		} else {
 			res["jobId"] = j.ID
@@ -447,21 +459,28 @@ func (s *Server) stackAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The first deploy of a project taken over from outside TainerHub needs
-	// the takeover check confirmed (body {"ack": ...}).
+	// the takeover check confirmed (body {"ack": ...}), and may rename it.
+	var in struct{ Ack, NewName string }
+	if action == wire.StackDeploy && r.ContentLength != 0 {
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in)
+	}
+	newName := ""
 	if action == wire.StackDeploy && s.isTakeover(st.HostID, st.Name, st.DeployedAt != nil) {
-		var in struct{ Ack string }
-		if r.ContentLength != 0 {
-			_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in)
-		}
 		if roleRank[userFrom(r).Role] < roleRank["admin"] {
 			jsonErr(w, http.StatusForbidden, "this is the first deploy of a project taken over from outside TainerHub: an admin has to check and deploy it")
+			return
+		}
+		if newName, ok = s.takeoverName(w, r, st, in.NewName); !ok {
 			return
 		}
 		if !s.requireTakeoverAck(w, r, st.HostID, st.Name, st.Compose, st.Env, in.Ack) {
 			return
 		}
+	} else if in.NewName != "" {
+		jsonErr(w, http.StatusBadRequest, "only the first deploy of a project taken over from outside TainerHub takes a new name; rename the stack instead")
+		return
 	}
-	s.respondJob(w, r, st, action, pull, false)
+	s.respondJobOpts(w, r, st, action, stackJobOpts{pull: pull, newName: newName})
 }
 
 // deleteStack runs `compose down` on the host, removes the stack's files and
@@ -493,7 +512,11 @@ func (s *Server) deleteStack(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) respondJob(w http.ResponseWriter, r *http.Request, st store.Stack, action string, pull, volumes bool) {
-	j, err := s.startStackJob(r, st, action, pull, volumes)
+	s.respondJobOpts(w, r, st, action, stackJobOpts{pull: pull, volumes: volumes})
+}
+
+func (s *Server) respondJobOpts(w http.ResponseWriter, r *http.Request, st store.Stack, action string, opts stackJobOpts) {
+	j, err := s.launchStackJob(st, action, opts, s.requestActor(r))
 	var busy *busyError
 	switch {
 	case errors.As(err, &busy):
@@ -547,6 +570,8 @@ func (s *Server) startStackJobAs(st store.Stack, action string, pull, volumes bo
 // stackJobOpts are a stack job's options.
 type stackJobOpts struct {
 	pull, volumes bool
+	// newName renames the stack once its deploy went through (a takeover).
+	newName string
 	// rollback is the point a StackRollback goes back to.
 	rollback *store.RollbackPoint
 }
@@ -671,6 +696,9 @@ func (s *Server) launchStackJob(st store.Stack, action string, opts stackJobOpts
 		e := store.AuditEntry{Actor: actor.Audit, UserID: actor.UserID, Action: auditStackAction(j.Action), Target: a.Name + "/" + st.Name, IP: actor.IP, HostIDs: []string{st.HostID}}
 		e.Detail, _ = json.Marshal(detail)
 		s.writeAudit(ctx, e)
+		if final == "" && action == wire.StackDeploy && opts.newName != "" {
+			final = s.renameTakenOver(st, opts.newName, j, actor)
+		}
 		j.finish(final)
 	}()
 	return j, nil

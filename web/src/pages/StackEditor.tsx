@@ -18,7 +18,7 @@ import { summarizeStack } from '../checkupdates'
 import { RollbackButton, RolledBackBanner } from '../rollbackui'
 import { clearStackDraft, peekStackDraft } from '../stackdraft'
 import { PreflightPanel, usePreflight } from '../preflight'
-import { SourceNote, TakeoverPanel, takeoverReady, useTakeoverCheck, useTakeoverSource } from '../takeover'
+import { SourceNote, TakeoverName, takeoverNameReady, TakeoverPanel, takeoverReady, useTakeoverCheck, useTakeoverSource } from '../takeover'
 import { canEditStack, canRunStack } from '../ownership'
 import { StackShareHelper } from '../sharestack'
 import {
@@ -121,13 +121,18 @@ export function NewStackPage() {
   }, [source.data]) // eslint-disable-line react-hooks/exhaustive-deps
   const check = useTakeoverCheck({ hostId, name, compose, env }, takingOver)
   const [acked, setAcked] = useState('')
+  // name stays the project's own while taking over; newName is what to call it.
+  const [newName, setNewName] = useState(name)
+  const renaming = takingOver && newName.trim() !== name
+  const newNameTaken = renaming && !!stacks.data?.some((s) => s.hostId === hostId && s.name === newName.trim())
+  const nameReady = !takingOver || takeoverNameReady(name, newName, newNameTaken)
   const deployReady = !takingOver || takeoverReady(check.data, acked)
   // A new stack (not a takeover) is checked against the host before it's deployed.
   const preflight = usePreflight({ hostId, name, compose, env }, !adopting && !!host?.online && !problem && validName && !existing)
   const preflightBlocked = !adopting && preflight.settled && !!preflight.data?.blocked
 
   const save = useMutation({
-    mutationFn: (deploy: boolean) => api<StackSaveResult>('/api/stacks', { method: 'POST', body: { hostId, name, compose, env, files: clean(files), deploy, adopt: adopting, ack: acked } }),
+    mutationFn: (deploy: boolean) => api<StackSaveResult>('/api/stacks', { method: 'POST', body: { hostId, name, compose, env, files: clean(files), deploy, adopt: adopting, ack: acked, newName: deploy && renaming ? newName.trim() : undefined } }),
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ['stacks'] })
       if (res.deployError) toast('bad', `Saved, but the deploy didn't start: ${res.deployError}`)
@@ -198,16 +203,20 @@ export function NewStackPage() {
               <HostSelect value={hostId} onChange={setHostId} className="w-full rounded-[3px] bg-white/[0.05] px-3 py-2.5 text-sm text-white ring-1 ring-inset ring-white/10 outline-none focus:ring-lime-500/60" />
             </label>
             {problem && host?.online && <p className="rounded-[3px] bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-100 ring-1 ring-inset ring-amber-500/20">{problem}</p>}
-            <Input
-              label="Name"
-              value={name}
-              onChange={(e) => setName(e.target.value.toLowerCase())}
-              placeholder="my-app"
-              required
-              maxLength={63}
-              readOnly={adopting}
-              hint={name && !validName ? 'Use lowercase letters, digits, - and _, starting with a letter or digit.' : NAME_HINT}
-            />
+            {takingOver ? (
+              <TakeoverName project={name} workingDir={source.data?.working_dir ?? check.data?.workingDir} value={newName} onChange={setNewName} taken={newNameTaken} />
+            ) : (
+              <Input
+                label="Name"
+                value={name}
+                onChange={(e) => setName(e.target.value.toLowerCase())}
+                placeholder="my-app"
+                required
+                maxLength={63}
+                readOnly={adopting}
+                hint={name && !validName ? 'Use lowercase letters, digits, - and _, starting with a letter or digit.' : NAME_HINT}
+              />
+            )}
             {existing && !existing.managed && !adopting && (
               <p className="text-xs text-rose-300">
                 A compose project called {name} is already running on {existing.hostName}. Choose another name, or use Manage in TainerHub next to it on the Stacks page to take it over.
@@ -232,7 +241,7 @@ export function NewStackPage() {
                 name="action"
                 value="deploy"
                 loading={save.isPending && save.variables}
-                disabled={!validName || !!problem || !!existing?.managed || (!!existing && !adopting) || save.isPending || !deployReady || check.isFetching || preflightBlocked || !!filesProblem(files)}
+                disabled={!validName || !!problem || !!existing?.managed || (!!existing && !adopting) || save.isPending || !deployReady || !nameReady || check.isFetching || preflightBlocked || !!filesProblem(files)}
                 title={!deployReady ? 'Deal with the takeover check first' : preflightBlocked ? 'Fix what the check found first' : undefined}
               >
                 Save & deploy
@@ -242,7 +251,8 @@ export function NewStackPage() {
                 name="action"
                 value="save"
                 loading={save.isPending && !save.variables}
-                disabled={!validName || !hostId || !!existing?.managed || (!!existing && !adopting) || save.isPending || !!filesProblem(files)}
+                disabled={!validName || !hostId || !!existing?.managed || (!!existing && !adopting) || renaming || save.isPending || !!filesProblem(files)}
+                title={renaming ? `The new name is given when it's deployed. To only save it, keep the name ${name}.` : undefined}
               >
                 Save without deploying
               </Button>
@@ -386,8 +396,12 @@ function TakeoverDeploy({ d, s }: { d: StackDetail; s: StackSummary }) {
   const openJob = useOpenJob()
   const check = useTakeoverCheck({ hostId: s.hostId, name: s.name, compose: d.stack.compose, env: d.stack.env }, true)
   const [acked, setAcked] = useState('')
+  const [newName, setNewName] = useState(s.name)
+  const stacks = useStacks()
+  const renaming = newName.trim() !== s.name
+  const taken = renaming && !!stacks.data?.some((o) => o.hostId === s.hostId && o.name === newName.trim())
   const deploy = useMutation({
-    mutationFn: () => api<{ jobId: string }>(`/api/stacks/${s.id}/deploy`, { method: 'POST', body: { ack: acked } }),
+    mutationFn: () => api<{ jobId: string }>(`/api/stacks/${s.id}/deploy`, { method: 'POST', body: { ack: acked, newName: renaming ? newName.trim() : undefined } }),
     onSuccess: (res) => {
       openJob(res.jobId)
       qc.invalidateQueries({ queryKey: ['stacks'] })
@@ -406,9 +420,10 @@ function TakeoverDeploy({ d, s }: { d: StackDetail; s: StackSummary }) {
           It still runs as it was started outside TainerHub. Deploying recreates its containers from the saved compose file, run from TainerHub's folder.
         </p>
       </div>
+      <TakeoverName project={s.name} workingDir={check.data?.workingDir} value={newName} onChange={setNewName} taken={taken} />
       <TakeoverPanel check={check} acked={acked} setAcked={setAcked} name={s.name} />
       <div className="flex justify-end">
-        <Button variant="primary" icon={RefreshCw} loading={deploy.isPending} disabled={!takeoverReady(check.data, acked) || check.isFetching || !!s.job} onClick={() => deploy.mutate()}>
+        <Button variant="primary" icon={RefreshCw} loading={deploy.isPending} disabled={!takeoverReady(check.data, acked) || !takeoverNameReady(s.name, newName, taken) || check.isFetching || !!s.job} onClick={() => deploy.mutate()}>
           Deploy and take over
         </Button>
       </div>

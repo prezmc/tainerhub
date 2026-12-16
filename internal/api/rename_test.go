@@ -207,3 +207,13 @@ func lastAudit(t *testing.T, x *autoRig, action string) (e store.AuditEntry) {
 	t.Fatalf("no %s audit entry", action)
 	return e
 }
+
+func TestFixedVolumes(t *testing.T) {
+	got := fixedVolumes("volumes:\n  a:\n    name: root_a\n  b:\n  c: {driver: local}\n  d:\n    name: ${COMPOSE_PROJECT_NAME}_d\n")
+	if len(got) != 1 || !got["a"] {
+		t.Fatalf("fixed: %v", got)
+	}
+	if len(fixedVolumes(": not yaml")) != 0 {
+		t.Fatal("unreadable file")
+	}
+}
