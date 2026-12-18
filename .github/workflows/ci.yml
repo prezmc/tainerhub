@@ -122,7 +122,7 @@ jobs:
           image-ref: ${{ env.IMAGE }}:${{ steps.v.outputs.version }}
           severity: CRITICAL,HIGH
           ignore-unfixed: true
-          trivyignores: .trivyignore  # accepted CVEs, each with a reason and expiry
+          trivyignores: .trivyignore.yaml  # accepted CVEs, each with a reason, an expiry and the file it is in
           exit-code: "1"
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
