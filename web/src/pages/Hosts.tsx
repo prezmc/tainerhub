@@ -8,6 +8,7 @@ import { useMe } from './AppLayout'
 import { hubAdmin } from '../hostscope'
 import { useHostsQuery } from '../fleet'
 import { HostPortsButton } from './HostPorts'
+import { NetworkTopLink } from './NetworkTop'
 
 // Admins only: load the updates card when it's shown.
 const UpdatesCard = lazy(() => import('./Updates').then((m) => ({ default: m.UpdatesCard })))
@@ -227,7 +228,7 @@ export function HostsPage() {
 
 function HostCard({ h, trend, admin, onToken, onRemove, onRename }: { h: Host; trend?: TrendSeries; admin: boolean; onToken: () => void; onRemove: () => void; onRename: () => void }) {
   const [history, setHistory] = useState(false)
-  const addNetMount = useNetMount(h)
+    const addNetMount = useNetMount(h)
   const stopped = h.containers - h.running
   const pct = h.containers ? Math.round((h.running / h.containers) * 100) : 0
   return (
@@ -300,6 +301,7 @@ function HostCard({ h, trend, admin, onToken, onRemove, onRename }: { h: Host; t
               memTotal={h.hello.mem_total}
               onAddNetMount={offerNetMount(admin, h.online, h.load) ? addNetMount.run : undefined}
               addingNetMount={addNetMount.busy}
+              netExtra={<NetworkTopLink host={h} />}
             />
           )}
           <HostSparks h={h} trend={trend} onOpen={() => setHistory(true)} />
@@ -318,6 +320,11 @@ function HostCard({ h, trend, admin, onToken, onRemove, onRename }: { h: Host; t
       )}
       {!h.online && h.enrolledAt && trend && <HostSparks h={h} trend={trend} onOpen={() => setHistory(true)} />}
       <Modal open={history} onClose={() => setHistory(false)} title={`${h.name}: history`} wide>
+        {history && h.online && h.load?.netRx !== undefined && (
+          <div className="-mt-2 mb-2 flex justify-end text-xs">
+            <NetworkTopLink host={h} label="Network now: which containers?" />
+          </div>
+        )}
         {history && <TrendCharts hostId={h.id} />}
       </Modal>
     </Card>

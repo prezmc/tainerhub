@@ -2,6 +2,8 @@ import { memo, useMemo, useState } from 'react'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { ArrowDown, ArrowRightLeft, Boxes, X, ChevronDown, Download, SquareTerminal, ChevronsDownUp, ChevronsUpDown, Ellipsis, Info, Pause, Play, Plus, RotateCw, ScrollText, Search, Square, Trash2, WifiOff, Zap } from 'lucide-react'
 import { HostPortsButton } from './HostPorts'
+import { hasNet, netNote, noNetText } from '../containernet'
+import { rate } from '../trends'
 import { can, hostAddress, isStoppable, isUnhealthy, mem, publishedPort, type Container, type Host } from '../api'
 import { loadPref, savePref, sortFns, useContainerAction, useFleet, useOpenDetails, useOpenLogs, useOpenTerminal, type Action, type SortKey, useSteadySort } from '../fleet'
 import { Button, ErrorNote, IconButton, Menu, StatusDot, cx, toneOf } from '../ui'
@@ -26,7 +28,7 @@ type Section = { key: string; title: string; subtitle: string; items: Container[
 
 // One grid for the header and every row, so columns line up.
 // Table from 67rem of list width (its columns need ~1070px); cards below, as on a phone.
-const COLS = '@[67rem]:grid @[67rem]:grid-cols-[minmax(170px,1.5fr)_minmax(140px,1.3fr)_minmax(110px,1fr)_120px_64px_76px_76px_168px] @[67rem]:items-center @[67rem]:gap-4'
+const COLS = '@[67rem]:grid @[67rem]:grid-cols-[minmax(170px,1.5fr)_minmax(140px,1.3fr)_minmax(110px,1fr)_120px_64px_76px_76px_96px_168px] @[67rem]:items-center @[67rem]:gap-4'
 
 /** Folded sections, remembered per browser (keys like "host:<id>", "stack:<name>"). */
 function useCollapsed() {
@@ -64,7 +66,9 @@ export function ContainersPage() {
   const [view, setView] = useState<View>(views.includes(search.view as View) ? (search.view as View) : 'all')
   const onlyHost = hosts.find((h) => h.id === search.host)
   const [group, setGroup] = useState<Group>(() => loadPref('th.group', ['host', 'stack', 'state'] as const, 'host'))
-  const [sort, setSort] = useState<SortKey>(() => loadPref('th.csort', ['status', 'name', 'cpu', 'memory', 'storage'] as const, 'status'))
+  const [sort, setSort] = useState<SortKey>(() =>
+    search.sort && search.sort in sortFns ? (search.sort as SortKey) : loadPref('th.csort', ['status', 'name', 'cpu', 'memory', 'storage', 'network'] as const, 'status'),
+  )
   const [q, setQ] = useState('')
   // Rows hold their order between live updates; picking the sort again re-sorts.
   const [resorts, setResorts] = useState(0)
@@ -254,6 +258,7 @@ export function ContainersPage() {
           <SortHead k="cpu" label="CPU" right sort={sort} onPick={pickSort} title="Share of the host's CPU (all its cores), like the host's own figure. Hover a figure for the cores it keeps busy." />
           <SortHead k="memory" label="Memory" right sort={sort} onPick={pickSort} />
           <SortHead k="storage" label="Disk" right sort={sort} onPick={pickSort} title={DISK_TIP} />
+          <SortHead k="network" label="Network" right sort={sort} onPick={pickSort} title="Each container's own traffic in the latest sample, received (↓) and sent (↑). Sort to see which containers a host's traffic is." />
           <span className="flex justify-end">
             {sections.length > 1 && (
               <button
@@ -442,6 +447,7 @@ const Row = memo(function Row({ c, host, operator, admin, showHost, busy, run, v
       <div className="mono hidden text-right text-xs tabular-nums text-ink-100/80 @[67rem]:block" title={c.size ? storageDetail(c.size) : 'Not measured yet'}>
         {bytes(storageOf(c))}
       </div>
+      <NetCell c={c} via={via} noNet={host?.load?.noNet} />
       <div className="mt-1.5 flex items-center justify-end gap-0.5 @[67rem]:mt-0">
         <IconButton icon={ScrollText} label="Logs" onClick={() => openLogs(c)} />
         {operator && (
@@ -498,5 +504,29 @@ export function PortLink({ port, host }: { port: string; host?: Host }) {
     <a href={`http://${addr.includes(':') ? `[${addr}]` : addr}:${pub}`} target="_blank" rel="noreferrer" className="hover:text-lime-200 hover:underline" title={`Open http://${addr}:${pub}`}>
       {port}
     </a>
+  )
+}
+
+/** Its own traffic, ↓ over ↑; or why there's none of its own. */
+function NetCell({ c, via, noNet }: { c: Container; via?: string; noNet?: boolean }) {
+  const cls = 'mono hidden text-right text-[11px] leading-tight tabular-nums @[67rem]:block'
+  if (c.state !== 'running') return <div className={cx(cls, 'text-ink-100/80')}>–</div>
+  if (c.hostNetwork || !hasNet(c)) {
+    return (
+      <div className={cx(cls, 'text-ink-100/40')} title={netNote(c) ?? noNetText(noNet)}>
+        {c.hostNetwork ? 'host net' : '–'}
+      </div>
+    )
+  }
+  return (
+    <div className={cx(cls, c.networkOf ? 'text-ink-100/40' : 'text-ink-100/80')} title={c.networkOf ? netNote(c, via) : undefined}>
+      <div>
+        <span className="text-lime-300/80">↓</span> {rate(c.net_rx)}
+      </div>
+      <div>
+        <span className="text-cyan-300/80">↑</span> {rate(c.net_tx)}
+      </div>
+      {c.networkOf && <div className="truncate">via {via ?? 'shared'}</div>}
+    </div>
   )
 }

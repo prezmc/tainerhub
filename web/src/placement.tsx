@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Lightbulb } from 'lucide-react'
 import { api, bytes, stackProblem, type Host, type HostLoad, type Placement, type PlacementHost } from './api'
@@ -131,7 +131,7 @@ function PlacementNote({ chosen, suggested }: { chosen?: PlacementHost; suggeste
  * CPU, memory and disk bars for a host card, and its network throughput.
  * onAddNetMount offers adding the network mount when the agent lacks it.
  */
-export function LoadBars({ load, memTotal, onAddNetMount, addingNetMount }: { load: HostLoad; memTotal: number; onAddNetMount?: () => void; addingNetMount?: boolean }) {
+export function LoadBars({ load, memTotal, onAddNetMount, addingNetMount, netExtra }: { load: HostLoad; memTotal: number; onAddNetMount?: () => void; addingNetMount?: boolean; netExtra?: ReactNode }) {
   const memUsed = memTotal > 0 && load.memAvailable > 0 ? ((memTotal - load.memAvailable) / memTotal) * 100 : undefined
   const diskUsed = load.diskTotal && load.diskFree !== undefined ? ((load.diskTotal - load.diskFree) / load.diskTotal) * 100 : undefined
   const minutes = Math.max(1, Math.round((new Date(load.at).getTime() - new Date(load.since).getTime()) / 60000))
@@ -142,6 +142,7 @@ export function LoadBars({ load, memTotal, onAddNetMount, addingNetMount }: { lo
       <Bar label="Memory" value={memUsed} detail={memUsed === undefined ? '–' : `${pct(memUsed)} · ${bytes(load.memAvailable)} free`} />
       {diskUsed !== undefined && <Bar label="Disk" value={diskUsed} detail={`${pct(diskUsed)} · ${space(load.diskFree ?? 0)} free`} />}
       <NetRow load={load} onAdd={onAddNetMount} adding={addingNetMount} />
+      {netExtra && netState(load) === 'figures' && <div className="flex justify-end">{netExtra}</div>}
     </div>
   )
 }
