@@ -69,8 +69,9 @@ func TestUpdateBadgeClearsOnceTheContainerRunsTheNewImage(t *testing.T) {
 			t.Fatalf("round %d: updates %v; want only db-old", round, got)
 		}
 	}
-	if n := inspects.Load(); n != 2 {
-		t.Fatalf("%d image inspects over two lists; want 2 (cached per image)", n)
+	// "Has the digest" is cached; "lacks it" is asked again (see the next test).
+	if n := inspects.Load(); n != 3 {
+		t.Fatalf("%d image inspects over two lists; want 3 (db-new cached, db-old asked each time)", n)
 	}
 
 	// A later check that fails for the image keeps its answer and digest.
@@ -138,5 +139,57 @@ func TestCheckUpdatesComparesEachContainersImage(t *testing.T) {
 		if want := c.Name == "b-db-1"; c.UpdateAvailable != want {
 			t.Fatalf("%s: update %v, want %v", c.Name, c.UpdateAvailable, want)
 		}
+	}
+}
+
+// The registry republished postgres:17-alpine under a new index digest, but
+// this platform's image didn't change. Updating pulls it, Docker adds the
+// digest to the image already here (same ID) and nothing is recreated: the
+// badge must go without waiting for the next update check.
+func TestUpdateBadgeClearsWhenAPullAddsTheDigestToTheSameImage(t *testing.T) {
+	dir, err := os.MkdirTemp("", "ud")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "d.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pulled atomic.Bool
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /containers/json", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`[{"Id":"c1","Names":["/tainerhub-postgres"],"Image":"postgres:17-alpine","ImageID":"sha256:same","State":"running"}]`))
+	})
+	mux.HandleFunc("GET /images/{id}/json", func(w http.ResponseWriter, r *http.Request) {
+		if pulled.Load() {
+			w.Write([]byte(`{"RepoDigests":["postgres@sha256:old","postgres@sha256:new"]}`))
+			return
+		}
+		w.Write([]byte(`{"RepoDigests":["postgres@sha256:old"]}`))
+	})
+	srv := &http.Server{Handler: mux}
+	go srv.Serve(l)
+	t.Cleanup(func() { srv.Close() })
+
+	d := NewSocketDocker(sock)
+	d.updates.set(wire.ImageUpdates{
+		Images: map[string]bool{"postgres:17-alpine": true},
+		Remote: map[string]string{"postgres:17-alpine": "sha256:new"},
+	})
+	behind := func() bool {
+		cs, err := d.List(context.Background())
+		if err != nil || len(cs) != 1 {
+			t.Fatalf("list: %v %v", cs, err)
+		}
+		return cs[0].UpdateAvailable
+	}
+	if !behind() {
+		t.Fatal("before the pull: no update shown")
+	}
+	pulled.Store(true)
+	if behind() {
+		t.Fatal("after the pull added the digest to the same image: update still shown")
 	}
 }

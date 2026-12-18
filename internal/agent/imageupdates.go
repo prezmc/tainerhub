@@ -138,8 +138,9 @@ type updateCache struct {
 	mu      sync.Mutex
 	results map[string]bool   // image name -> some container or the tag is behind the registry
 	remote  map[string]string // image name -> the registry's digest
-	// runs remembers, per image ID and digest, whether that image is the
-	// registry's newer one (the answer never changes for an image ID).
+	// runs remembers the image IDs found to be the registry's image for a
+	// digest (key: image ID + digest). Only that answer is kept: a pull
+	// that finds the same image can add the digest to an image ID later.
 	runs map[string]bool
 }
 
@@ -198,11 +199,17 @@ func (d *SocketDocker) updateFor(ctx context.Context, ref, imageID string) bool 
 		if runs, err = d.imageHasDigest(ctx, imageID, digest); err != nil {
 			return newer // can't tell: keep the check's answer
 		}
-		d.updates.mu.Lock()
-		if d.updates.runs != nil {
-			d.updates.runs[key] = runs
+		// Only "it has the digest" is kept. "It lacks it" can change for the
+		// same image ID: when the registry republishes a tag under a new
+		// index digest but this platform's image is unchanged, pulling adds
+		// the digest to the image already here and nothing is recreated.
+		if runs {
+			d.updates.mu.Lock()
+			if d.updates.runs != nil {
+				d.updates.runs[key] = true
+			}
+			d.updates.mu.Unlock()
 		}
-		d.updates.mu.Unlock()
 	}
 	return !runs
 }
