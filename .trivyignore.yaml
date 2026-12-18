@@ -1,0 +1,55 @@
+# Accepted vulnerabilities. Every entry needs a statement (the reason) and an
+# expiry date (expired_at); after it, the scan fails again and the entry must
+# be re-checked or removed. Each entry is limited to the file it was found in
+# (paths), so the same CVE turning up anywhere else still fails the scan.
+#
+# All current entries are in the docker compose v5.8.1 binary that the agent
+# image copies from docker/compose-bin (the newest release). It reads the
+# project's YAML and talks to the local Docker socket; image pulls are done by
+# the Docker engine, not by compose. Remove them once a docker/compose-bin
+# release ships Go >= 1.27.5 and golang.org/x/net >= 0.64.0.
+
+vulnerabilities:
+  # golang.org/x/net/html denial of service (fixed in x/net 0.62.0). Compose
+  # does not parse untrusted HTML.
+  - id: CVE-2026-78661
+    paths:
+      - usr/local/bin/docker-compose
+    expired_at: 2026-12-31
+    statement: Only in bundled docker compose; it does not parse untrusted HTML.
+
+  # Go standard library and x/net (fixed in Go 1.27.5, x/net 0.64.0): Unicode
+  # hostname conversion, oversized responses from a backend, crafted
+  # Content-Type / Content-Disposition headers, legacy error reporting, and an
+  # HTTPS proxy observing traffic. Compose only connects to the local Docker
+  # socket, through no proxy, and parses no untrusted MIME headers.
+  - id: CVE-2026-97044
+    paths:
+      - usr/local/bin/docker-compose
+    expired_at: 2027-01-15
+    statement: Only in bundled docker compose v5.8.1 (newest release); talks to the local Docker socket only.
+  - id: CVE-2026-97047
+    paths:
+      - usr/local/bin/docker-compose
+    expired_at: 2027-01-15
+    statement: Only in bundled docker compose v5.8.1 (newest release); talks to the local Docker socket only.
+  - id: CVE-2026-97048
+    paths:
+      - usr/local/bin/docker-compose
+    expired_at: 2027-01-15
+    statement: Only in bundled docker compose v5.8.1 (newest release); talks to the local Docker socket only.
+  - id: CVE-2026-97049
+    paths:
+      - usr/local/bin/docker-compose
+    expired_at: 2027-01-15
+    statement: Only in bundled docker compose v5.8.1 (newest release); talks to the local Docker socket only.
+  - id: CVE-2026-97050
+    paths:
+      - usr/local/bin/docker-compose
+    expired_at: 2027-01-15
+    statement: Only in bundled docker compose v5.8.1 (newest release); talks to the local Docker socket only.
+  - id: CVE-2026-97053
+    paths:
+      - usr/local/bin/docker-compose
+    expired_at: 2027-01-15
+    statement: Only in bundled docker compose v5.8.1 (newest release); talks to the local Docker socket only.

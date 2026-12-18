@@ -288,7 +288,7 @@ Be clear-eyed about this:
 - Images are built from source by GitHub Actions on every push to `main`, after the tests pass. CI jobs get read-only access by default, and every GitHub Action is pinned by commit.
 - Base images in the Dockerfiles are pinned by digest. The hub and agent run on distroless images; the hub's runs as a non-root user.
 - CI runs `govulncheck` on the Go code and `npm audit` on the web UI.
-- Each build is pushed under an immutable version tag (`0.1.0-<commit>`) and scanned with Trivy, failing on fixable high or critical CVEs. Accepted exceptions are listed in `.trivyignore`, each with a reason and an expiry date. Only after the scan passes does `:latest` move to the new build.
+- Each build is pushed under an immutable version tag (`0.1.0-<commit>`) and scanned with Trivy, failing on fixable high or critical CVEs. Accepted exceptions are listed in `.trivyignore.yaml`, each with a reason, an expiry date and the file it was found in. Only after the scan passes does `:latest` move to the new build.
 - Images carry an SBOM and build provenance attestations.
 - Each scanned build is signed with [cosign](https://docs.sigstore.dev/) keyless signing: the signature's certificate names TainerHub's CI workflow on `main`, and is recorded in the public Rekor log. To check an image before you pull or update it yourself:
 
