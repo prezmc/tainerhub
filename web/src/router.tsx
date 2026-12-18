@@ -52,9 +52,11 @@ const containersRoute = createRoute({
   path: '/containers',
   component: ContainersPage,
   // ?host=<id> shows one host; ?view=running|stopped|issues|updates picks the filter
-  validateSearch: (s: Record<string, unknown>): { host?: string; view?: string } => ({
+  validateSearch: (s: Record<string, unknown>): { host?: string; view?: string; sort?: string } => ({
     host: typeof s.host === 'string' ? s.host : undefined,
     view: typeof s.view === 'string' ? s.view : undefined,
+    // ?sort=network etc. picks the sort for this visit (the saved one otherwise)
+    sort: typeof s.sort === 'string' ? s.sort : undefined,
   }),
 })
 const resourcesRoute = createRoute({ getParentRoute: () => appRoute, path: '/resources', component: ResourcesPage })

@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { hasNet } from './containernet'
 import { AlertTriangle } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, can, errorText, pullErrorText, type Activity, type Container, type DetailResponse, type Host, type Me, type VolumeRes } from './api'
@@ -398,6 +399,14 @@ export const sortFns = {
   name: (a: Container, b: Container) => a.name.localeCompare(b.name),
   status: (a: Container, b: Container) => rank(a) - rank(b) || a.name.localeCompare(b.name),
   storage: byStorage,
+  // Its own throughput, in and out; ones sharing another's network (same totals) and unmeasured last.
+  network: (a: Container, b: Container) => netRank(b) - netRank(a) || a.name.localeCompare(b.name),
+}
+
+function netRank(c: Container) {
+  if (!hasNet(c)) return -2
+  if (c.networkOf) return -1
+  return (c.net_rx ?? 0) + (c.net_tx ?? 0)
 }
 export type SortKey = keyof typeof sortFns
 
