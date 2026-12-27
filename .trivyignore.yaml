@@ -15,7 +15,7 @@ vulnerabilities:
   - id: CVE-2026-78661
     paths:
       - usr/local/bin/docker-compose
-    expired_at: 2026-12-31
+    expired_at: 2027-01-15
     statement: Only in bundled docker compose; it does not parse untrusted HTML.
 
   # Go standard library and x/net (fixed in Go 1.27.5, x/net 0.64.0): Unicode
