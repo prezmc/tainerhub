@@ -580,7 +580,7 @@ func (d *SocketDocker) mountCheck(ctx context.Context, image string, sec agentSe
 		return err
 	}
 	resp.Body.Close()
-	defer func() { _ = d.remove(context.WithoutCancel(ctx), "/containers/"+name+"?force=1") }()
+	defer func() { _ = d.remove(context.WithoutCancel(ctx), "/containers/"+name+"?force=1&v=1") }()
 	resp, err = d.do(ctx, http.MethodPost, "/containers/"+name+"/start", nil)
 	if err != nil {
 		return err
@@ -752,7 +752,7 @@ func (d *SocketDocker) selfUpdate(ctx context.Context, mount string, auths []wir
 	resp.Body.Close()
 	if len(auths) > 0 {
 		if err := d.putArchive(ctx, created.ID, "/", authArchive(auths)); err != nil {
-			_ = d.remove(context.WithoutCancel(ctx), "/containers/"+url.PathEscape(created.ID)+"?force=1")
+			_ = d.remove(context.WithoutCancel(ctx), "/containers/"+url.PathEscape(created.ID)+"?force=1&v=1")
 			return res, fmt.Errorf("give the updater its registry logins: %w", err)
 		}
 	}

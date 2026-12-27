@@ -150,8 +150,13 @@ func (d *SocketDocker) CreateHelper(ctx context.Context, image string, m HelperM
 	return out.Id, nil
 }
 
+// RemoveContainer removes a helper container, with the anonymous volume
+// Docker made for it (v=1): the agent's image declares VOLUME /data, so
+// every helper gets one, and without v=1 each would be left behind. Volumes
+// a helper mounts by name stay, whatever their name looks like: Docker only
+// deletes those it made for the container itself.
 func (d *SocketDocker) RemoveContainer(ctx context.Context, id string) error {
-	return d.remove(ctx, "/containers/"+url.PathEscape(id)+"?force=1")
+	return d.remove(ctx, "/containers/"+url.PathEscape(id)+"?force=1&v=1")
 }
 
 func (d *SocketDocker) ArchiveGet(ctx context.Context, id, path string) (io.ReadCloser, error) {

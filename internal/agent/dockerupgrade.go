@@ -164,7 +164,7 @@ func (d *SocketDocker) runOnHost(ctx context.Context, script string) (string, er
 	defer func() {
 		cctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		_ = d.remove(cctx, "/containers/"+url.PathEscape(created.ID)+"?force=1")
+		_ = d.remove(cctx, "/containers/"+url.PathEscape(created.ID)+"?force=1&v=1")
 	}()
 	if err := d.post(ctx, "/containers/"+url.PathEscape(created.ID)+"/start", nil); err != nil {
 		return "", fmt.Errorf("start the host helper: %w", err)
