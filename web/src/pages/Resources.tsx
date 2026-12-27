@@ -11,6 +11,7 @@ import { displayTag, isRollbackTag } from '../rollback'
 import { ownResource } from '../own'
 import { NewShareModal, ShareBadge } from '../sharesui'
 import { shareText } from '../shares'
+import { pruneText, pruneTotal, unusedVolumes, type HostPrune } from '../prune'
 
 type Tab = 'images' | 'volumes' | 'networks'
 type Row<T> = T & { host: Host }
@@ -89,7 +90,7 @@ export function ResourcesPage() {
               New network share
             </Button>
           )}
-          <PruneMenu tab={tab} hosts={online} />
+          <PruneMenu tab={tab} hosts={online} offline={hosts.filter((h) => !h.online)} />
         </div>
       </div>
 
@@ -505,12 +506,13 @@ const PRUNE_OPTIONS: Record<Tab, { light: { label: string; description: string }
   },
 }
 
-function PruneMenu({ tab, hosts }: { tab: Tab; hosts: Host[] }) {
+function PruneMenu({ tab, hosts, offline }: { tab: Tab; hosts: Host[]; offline: Host[] }) {
   const me = useMe()
   const qc = useQueryClient()
   const confirm = useConfirm()
   const m = useResourceMutation()
   const toast = useToast()
+  const [busyAll, setBusyAll] = useState(false)
   const allowed = tab === 'volumes' ? can(me.user, 'admin') : can(me.user, 'operator')
   if (!allowed || hosts.length === 0) return null
   const copy = {
@@ -551,14 +553,7 @@ function PruneMenu({ tab, hosts }: { tab: Tab; hosts: Host[] }) {
     m.mutate({
       path: `/api/hosts/${h.id}/${tab}/prune${all ? '?all=1' : ''}`,
       method: 'POST',
-      done: (r) => {
-        const p = r as PruneResult
-        const shares = (p.kept ?? []).filter((k) => k.reason.startsWith('network share'))
-        const other = (p.kept ?? []).filter((k) => !k.reason.startsWith('network share'))
-        const keptShares = shares.length ? `. Kept ${shares.length} network ${shares.length === 1 ? 'share' : 'shares'}` : ''
-        const kept = other.length ? `. Kept ${other.length}: ${other[0].name} (${other[0].reason})${other.length > 1 ? ` and ${other.length - 1} more` : ''}` : ''
-        return `${h.name}: removed ${p.deleted} ${tab}${p.reclaimed ? `, freed ${size(p.reclaimed)}` : ''}${keptShares}${kept}`
-      },
+      done: (r) => `${h.name}: ${pruneText(r as PruneResult, tab)}`,
     })
   }
   // The build cache: layers docker build keeps to speed up the next build.
@@ -592,24 +587,170 @@ function PruneMenu({ tab, hosts }: { tab: Tab; hosts: Host[] }) {
       done: (r) => `${h.name}: freed ${size((r as PruneResult).reclaimed)} of build cache`,
     })
   }
+
+  // ---- all hosts at once ----
+
+  /** Asks every host at the same time; one that fails doesn't stop the others. */
+  const askAll = <T,>(path: (h: Host) => string, method?: 'POST') =>
+    Promise.all(
+      hosts.map(async (h) => {
+        try {
+          return { h, data: await api<T>(path(h), method && { method }) }
+        } catch (e) {
+          return { h, error: errorText(e) }
+        }
+      }),
+    )
+  /** Prunes on these hosts at the same time, then shows how it went on each. */
+  const runAll = async (on: Host[], path: (h: Host) => string, what: string) => {
+    setBusyAll(true)
+    const rs: HostPrune[] = await Promise.all(
+      on.map(async (h) => {
+        try {
+          return { host: h.name, result: await api<PruneResult>(path(h), { method: 'POST' }) }
+        } catch (e) {
+          return { host: h.name, error: errorText(e) }
+        }
+      }),
+    )
+    setBusyAll(false)
+    qc.invalidateQueries({ queryKey: ['res'] })
+    await confirm({
+      title: 'Prune finished',
+      body: (
+        <>
+          {pruneTotal(rs, what)}.
+          <PerHost
+            rows={rs.map((r) => ({
+              name: r.host,
+              text: r.result ? (what === 'build cache' ? `freed ${size(r.result.reclaimed)}` : pruneText(r.result, what)) : `failed: ${r.error}`,
+              bad: !r.result,
+            }))}
+          />
+        </>
+      ),
+      confirm: null,
+    })
+  }
+  const offlineNote = offline.length > 0 && <span className="mt-2 block">Offline, so left out: {offline.map((h) => h.name).join(', ')}.</span>
+
+  const goAll = async (all: boolean) => {
+    let on = hosts
+    let preview: ReactNode = <PerHost rows={hosts.map((h) => ({ name: h.name }))} />
+    let own: string[] = []
+    let named = 0
+    if (tab === 'volumes' && all) {
+      // Deletes data on every host, so say exactly what, read just now. A
+      // host that can't say what it would delete is left out.
+      setBusyAll(true)
+      const lists = await askAll<VolumeRes[]>((h) => `/api/hosts/${h.id}/volumes`)
+      setBusyAll(false)
+      const plans = lists.map((l) => ({ ...l, u: l.data && unusedVolumes(l.data, l.h.hello?.own_project) }))
+      on = plans.filter((p) => p.u && p.u.named.length + p.u.anonymous > 0).map((p) => p.h)
+      own = plans.flatMap((p) => p.u?.own.map((n) => `${n} (${p.h.name})`) ?? [])
+      named = plans.reduce((n, p) => n + (p.u?.named.length ?? 0), 0)
+      preview = (
+        <PerHost
+          rows={plans.map(({ h, u, error }) => ({
+            name: h.name,
+            bad: !u,
+            text: !u ? `left out, couldn't read its volumes: ${error}` : u.named.length + u.anonymous === 0 ? 'nothing unused' : u.anonymous ? `${u.anonymous} anonymous${u.named.length ? ', and:' : ''}` : undefined,
+            names: u?.named,
+          }))}
+        />
+      )
+      if (on.length === 0) {
+        await confirm({ title: 'No unused volumes to prune', body: <>{preview}{offlineNote}</>, confirm: null })
+        return
+      }
+    }
+    const ok = await confirm({
+      title: `Prune ${tab} on ${on.length === hosts.length ? 'all hosts' : `${on.length} ${on.length === 1 ? 'host' : 'hosts'}`}?`,
+      body: (
+        <>
+          On each host, removes {all ? copy.all : copy.light}.{tab === 'volumes' && <b> Data in those volumes is deleted permanently.</b>}
+          {preview}
+          {offlineNote}
+          {own.length > 0 && (
+            <OwnNote>
+              That includes TainerHub's own {own.length === 1 ? 'volume' : 'volumes'} <span className="mono">{own.join(', ')}</span>, which no container uses right now. {OWN_VOLUME_TEXT}
+            </OwnNote>
+          )}
+        </>
+      ),
+      confirm: `Prune ${on.length} ${on.length === 1 ? 'host' : 'hosts'}`,
+      danger: true,
+      ack: own.length
+        ? 'I understand TainerHub may not come back without a backup.'
+        : named
+          ? `I understand the data in ${named === 1 ? 'this named volume' : `these ${named} named volumes`} is deleted for good.`
+          : undefined,
+    })
+    if (ok) await runAll(on, (h) => `/api/hosts/${h.id}/${tab}/prune${all ? '?all=1' : ''}`, tab)
+  }
+
+  const goBuildCacheAll = async () => {
+    setBusyAll(true)
+    const caches = await askAll<BuildCacheRes>((h) => `/api/hosts/${h.id}/build-cache`)
+    setBusyAll(false)
+    const on = caches.filter((c) => c.data?.reclaimable).map((c) => c.h)
+    const preview = (
+      <PerHost rows={caches.map((c) => ({ name: c.h.name, bad: !c.data, text: c.data ? (c.data.reclaimable ? `about ${size(c.data.reclaimable)}` : 'nothing unused') : `left out, couldn't read it: ${c.error}` }))} />
+    )
+    if (on.length === 0) {
+      await confirm({ title: 'No unused build cache', body: <>{preview}{offlineNote}</>, confirm: null })
+      return
+    }
+    const ok = await confirm({
+      title: `Prune the build cache on ${on.length} ${on.length === 1 ? 'host' : 'hosts'}?`,
+      body: (
+        <>
+          Frees about <b>{size(caches.reduce((n, c) => n + (c.data?.reclaimable ?? 0), 0))}</b> in all: the layers <span className="mono">docker build</span> keeps to make the next build faster. Images and volumes stay.
+          {preview}
+          {offlineNote}
+        </>
+      ),
+      confirm: `Prune ${on.length} ${on.length === 1 ? 'host' : 'hosts'}`,
+      danger: true,
+    })
+    if (ok) await runAll(on, (h) => `/api/hosts/${h.id}/build-cache/prune`, 'build cache')
+  }
+
+  const options = (group: string, prune: (all: boolean) => void, buildCache: () => void) => {
+    const o = PRUNE_OPTIONS[tab]
+    return [
+      { group, label: o.light.label, description: o.light.description, icon: Eraser, onClick: () => prune(false) },
+      ...(o.all ? [{ group, label: o.all.label, description: o.all.description, icon: Trash2, danger: true, onClick: () => prune(true) }] : []),
+      ...(tab === 'images' ? [{ group, label: 'Build cache', description: 'Layers docker build keeps to speed up the next build. Images stay. Shows how much it frees first.', icon: Eraser, onClick: buildCache }] : []),
+    ]
+  }
   return (
     <Menu
       trigger={(toggle, menu) => (
-        <Button {...menu} icon={Eraser} onClick={toggle} loading={m.isPending}>
+        <Button {...menu} icon={Eraser} onClick={toggle} loading={m.isPending || busyAll}>
           Prune
         </Button>
       )}
-      items={hosts.flatMap((h) => {
-        const o = PRUNE_OPTIONS[tab]
-        return [
-          { group: `On ${h.name}`, label: o.light.label, description: o.light.description, icon: Eraser, onClick: () => go(h, false) },
-          ...(o.all ? [{ group: `On ${h.name}`, label: o.all.label, description: o.all.description, icon: Trash2, danger: true, onClick: () => go(h, true) }] : []),
-          ...(tab === 'images'
-            ? [{ group: `On ${h.name}`, label: 'Build cache', description: 'Layers docker build keeps to speed up the next build. Images stay. Shows how much it frees first.', icon: Eraser, onClick: () => goBuildCache(h) }]
-            : []),
-        ]
-      })}
+      items={[
+        ...(hosts.length > 1 ? options(`On all hosts (${hosts.length})`, goAll, goBuildCacheAll) : []),
+        ...hosts.flatMap((h) => options(`On ${h.name}`, (all) => go(h, all), () => goBuildCache(h))),
+      ]}
     />
+  )
+}
+
+/** A line per host in a prune dialog, with the volumes it's about. */
+function PerHost({ rows }: { rows: { name: string; text?: string; bad?: boolean; names?: string[] }[] }) {
+  return (
+    <ul className="mt-3 max-h-64 divide-y divide-line overflow-y-auto rounded-[3px] ring-1 ring-line">
+      {rows.map((r) => (
+        <li key={r.name} className="px-3 py-2">
+          <span className="font-semibold text-white">{r.name}</span>
+          {r.text && <span className={cx('ml-2 text-xs', r.bad ? 'text-rose-200' : 'text-ink-100/60')}>{r.text}</span>}
+          {!!r.names?.length && <span className="mono mt-1 block break-all text-xs text-rose-200">{r.names.join(', ')}</span>}
+        </li>
+      ))}
+    </ul>
   )
 }
 
