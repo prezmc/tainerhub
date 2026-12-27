@@ -5,7 +5,7 @@ import { ownResource } from './own.ts'
 
 type Kept = { name: string; reason: string }
 type Result = { deleted: number; reclaimed: number; kept?: Kept[] }
-type Volume = { name: string; project?: string; usedBy: string[]; share?: unknown }
+type Volume = { name: string; created: string; project?: string; usedBy: string[]; share?: unknown }
 
 /** Docker names a volume nobody named with 64 hex digits. */
 export const isAnonymousVolume = (name: string) => /^[0-9a-f]{64}$/.test(name)
@@ -15,6 +15,8 @@ export function unusedVolumes(vols: Volume[], ownProject?: string) {
   const unused = vols.filter((v) => v.usedBy.length === 0)
   const goes = unused.filter((v) => !v.share)
   return {
+    /** Exactly these are asked for: one that comes unused later isn't. */
+    remove: goes.map((v) => ({ name: v.name, created: v.created })),
     /** Named volumes it deletes, data and all. */
     named: goes.filter((v) => !isAnonymousVolume(v.name)).map((v) => v.name),
     /** How many unnamed ones it deletes. */
@@ -24,6 +26,16 @@ export function unusedVolumes(vols: Volume[], ownProject?: string) {
     /** Network shares: never pruned. */
     shares: unused.filter((v) => v.share).map((v) => v.name),
   }
+}
+
+/** A host's line in the dialog, before the named volumes: "2 anonymous; keeps network share nas". */
+export function volumesText(u: ReturnType<typeof unusedVolumes>): string {
+  return [
+    u.remove.length === 0 ? 'nothing unused' : u.anonymous ? `${u.anonymous} anonymous` : '',
+    u.shares.length ? `keeps network ${u.shares.length === 1 ? 'share' : 'shares'} ${u.shares.join(', ')}` : '',
+  ]
+    .filter(Boolean)
+    .join('; ')
 }
 
 /** "1 volume", "3 volumes" (what is the plural). */

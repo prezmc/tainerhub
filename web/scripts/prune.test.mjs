@@ -5,9 +5,12 @@ import { isAnonymousVolume, pruneText, pruneTotal, unusedVolumes } from '../src/
 const hex = 'a1'.repeat(32)
 
 test('which unused volumes a full prune deletes', () => {
-  const v = (name, o = {}) => ({ name, usedBy: [], ...o })
+  const v = (name, o = {}) => ({ name, created: 't1', usedBy: [], ...o })
   const u = unusedVolumes([v('app_data'), v(hex), v('in_use', { usedBy: ['web'] }), v('nas', { share: { type: 'nfs' } }), v('tainerhub_db', { project: 'tainerhub' })], 'tainerhub')
-  assert.deepEqual(u, { named: ['app_data', 'tainerhub_db'], anonymous: 1, own: ['tainerhub_db'], shares: ['nas'] })
+  const { remove, ...rest } = u
+  // Never the volume in use or the network share.
+  assert.deepEqual(remove, ['app_data', hex, 'tainerhub_db'].map((name) => ({ name, created: 't1' })))
+  assert.deepEqual(rest, { named: ['app_data', 'tainerhub_db'], anonymous: 1, own: ['tainerhub_db'], shares: ['nas'] })
 })
 
 test('anonymous volume names', () => {

@@ -599,7 +599,9 @@ The **Prune** menu cleans up one host, or all of them at once. Options are group
 | Volumes | **All unused volumes** | Every volume no container uses, named ones too. Their data is deleted. | Admins |
 | Networks | **Unused networks** | Networks no container is attached to. | Operators |
 
-**On all hosts** prunes every online host at the same time and then lists how it went on each: one that fails doesn't stop the others. The dialog names any offline hosts, which are left out. For **All unused volumes**, TainerHub first reads each host's volumes and lists the named ones it would delete, and asks you to tick that their data is deleted for good; a host whose volumes it can't read is left out. **Build cache** shows how much it frees on each host. Each host's prune is its own entry in the audit log.
+**On all hosts** prunes every online host at the same time and then lists how it went on each: one that fails doesn't stop the others. The dialog names any offline hosts, which are left out. **Build cache** shows how much it frees on each host. Each host's prune is its own entry in the audit log.
+
+**All unused volumes**, on one host or all of them, deletes only what its dialog listed. TainerHub reads each host's volumes, lists the named ones by name and counts the anonymous ones, and asks you to tick that the named ones' data is deleted for good. A host whose volumes it can't read is left out. When you confirm, it looks at each listed volume again and keeps one that is in use by now or was created again since, and says why. A volume that became unused after the dialog opened isn't touched. Volumes of stopped containers count as in use. The audit log names every volume deleted.
 
 [Network share volumes](#network-shares-smb-and-nfs) are never pruned: they take no space on the host. Delete one from its row when you no longer need it.
 

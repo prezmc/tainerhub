@@ -11,7 +11,7 @@ import { displayTag, isRollbackTag } from '../rollback'
 import { ownResource } from '../own'
 import { NewShareModal, ShareBadge } from '../sharesui'
 import { shareText } from '../shares'
-import { pruneText, pruneTotal, unusedVolumes, type HostPrune } from '../prune'
+import { pruneText, pruneTotal, unusedVolumes, volumesText, type HostPrune } from '../prune'
 
 type Tab = 'images' | 'volumes' | 'networks'
 type Row<T> = T & { host: Host }
@@ -521,33 +521,16 @@ function PruneMenu({ tab, hosts, offline }: { tab: Tab; hosts: Host[]; offline: 
     networks: { light: 'unused networks', all: 'unused networks' },
   }[tab]
   const go = async (h: Host, all: boolean) => {
-    // Named volumes TainerHub itself uses that nothing runs with right now
-    // (say, while the hub is being recreated): a full prune would delete them.
-    const unusedVols = tab === 'volumes' && all ? (qc.getQueryData<VolumeRes[]>(['res', 'volumes', h.id]) ?? []).filter((v) => v.usedBy.length === 0) : []
-    const ownUnused = unusedVols.filter((v) => !v.share && ownResource(v, h.hello?.own_project)).map((v) => v.name)
-    // Network share volumes are never pruned (the agent skips them): they
-    // only hold the share's address and login.
-    const sharesKept = unusedVols.filter((v) => v.share).map((v) => v.name)
+    if (tab === 'volumes' && all) return goAll(true, [h]) // lists what it deletes first
     const ok = await confirm({
       title: `Prune ${tab} on ${h.name}?`,
       body: (
         <>
           Removes {all ? copy.all : copy.light}.{tab === 'volumes' && <b> Data in those volumes is deleted permanently.</b>}
-          {sharesKept.length > 0 && (
-            <span className="mt-2 block">
-              Unused network share {sharesKept.length === 1 ? 'volume' : 'volumes'} <span className="mono">{sharesKept.join(', ')}</span> {sharesKept.length === 1 ? 'stays' : 'stay'}: delete {sharesKept.length === 1 ? 'it' : 'them'} on {sharesKept.length === 1 ? 'its' : 'their'} own if you no longer need {sharesKept.length === 1 ? 'it' : 'them'}.
-            </span>
-          )}
-          {ownUnused.length > 0 && (
-            <OwnNote>
-              That includes TainerHub's own {ownUnused.length === 1 ? 'volume' : 'volumes'} <span className="mono">{ownUnused.join(', ')}</span>, which no container uses right now. {OWN_VOLUME_TEXT}
-            </OwnNote>
-          )}
         </>
       ),
       confirm: 'Prune',
       danger: true,
-      ack: ownUnused.length ? 'I understand TainerHub may not come back without a backup.' : undefined,
     })
     if (!ok) return
     m.mutate({
@@ -591,23 +574,23 @@ function PruneMenu({ tab, hosts, offline }: { tab: Tab; hosts: Host[]; offline: 
   // ---- all hosts at once ----
 
   /** Asks every host at the same time; one that fails doesn't stop the others. */
-  const askAll = <T,>(path: (h: Host) => string, method?: 'POST') =>
+  const askAll = <T,>(of: Host[], path: (h: Host) => string) =>
     Promise.all(
-      hosts.map(async (h) => {
+      of.map(async (h) => {
         try {
-          return { h, data: await api<T>(path(h), method && { method }) }
+          return { h, data: await api<T>(path(h)) }
         } catch (e) {
           return { h, error: errorText(e) }
         }
       }),
     )
   /** Prunes on these hosts at the same time, then shows how it went on each. */
-  const runAll = async (on: Host[], path: (h: Host) => string, what: string) => {
+  const runAll = async (on: Host[], path: (h: Host) => string, what: string, body?: (h: Host) => unknown) => {
     setBusyAll(true)
     const rs: HostPrune[] = await Promise.all(
       on.map(async (h) => {
         try {
-          return { host: h.name, result: await api<PruneResult>(path(h), { method: 'POST' }) }
+          return { host: h.name, result: await api<PruneResult>(path(h), { method: 'POST', body: body?.(h) }) }
         } catch (e) {
           return { host: h.name, error: errorText(e) }
         }
@@ -634,19 +617,22 @@ function PruneMenu({ tab, hosts, offline }: { tab: Tab; hosts: Host[]; offline: 
   }
   const offlineNote = offline.length > 0 && <span className="mt-2 block">Offline, so left out: {offline.map((h) => h.name).join(', ')}.</span>
 
-  const goAll = async (all: boolean) => {
-    let on = hosts
-    let preview: ReactNode = <PerHost rows={hosts.map((h) => ({ name: h.name }))} />
+  const goAll = async (all: boolean, of = hosts) => {
+    let on = of
+    // The volumes the dialog lists, and so the only ones deleted.
+    const shown = new Map<string, { name: string; created: string }[]>()
+    let preview: ReactNode = <PerHost rows={of.map((h) => ({ name: h.name }))} />
     let own: string[] = []
     let named = 0
     if (tab === 'volumes' && all) {
       // Deletes data on every host, so say exactly what, read just now. A
       // host that can't say what it would delete is left out.
       setBusyAll(true)
-      const lists = await askAll<VolumeRes[]>((h) => `/api/hosts/${h.id}/volumes`)
+      const lists = await askAll<VolumeRes[]>(of, (h) => `/api/hosts/${h.id}/volumes`)
       setBusyAll(false)
       const plans = lists.map((l) => ({ ...l, u: l.data && unusedVolumes(l.data, l.h.hello?.own_project) }))
-      on = plans.filter((p) => p.u && p.u.named.length + p.u.anonymous > 0).map((p) => p.h)
+      for (const p of plans) if (p.u?.remove.length) shown.set(p.h.id, p.u.remove)
+      on = of.filter((h) => shown.has(h.id))
       own = plans.flatMap((p) => p.u?.own.map((n) => `${n} (${p.h.name})`) ?? [])
       named = plans.reduce((n, p) => n + (p.u?.named.length ?? 0), 0)
       preview = (
@@ -654,23 +640,23 @@ function PruneMenu({ tab, hosts, offline }: { tab: Tab; hosts: Host[]; offline: 
           rows={plans.map(({ h, u, error }) => ({
             name: h.name,
             bad: !u,
-            text: !u ? `left out, couldn't read its volumes: ${error}` : u.named.length + u.anonymous === 0 ? 'nothing unused' : u.anonymous ? `${u.anonymous} anonymous${u.named.length ? ', and:' : ''}` : undefined,
+            text: !u ? `left out, couldn't read its volumes: ${error}` : volumesText(u),
             names: u?.named,
           }))}
         />
       )
       if (on.length === 0) {
-        await confirm({ title: 'No unused volumes to prune', body: <>{preview}{offlineNote}</>, confirm: null })
+        await confirm({ title: 'No unused volumes to prune', body: <>{preview}{of.length > 1 && offlineNote}</>, confirm: null })
         return
       }
     }
     const ok = await confirm({
-      title: `Prune ${tab} on ${on.length === hosts.length ? 'all hosts' : `${on.length} ${on.length === 1 ? 'host' : 'hosts'}`}?`,
+      title: `Prune ${tab} on ${of.length === 1 ? of[0].name : on.length === of.length ? 'all hosts' : `${on.length} ${on.length === 1 ? 'host' : 'hosts'}`}?`,
       body: (
         <>
-          On each host, removes {all ? copy.all : copy.light}.{tab === 'volumes' && <b> Data in those volumes is deleted permanently.</b>}
+          {of.length > 1 ? 'On each host, removes' : 'Removes'} {tab === 'volumes' && all ? 'only the unused volumes listed here' : all ? copy.all : copy.light}.{tab === 'volumes' && <b> Data in those volumes is deleted permanently.</b>}
           {preview}
-          {offlineNote}
+          {of.length > 1 && offlineNote}
           {own.length > 0 && (
             <OwnNote>
               That includes TainerHub's own {own.length === 1 ? 'volume' : 'volumes'} <span className="mono">{own.join(', ')}</span>, which no container uses right now. {OWN_VOLUME_TEXT}
@@ -686,12 +672,14 @@ function PruneMenu({ tab, hosts, offline }: { tab: Tab; hosts: Host[]; offline: 
           ? `I understand the data in ${named === 1 ? 'this named volume' : `these ${named} named volumes`} is deleted for good.`
           : undefined,
     })
-    if (ok) await runAll(on, (h) => `/api/hosts/${h.id}/${tab}/prune${all ? '?all=1' : ''}`, tab)
+    if (!ok) return
+    if (tab === 'volumes' && all) await runAll(on, (h) => `/api/hosts/${h.id}/volumes/remove`, tab, (h) => ({ volumes: shown.get(h.id) }))
+    else await runAll(on, (h) => `/api/hosts/${h.id}/${tab}/prune${all ? '?all=1' : ''}`, tab)
   }
 
   const goBuildCacheAll = async () => {
     setBusyAll(true)
-    const caches = await askAll<BuildCacheRes>((h) => `/api/hosts/${h.id}/build-cache`)
+    const caches = await askAll<BuildCacheRes>(hosts, (h) => `/api/hosts/${h.id}/build-cache`)
     setBusyAll(false)
     const on = caches.filter((c) => c.data?.reclaimable).map((c) => c.h)
     const preview = (
@@ -732,7 +720,7 @@ function PruneMenu({ tab, hosts, offline }: { tab: Tab; hosts: Host[]; offline: 
         </Button>
       )}
       items={[
-        ...(hosts.length > 1 ? options(`On all hosts (${hosts.length})`, goAll, goBuildCacheAll) : []),
+        ...(hosts.length > 1 ? options(`On all hosts (${hosts.length})`, (all) => goAll(all), goBuildCacheAll) : []),
         ...hosts.flatMap((h) => options(`On ${h.name}`, (all) => go(h, all), () => goBuildCache(h))),
       ]}
     />

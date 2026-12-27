@@ -200,6 +200,7 @@ func (s *Server) routes() []route {
 		// volumes hold data: removing them is admin-only
 		rt("DELETE /api/hosts/{id}/volumes/{rid}", "admin", scopeHost, s.removeResource(wire.OpVolumeRemove)),
 		rt("POST /api/hosts/{id}/volumes/prune", "admin", scopeHost, s.prune(wire.OpVolumesPrune)),
+		rt("POST /api/hosts/{id}/volumes/remove", "admin", scopeHost, s.removeVolumes),
 		// network share volumes carry the share's login (see sharevolume.go)
 		rt("POST /api/hosts/{id}/volumes/share", "admin", scopeHost, s.createShareVolume),
 		// installs cifs-utils / nfs-common on the host (root there, like OS updates)
