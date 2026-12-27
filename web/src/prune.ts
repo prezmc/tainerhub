@@ -10,9 +10,13 @@ type Volume = { name: string; created: string; project?: string; usedBy: string[
 /** Docker names a volume nobody named with 64 hex digits. */
 export const isAnonymousVolume = (name: string) => /^[0-9a-f]{64}$/.test(name)
 
-/** What "All unused volumes" does to a host's volumes (mirrors the agent's pruneAllVolumes). */
-export function unusedVolumes(vols: Volume[], ownProject?: string) {
-  const unused = vols.filter((v) => v.usedBy.length === 0)
+/**
+ * What "All unused volumes" does to a host's volumes, or "Anonymous volumes"
+ * with anonymousOnly (mirrors the agent's pruneAllVolumes and
+ * pruneAnonymousVolumes).
+ */
+export function unusedVolumes(vols: Volume[], ownProject?: string, anonymousOnly = false) {
+  const unused = vols.filter((v) => v.usedBy.length === 0 && (!anonymousOnly || isAnonymousVolume(v.name)))
   const goes = unused.filter((v) => !v.share)
   return {
     /** Exactly these are asked for: one that comes unused later isn't. */
@@ -29,9 +33,9 @@ export function unusedVolumes(vols: Volume[], ownProject?: string) {
 }
 
 /** A host's line in the dialog, before the named volumes: "2 anonymous; keeps network share nas". */
-export function volumesText(u: ReturnType<typeof unusedVolumes>): string {
+export function volumesText(u: ReturnType<typeof unusedVolumes>, anonymousOnly = false): string {
   return [
-    u.remove.length === 0 ? 'nothing unused' : u.anonymous ? `${u.anonymous} anonymous` : '',
+    u.remove.length === 0 ? (anonymousOnly ? 'no unused anonymous volumes' : 'nothing unused') : u.anonymous ? `${u.anonymous} anonymous` : '',
     u.shares.length ? `keeps network ${u.shares.length === 1 ? 'share' : 'shares'} ${u.shares.join(', ')}` : '',
   ]
     .filter(Boolean)

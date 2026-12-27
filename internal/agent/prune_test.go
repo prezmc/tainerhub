@@ -258,3 +258,71 @@ func TestPruneStoppedContainers(t *testing.T) {
 		t.Fatal("0 days accepted")
 	}
 }
+
+// TestPruneAnonymousVolumes: every unused unnamed volume goes, whether or
+// not Docker labelled it anonymous (its own prune skips the others), and
+// nothing else does.
+func TestPruneAnonymousVolumes(t *testing.T) {
+	dir, err := os.MkdirTemp("", "tha") // short: unix socket paths are limited
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "d.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	labelled, old, used, racing := strings.Repeat("a1", 32), strings.Repeat("b2", 32), strings.Repeat("c3", 32), strings.Repeat("d4", 32)
+	var mu sync.Mutex
+	var deleted []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /containers/json", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("all") != "1" {
+			t.Error("stopped containers must count as using their volumes")
+		}
+		w.Write([]byte(`[{"Names":["/stopped"],"State":"exited","Mounts":[{"Type":"volume","Name":"` + used + `"}]}]`))
+	})
+	mux.HandleFunc("GET /volumes", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"Volumes":[
+			{"Name":"` + labelled + `","Driver":"local","Labels":{"com.docker.volume.anonymous":""}},
+			{"Name":"` + old + `","Driver":"local"},
+			{"Name":"` + used + `","Driver":"local"},
+			{"Name":"` + racing + `","Driver":"local"},
+			{"Name":"` + old[1:] + `","Driver":"local"},
+			{"Name":"app_data","Driver":"local"},
+			{"Name":"media","Driver":"local","Options":{"type":"nfs","device":":/media","o":"addr=192.0.2.10"}}]}`))
+	})
+	mux.HandleFunc("GET /system/df", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"Volumes":[{"Name":"` + old + `","UsageData":{"Size":300}}]}`))
+	})
+	mux.HandleFunc("DELETE /volumes/{name}", func(w http.ResponseWriter, r *http.Request) {
+		n := r.PathValue("name")
+		if n == racing {
+			w.WriteHeader(http.StatusConflict)
+			w.Write([]byte(`{"message":"volume is in use"}`))
+			return
+		}
+		mu.Lock()
+		deleted = append(deleted, n)
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	})
+	srv := &http.Server{Handler: mux}
+	go srv.Serve(l)
+	t.Cleanup(func() { srv.Close() })
+
+	res, err := NewSocketDocker(sock).Operate(t.Context(), wire.Operation{Kind: wire.OpVolumesPrune})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr := res.(wire.PruneResult)
+	mu.Lock()
+	defer mu.Unlock()
+	if strings.Join(deleted, ",") != labelled+","+old {
+		t.Fatalf("deleted %v", deleted)
+	}
+	if pr.Deleted != 2 || pr.Reclaimed != 300 || len(pr.Kept) != 1 || pr.Kept[0].Name != racing {
+		t.Fatalf("result %+v", pr)
+	}
+}

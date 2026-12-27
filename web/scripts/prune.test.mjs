@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isAnonymousVolume, pruneText, pruneTotal, unusedVolumes } from '../src/prune.ts'
+import { isAnonymousVolume, pruneText, pruneTotal, unusedVolumes, volumesText } from '../src/prune.ts'
 
 const hex = 'a1'.repeat(32)
 
@@ -11,6 +11,15 @@ test('which unused volumes a full prune deletes', () => {
   // Never the volume in use or the network share.
   assert.deepEqual(remove, ['app_data', hex, 'tainerhub_db'].map((name) => ({ name, created: 't1' })))
   assert.deepEqual(rest, { named: ['app_data', 'tainerhub_db'], anonymous: 1, own: ['tainerhub_db'], shares: ['nas'] })
+})
+
+test('pruning anonymous volumes leaves named ones alone', () => {
+  const v = (name, o = {}) => ({ name, created: 't1', usedBy: [], ...o })
+  const busy = 'b2'.repeat(32)
+  const u = unusedVolumes([v('app_data'), v(hex), v(busy, { usedBy: ['web'] }), v('nas', { share: { type: 'nfs' } })], undefined, true)
+  assert.deepEqual(u, { remove: [{ name: hex, created: 't1' }], named: [], anonymous: 1, own: [], shares: [] })
+  assert.equal(volumesText(u, true), '1 anonymous')
+  assert.equal(volumesText(unusedVolumes([v('app_data')], undefined, true), true), 'no unused anonymous volumes')
 })
 
 test('anonymous volume names', () => {

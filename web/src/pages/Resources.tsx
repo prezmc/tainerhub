@@ -521,12 +521,12 @@ function PruneMenu({ tab, hosts, offline }: { tab: Tab; hosts: Host[]; offline: 
     networks: { light: 'unused networks', all: 'unused networks' },
   }[tab]
   const go = async (h: Host, all: boolean) => {
-    if (tab === 'volumes' && all) return goAll(true, [h]) // lists what it deletes first
+    if (tab === 'volumes') return goAll(all, [h]) // lists what it deletes first
     const ok = await confirm({
       title: `Prune ${tab} on ${h.name}?`,
       body: (
         <>
-          Removes {all ? copy.all : copy.light}.{tab === 'volumes' && <b> Data in those volumes is deleted permanently.</b>}
+          Removes {all ? copy.all : copy.light}.
         </>
       ),
       confirm: 'Prune',
@@ -624,13 +624,13 @@ function PruneMenu({ tab, hosts, offline }: { tab: Tab; hosts: Host[]; offline: 
     let preview: ReactNode = <PerHost rows={of.map((h) => ({ name: h.name }))} />
     let own: string[] = []
     let named = 0
-    if (tab === 'volumes' && all) {
+    if (tab === 'volumes') {
       // Deletes data on every host, so say exactly what, read just now. A
       // host that can't say what it would delete is left out.
       setBusyAll(true)
       const lists = await askAll<VolumeRes[]>(of, (h) => `/api/hosts/${h.id}/volumes`)
       setBusyAll(false)
-      const plans = lists.map((l) => ({ ...l, u: l.data && unusedVolumes(l.data, l.h.hello?.own_project) }))
+      const plans = lists.map((l) => ({ ...l, u: l.data && unusedVolumes(l.data, l.h.hello?.own_project, !all) }))
       for (const p of plans) if (p.u?.remove.length) shown.set(p.h.id, p.u.remove)
       on = of.filter((h) => shown.has(h.id))
       own = plans.flatMap((p) => p.u?.own.map((n) => `${n} (${p.h.name})`) ?? [])
@@ -640,13 +640,13 @@ function PruneMenu({ tab, hosts, offline }: { tab: Tab; hosts: Host[]; offline: 
           rows={plans.map(({ h, u, error }) => ({
             name: h.name,
             bad: !u,
-            text: !u ? `left out, couldn't read its volumes: ${error}` : volumesText(u),
+            text: !u ? `left out, couldn't read its volumes: ${error}` : volumesText(u, !all),
             names: u?.named,
           }))}
         />
       )
       if (on.length === 0) {
-        await confirm({ title: 'No unused volumes to prune', body: <>{preview}{of.length > 1 && offlineNote}</>, confirm: null })
+        await confirm({ title: all ? 'No unused volumes to prune' : 'No unused anonymous volumes to prune', body: <>{preview}{of.length > 1 && offlineNote}</>, confirm: null })
         return
       }
     }
@@ -654,7 +654,7 @@ function PruneMenu({ tab, hosts, offline }: { tab: Tab; hosts: Host[]; offline: 
       title: `Prune ${tab} on ${of.length === 1 ? of[0].name : on.length === of.length ? 'all hosts' : `${on.length} ${on.length === 1 ? 'host' : 'hosts'}`}?`,
       body: (
         <>
-          {of.length > 1 ? 'On each host, removes' : 'Removes'} {tab === 'volumes' && all ? 'only the unused volumes listed here' : all ? copy.all : copy.light}.{tab === 'volumes' && <b> Data in those volumes is deleted permanently.</b>}
+          {of.length > 1 ? 'On each host, removes' : 'Removes'} {tab === 'volumes' ? (all ? 'only the unused volumes listed here' : 'only the unused anonymous volumes counted here') : all ? copy.all : copy.light}.{tab === 'volumes' && <b> Data in those volumes is deleted permanently.</b>}
           {preview}
           {of.length > 1 && offlineNote}
           {own.length > 0 && (
@@ -673,7 +673,7 @@ function PruneMenu({ tab, hosts, offline }: { tab: Tab; hosts: Host[]; offline: 
           : undefined,
     })
     if (!ok) return
-    if (tab === 'volumes' && all) await runAll(on, (h) => `/api/hosts/${h.id}/volumes/remove`, tab, (h) => ({ volumes: shown.get(h.id) }))
+    if (tab === 'volumes') await runAll(on, (h) => `/api/hosts/${h.id}/volumes/remove`, tab, (h) => ({ volumes: shown.get(h.id) }))
     else await runAll(on, (h) => `/api/hosts/${h.id}/${tab}/prune${all ? '?all=1' : ''}`, tab)
   }
 

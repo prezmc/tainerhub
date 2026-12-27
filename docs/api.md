@@ -314,6 +314,7 @@ Public `POST`s still need `X-TainerHub: 1`. Sign-in endpoints are rate limited (
 | POST | `/api/hosts/{id}/build-cache/prune` | operator | yes | All build cache no running build uses (`docker builder prune -a`). Images and volumes stay. |
 | DELETE | `/api/hosts/{id}/volumes/{rid}` | admin | yes | Remove a volume (its data is gone). |
 | POST | `/api/hosts/{id}/volumes/prune` | admin | yes | Unused anonymous volumes; `?all=1` for named ones too, except network share volumes (listed under `kept`). |
+| POST | `/api/hosts/{id}/volumes/remove` | admin | yes | Remove exactly these volumes. Body: `{"volumes": [{"name", "created"}]}`, as listed by `GET …/volumes`. One in use by now, created again since, or on a network share stays, listed under `kept` with the reason. |
 | POST | `/api/hosts/{id}/volumes/share` | admin | yes | Create a [network share volume](features.md#network-shares-smb-and-nfs), checked by mounting it once (below). |
 | POST | `/api/hosts/{id}/share-tools` | admin | yes | Install the host's package for mounting shares. Body: `{"type": "cifs"\|"nfs"}` (`cifs-utils`, or `nfs-common` / `nfs-utils`). Returns `{"manager", "package", "already"?}`. |
 

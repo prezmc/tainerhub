@@ -50,8 +50,7 @@ func (d *SocketDocker) Operate(ctx context.Context, op wire.Operation) (any, err
 		if op.Arg == "all" {
 			return d.pruneAllVolumes(ctx)
 		}
-		// Anonymous volumes only: a network share volume always has a name.
-		return d.prune(ctx, "/volumes/prune", nil, "VolumesDeleted")
+		return d.pruneAnonymousVolumes(ctx)
 	case wire.OpNetworksList:
 		return d.networks(ctx)
 	case wire.OpBindsList:
@@ -883,6 +882,34 @@ func (d *SocketDocker) pruneAllVolumes(ctx context.Context) (wire.PruneResult, e
 	if len(res.Kept) == 0 {
 		return d.prune(ctx, "/volumes/prune", map[string][]string{"all": {"true"}}, "VolumesDeleted")
 	}
+	return d.removeVolumes(ctx, remove, res), nil
+}
+
+// pruneAnonymousVolumes removes the unnamed volumes no container uses.
+// Docker's own prune only takes those with its com.docker.volume.anonymous
+// label, which volumes made before Docker 23, or created again under their
+// old name (a moved container's), don't have: it would leave them behind
+// without a word. They are told by their name instead, as in the UI.
+func (d *SocketDocker) pruneAnonymousVolumes(ctx context.Context) (wire.PruneResult, error) {
+	vols, err := d.volumes(ctx)
+	if err != nil {
+		return wire.PruneResult{}, err
+	}
+	var remove []string
+	for _, v := range vols {
+		if len(v.UsedBy) == 0 && v.Share == nil && isAnonymousVolume(v.Name) {
+			remove = append(remove, v.Name)
+		}
+	}
+	if len(remove) == 0 {
+		return wire.PruneResult{}, nil
+	}
+	return d.removeVolumes(ctx, remove, wire.PruneResult{}), nil
+}
+
+// removeVolumes removes volumes one by one and adds how it went to res.
+// Docker refuses any that came into use meanwhile: those are kept.
+func (d *SocketDocker) removeVolumes(ctx context.Context, remove []string, res wire.PruneResult) wire.PruneResult {
 	sizes := d.volumeSizes(ctx)
 	for _, n := range remove {
 		if ctx.Err() != nil {
@@ -897,7 +924,7 @@ func (d *SocketDocker) pruneAllVolumes(ctx context.Context) (wire.PruneResult, e
 			res.Reclaimed += s
 		}
 	}
-	return res, nil
+	return res
 }
 
 // volumeSizes maps volume names to their size on disk, where Docker knows
