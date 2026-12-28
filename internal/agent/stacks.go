@@ -53,7 +53,7 @@ type StackRunner struct {
 	// belongs to, for the checks on power users' stacks (see
 	// wire.CheckRestricted). Without it those stacks are refused.
 	Resources func(ctx context.Context, kind, name string) (project string, exists bool, err error)
-	// Writable, if set, lists the host folders running containers can
+	// Writable, if set, lists the host folders the host's containers can
 	// write (read-write bind mounts), each with a container's name. The
 	// checks on power users' stacks need it too.
 	Writable func(ctx context.Context) (map[string]string, error)
