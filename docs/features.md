@@ -1006,7 +1006,7 @@ A compose file can mount the host's disks or run privileged containers, which is
 - runs privileged, adds capabilities beyond Docker's defaults, or turns off seccomp or AppArmor;
 - uses the host's network, PID, IPC, UTS or user namespace, joins another container's network, or maps devices;
 - mounts the Docker socket, or any folder outside the stack's own folder (`./config:/config` and `./app.conf:/etc/app.conf:ro` are fine, and so are named volumes);
-- mounts the whole stack folder writable, or puts anything the host reads inside a folder a container can write: another bind mount, a stack file, an env file, a secret or a Dockerfile (give each app its own folder, such as `./config` and `./media`);
+- mounts the whole stack folder writable, or puts anything the host reads inside a folder a container can write: another bind mount, a stack file, an env file, a secret or a Dockerfile (give each app its own folder, such as `./config` and `./media`). Containers of an earlier version count too, even stopped ones: take the stack down first if one is in the way;
 - uses volumes or networks of other stacks (external ones, or ones named after another project), or volume drivers and options that mount host folders;
 - reads env files, secrets or labels from outside the stack's folder, or builds from outside it, with host networking or with the agent's SSH keys;
 - uses a compose setting TainerHub doesn't know yet.

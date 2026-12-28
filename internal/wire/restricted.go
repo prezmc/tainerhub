@@ -2,7 +2,9 @@ package wire
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -72,8 +74,13 @@ type RestrictedOptions struct {
 	// ReadFile, if set, reads a file in the stack's folder (an absolute
 	// path), for the Dockerfiles builds use.
 	ReadFile func(path string) ([]byte, error)
-	// Writable maps host folders that running containers can write (their
-	// read-write bind mounts) to a container's name.
+	// Lstat and Readlink, if set (os.Lstat and os.Readlink), let the check
+	// follow symlinks in the stack's folder the way the host does.
+	Lstat    func(path string) (fs.FileInfo, error)
+	Readlink func(path string) (string, error)
+	// Writable maps host folders that containers can write (their
+	// read-write bind mounts, stopped containers' too) to a container's
+	// name.
 	Writable map[string]string
 	// Reads are other files compose reads, relative to the stack's folder
 	// (see RestrictedIncludes).
@@ -91,12 +98,15 @@ type RestrictedOptions struct {
 // agent) would follow it to anywhere on the host the next time it mounts or
 // reads that path. Container's mount roots themselves are safe: a container
 // can't replace the folder it has mounted.
+//
+// Symlinks already in the stack's folder are followed (see resolve): the
+// rules hold for where they lead, and one that leads out is refused.
 func CheckRestricted(resolved []byte, project, dir string, opt RestrictedOptions) []string {
 	var cfg map[string]json.RawMessage
 	if err := json.Unmarshal(resolved, &cfg); err != nil {
 		return []string{"couldn't read the resolved compose file: " + err.Error()}
 	}
-	c := restrictedCheck{project: project, dir: filepath.Clean(dir), owner: opt.Owner, readFile: opt.ReadFile}
+	c := restrictedCheck{project: project, dir: filepath.Clean(dir), owner: opt.Owner, readFile: opt.ReadFile, lstat: opt.Lstat, readlink: opt.Readlink}
 	for k := range cfg {
 		switch {
 		case k == "name", k == "services", k == "volumes", k == "networks", k == "secrets", k == "configs", strings.HasPrefix(k, "x-"):
@@ -126,6 +136,8 @@ type restrictedCheck struct {
 	project, dir string
 	owner        ResourceOwner
 	readFile     func(string) ([]byte, error)
+	lstat        func(string) (fs.FileInfo, error)
+	readlink     func(string) (string, error)
 	problems     []string
 	// binds and files are paths in the stack's folder that something
 	// other than a container follows: bind sources (Docker, at every
@@ -174,25 +186,28 @@ func tainerHubFile(rel string) bool {
 
 // overlaps refuses paths the host follows that sit inside a folder a
 // container can write: this stack's writable binds, and those of containers
-// already running (an old container keeps writing until it is replaced).
+// already on the host (an old one keeps writing until it is replaced, and a
+// stopped one can be started again).
 func (c *restrictedCheck) overlaps(opt RestrictedOptions) {
 	zones := append([]pathUse(nil), c.zones...)
-	running := make([]string, 0, len(opt.Writable))
+	existing := make([]string, 0, len(opt.Writable))
 	for src := range opt.Writable {
-		running = append(running, src)
+		existing = append(existing, src)
 	}
-	sort.Strings(running)
-	for _, src := range running {
+	sort.Strings(existing)
+	for _, src := range existing {
 		if p := filepath.Clean(src); c.inDir(p) {
 			zones = append(zones, pathUse{p, "container " + opt.Writable[src]})
+			if real, _, err := c.resolve(p); err == nil && real != p {
+				zones = append(zones, pathUse{real, "container " + opt.Writable[src]})
+			}
 		}
 	}
-	files := append([]pathUse(nil), c.files...)
 	for _, f := range opt.StackFiles {
-		files = append(files, pathUse{c.abs(filepath.FromSlash(f)), "stack file"})
+		c.file(c.abs(filepath.FromSlash(f)), "stack file")
 	}
 	for _, f := range opt.Reads {
-		files = append(files, pathUse{c.abs(filepath.FromSlash(f)), "file compose reads"})
+		c.file(c.abs(filepath.FromSlash(f)), "file compose reads")
 	}
 	for _, z := range zones {
 		for _, b := range c.binds {
@@ -201,13 +216,93 @@ func (c *restrictedCheck) overlaps(opt RestrictedOptions) {
 					b.what, c.show(b.path), c.show(z.path), z.what, c.show(z.path))
 			}
 		}
-		for _, f := range files {
+		for _, f := range c.files {
 			if f.path == z.path || within(f.path, z.path) {
 				c.bad("%s %s is inside %s, which %s can write. Move it out of that folder",
 					f.what, c.show(f.path), c.show(z.path), z.what)
 			}
 		}
 	}
+}
+
+// resolve follows the symlinks in p below the stack's folder, one part at a
+// time, as the host will. It returns where p leads and the links on the way,
+// or an error when a link leads out of the folder. It never needs a link's
+// target to exist: the agent sees only part of the host's files, so a link
+// that looks broken from here may well lead somewhere for Docker. A part
+// that doesn't exist yet is taken as it is written.
+func (c *restrictedCheck) resolve(p string) (real string, links []string, err error) {
+	if c.lstat == nil || c.readlink == nil || !within(p, c.dir) {
+		return p, nil, nil
+	}
+	const sep = string(filepath.Separator)
+	cur, rest := c.dir, strings.Split(strings.TrimPrefix(p, c.dir+sep), sep)
+	for len(rest) > 0 {
+		part := rest[0]
+		rest = rest[1:]
+		if part == "" || part == "." {
+			continue
+		}
+		next := filepath.Join(cur, part) // takes ".." up from cur, which has no links left
+		if !c.inDir(next) {
+			return "", links, fmt.Errorf("goes through the symbolic link %s, which leads outside the stack's folder", c.show(links[len(links)-1]))
+		}
+		st, err := c.lstat(next)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			cur = next
+			continue
+		case err != nil:
+			return "", links, fmt.Errorf("couldn't be checked for symbolic links: %w", err)
+		case st.Mode()&fs.ModeSymlink == 0:
+			cur = next
+			continue
+		}
+		links = append(links, next)
+		if len(links) > 40 { // the kernel gives up here too
+			return "", links, errors.New("goes through too many symbolic links")
+		}
+		target, err := c.readlink(next)
+		if err != nil {
+			return "", links, fmt.Errorf("couldn't be checked for symbolic links: %w", err)
+		}
+		if filepath.IsAbs(target) {
+			below, ok := strings.CutPrefix(target, c.dir+sep)
+			if !ok && target != c.dir {
+				return "", links, fmt.Errorf("goes through the symbolic link %s, which leads outside the stack's folder", c.show(next))
+			}
+			if !ok {
+				below = ""
+			}
+			cur, target = c.dir, below
+		}
+		rest = append(strings.Split(target, sep), rest...)
+	}
+	return cur, links, nil
+}
+
+// uses lists p, the links on its way and where it leads, for overlaps:
+// none of them may sit in a folder a container can write.
+func uses(p, real string, links []string, what string) []pathUse {
+	out := []pathUse{{p, what}}
+	for _, q := range append(links, real) {
+		if q != p {
+			out = append(out, pathUse{q, what})
+		}
+	}
+	return out
+}
+
+// file notes a file or folder compose or Docker reads. It returns where p
+// leads, or "" when that isn't allowed.
+func (c *restrictedCheck) file(p, what string) string {
+	real, links, err := c.resolve(p)
+	if err != nil {
+		c.bad("%s %s %v", what, c.show(p), err)
+		return ""
+	}
+	c.files = append(c.files, uses(p, real, links, what)...)
+	return real
 }
 
 func (c *restrictedCheck) bad(format string, args ...any) {
@@ -335,7 +430,7 @@ func (c *restrictedCheck) service(name string, svc map[string]json.RawMessage, a
 				if !c.inDir(f.Path) {
 					c.bad("%s: env_file %s is outside the stack's folder", where, f.Path)
 				} else {
-					c.files = append(c.files, pathUse{c.abs(f.Path), where + ": env_file"})
+					c.file(c.abs(f.Path), where+": env_file")
 				}
 			}
 		case "label_file":
@@ -343,7 +438,7 @@ func (c *restrictedCheck) service(name string, svc map[string]json.RawMessage, a
 				if !c.inDir(f) {
 					c.bad("%s: label_file %s is outside the stack's folder", where, f)
 				} else {
-					c.files = append(c.files, pathUse{c.abs(f), where + ": label_file"})
+					c.file(c.abs(f), where+": label_file")
 				}
 			}
 		case "post_start", "pre_stop":
@@ -410,19 +505,22 @@ func (c *restrictedCheck) mounts(where string, raw json.RawMessage) {
 		case "volume", "tmpfs", "image":
 		case "bind":
 			src := c.abs(m.Source)
-			rel, _ := filepath.Rel(c.dir, src)
+			real, links, err := c.resolve(src)
+			rel, _ := filepath.Rel(c.dir, real)
 			switch {
+			case err != nil:
+				c.bad("%s: bind mount %s %v", where, c.show(src), err)
 			case !c.inDir(m.Source):
 				c.bad("%s: bind mount %s is outside the stack's folder. Use a folder inside it, such as ./data, or a named volume", where, m.Source)
 			case m.ReadOnly:
-				c.binds = append(c.binds, pathUse{src, where})
+				c.binds = append(c.binds, uses(src, real, links, where)...)
 			case rel == ".":
 				c.bad("%s: the whole stack folder can't be mounted writable (it holds the compose file). Mount a folder inside it, such as ./data", where)
 			case tainerHubFile(rel):
 				c.bad("%s: %s is TainerHub's own file and can't be mounted writable", where, c.show(src))
 			default:
-				c.binds = append(c.binds, pathUse{src, where})
-				c.zones = append(c.zones, pathUse{src, where})
+				c.binds = append(c.binds, uses(src, real, links, where)...)
+				c.zones = append(c.zones, pathUse{real, where})
 			}
 		default:
 			c.bad("%s: %s mounts aren't allowed", where, m.Type)
@@ -437,17 +535,19 @@ func (c *restrictedCheck) build(where string, raw json.RawMessage) {
 		return
 	}
 	if ctx := str(b["context"]); ctx != "" && !remoteContext(ctx) && c.inDir(ctx) {
-		c.files = append(c.files, pathUse{c.abs(ctx), where + ": build context"})
+		realCtx := c.file(c.abs(ctx), where+": build context")
 		f := str(b["dockerfile"])
 		if f == "" {
 			f = "Dockerfile"
 		}
 		if !filepath.IsAbs(f) {
-			f = filepath.Join(c.abs(ctx), f)
+			if realCtx == "" {
+				realCtx = c.abs(ctx) // refused above
+			}
+			f = filepath.Join(realCtx, f)
 		}
-		f = filepath.Clean(f)
-		c.files = append(c.files, pathUse{f, where + ": dockerfile"})
-		if c.readFile != nil && c.inDir(f) && str(b["dockerfile_inline"]) == "" {
+		f = c.file(filepath.Clean(f), where+": dockerfile")
+		if f != "" && c.readFile != nil && c.inDir(f) && str(b["dockerfile_inline"]) == "" {
 			if content, err := c.readFile(f); err == nil {
 				c.dockerfile(where+": dockerfile", string(content))
 			}
@@ -654,7 +754,7 @@ func (c *restrictedCheck) topFiles(kind string, raw json.RawMessage) {
 		case !empty(f["file"]) && !c.inDir(str(f["file"])):
 			c.bad("%s: file %s is outside the stack's folder", where, str(f["file"]))
 		case !empty(f["file"]):
-			c.files = append(c.files, pathUse{c.abs(str(f["file"])), where + ": file"})
+			c.file(c.abs(str(f["file"])), where+": file")
 		}
 	}
 }
